@@ -87,6 +87,9 @@ function secondsOf(value) {
 /**
  * @typedef {object} CallOptions
  * @property {string} [shape] a key of the wire shapes (`wire.mjs`): the answer is checked against it
+ * @property {boolean} [empty] the route answers a success with no body (`200` or `201` and nothing else, as
+ *   `PUT /api/sharing/keys/self` and `PUT /api/sharing/row-sig` do): such an answer is `null`. Without it, a
+ *   success that is not JSON is `bad_response` (a proxy page)
  *
  * @typedef {object} Api
  * @property {(path: string, options?: CallOptions) => Promise<any>} get
@@ -228,6 +231,17 @@ export function createApi({ base = "", fetchImpl = fetch, timeoutMs = 60_000, au
       }
       const ok = status >= 200 && status < 300;
       if (ok && status === 204) return null;
+      if (ok && options.empty === true && (status === 200 || status === 201)) {
+        /** @type {string} */
+        let rest;
+        try {
+          rest = await response.text();
+        } catch {
+          throw new ApiError(status, "bad_response", retryAfter);
+        }
+        if (rest === "") return null;
+        throw new ApiError(status, "bad_response", retryAfter);
+      }
 
       const media = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
       /** @type {string} */

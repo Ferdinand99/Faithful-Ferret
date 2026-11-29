@@ -1,0 +1,176 @@
+// The store `shared` (IndexedDB version 4): what this device keeps of the items other accounts share with
+// this one (spec Fase 1 § 8.9, "Storage and offline").
+//
+// Every record is keyed by `[serverUrl, accountId, shareId]` (the origin of the server, the account that
+// receives, and the share as 32 lower-case hex characters). There are three kinds:
+//
+//   a share     `{ grant, row }`: the grant as the inbox gave it and the last good row of the item, both as
+//               the wire has them (ciphertext, signatures and public keys); never an item key or plaintext
+//   "_meta"     `{ contactsRevMax, restoreEpoch, rekeyEpoch, book?, floors? }`: the highest revision of the
+//               contact book this device opened, the restore epoch the feed last worked in, the restore epoch
+//               whose re-keys of the sharer's items are done (spec § 4.5), the book itself as the server
+//               gave it (sealed under K_contacts, so the feed opens offline), and the floors the book could
+//               not take (`"<sharer_id>.<item_id>"` to a revision)
+//   "_record"   `{ sealed }`: the device's sharing record, sealed under K_record (spec § 4.5). It survives a
+//               lock and a sign-out; only "Forget this server" or cleared site data removes it
+//
+// A lock touches none of it (the feed closes its handles); signing out clears the shares and the meta record
+// of the account (`clearAccount`), and "Forget this server" clears everything of the account on that server.
+// Removal is logical, as everywhere in IndexedDB (spec § 8.8).
+import { hex16 } from "../b64.mjs";
+import { req, run, serverKey } from "./idb.mjs";
+
+/** The key of the meta record and of the sealed device record: never a share id (those are hex). */
+export const META_KEY = "_meta";
+export const RECORD_KEY = "_record";
+
+/**
+ * Where a record lives: a server and the account that receives.
+ * @typedef {{ serverUrl: string, accountId: string }} SharedScope
+ *
+ * @typedef {object} SharedMeta
+ * @property {number} contactsRevMax the highest revision of the contact book this device opened
+ * @property {number} restoreEpoch the restore epoch the feed last worked in
+ * @property {number} rekeyEpoch the restore epoch whose re-keys of the shared items are done
+ * @property {{ rev: number, blob: Uint8Array } | null} [book] the book as the server last gave it (sealed)
+ * @property {Record<string, number>} [floors] floors the book could not take, by `"<sharer_id>.<item_id>"`
+ *
+ * @typedef {object} SharedRecord a share as this device keeps it
+ * @property {string} shareId
+ * @property {Record<string, any>} grant the share as the inbox listed it (wire form)
+ * @property {Record<string, any> | null} row the last good row of the item (wire form), or null before one opened
+ */
+
+/** @param {SharedScope} scope */
+function prefix(scope) {
+  if (!hex16.is(scope?.accountId)) throw new TypeError("an account id is 32 lower-case hex characters");
+  return [serverKey(scope.serverUrl), scope.accountId];
+}
+
+/** @param {unknown} shareId */
+function checkShare(shareId) {
+  if (!hex16.is(shareId)) throw new TypeError("a share id is 32 lower-case hex characters");
+}
+
+/** @param {import("./idb.mjs").Store} store @param {SharedScope} scope */
+const rangeOf = (store, scope) => {
+  const [server, account] = prefix(scope);
+  return store.keyRange.bound([server, account], [server, account, []]);
+};
+
+/** @returns {SharedMeta} */
+const emptyMeta = () => ({ contactsRevMax: 0, restoreEpoch: 0, rekeyEpoch: 0, book: null, floors: {} });
+
+export const shared = Object.freeze({
+  /**
+   * @param {import("./idb.mjs").Store} store @param {SharedScope} scope @param {string} shareId
+   * @returns {Promise<SharedRecord | null>}
+   */
+  async get(store, scope, shareId) {
+    checkShare(shareId);
+    const found = await run(store, ["shared"], "readonly", ([t]) => req(t.get([...prefix(scope), shareId])));
+    return found === undefined ? null : { shareId: found.shareId, grant: found.grant, row: found.row ?? null };
+  },
+
+  /** @param {import("./idb.mjs").Store} store @param {SharedScope} scope @param {SharedRecord} record */
+  async put(store, scope, record) {
+    checkShare(record?.shareId);
+    const [serverUrl, accountId] = prefix(scope);
+    await run(store, ["shared"], "readwrite", async ([t]) => {
+      await req(t.put({ serverUrl, accountId, shareId: record.shareId, grant: record.grant, row: record.row ?? null }));
+    });
+  },
+
+  /** @param {import("./idb.mjs").Store} store @param {SharedScope} scope @param {string} shareId */
+  async remove(store, scope, shareId) {
+    checkShare(shareId);
+    await run(store, ["shared"], "readwrite", async ([t]) => {
+      await req(t.delete([...prefix(scope), shareId]));
+    });
+  },
+
+  /**
+   * Every share kept for the account (not the meta record or the device record).
+   * @param {import("./idb.mjs").Store} store @param {SharedScope} scope
+   * @returns {Promise<SharedRecord[]>}
+   */
+  async list(store, scope) {
+    const all = await run(store, ["shared"], "readonly", ([t]) => req(t.getAll(rangeOf(store, scope))));
+    return all.filter((r) => hex16.is(r.shareId)).map((r) => ({ shareId: r.shareId, grant: r.grant, row: r.row ?? null }));
+  },
+
+  /**
+   * Removes the shares and the meta record of the account; the device's sealed record stays.
+   * @param {import("./idb.mjs").Store} store @param {SharedScope} scope
+   */
+  async clear(store, scope) {
+    await run(store, ["shared"], "readwrite", async ([t]) => {
+      for (const key of await req(t.getAllKeys(rangeOf(store, scope)))) {
+        if (/** @type {any[]} */ (key)[2] !== RECORD_KEY) await req(t.delete(key));
+      }
+    });
+  },
+
+  /** @param {import("./idb.mjs").Store} store @param {SharedScope} scope @returns {Promise<SharedMeta>} */
+  async meta(store, scope) {
+    const found = await run(store, ["shared"], "readonly", ([t]) => req(t.get([...prefix(scope), META_KEY])));
+    if (found === undefined) return emptyMeta();
+    return {
+      contactsRevMax: Number.isSafeInteger(found.contactsRevMax) ? found.contactsRevMax : 0,
+      restoreEpoch: Number.isSafeInteger(found.restoreEpoch) ? found.restoreEpoch : 0,
+      rekeyEpoch: Number.isSafeInteger(found.rekeyEpoch) ? found.rekeyEpoch : 0,
+      book: found.book ?? null,
+      floors: found.floors ?? {},
+    };
+  },
+
+  /** @param {import("./idb.mjs").Store} store @param {SharedScope} scope @param {SharedMeta} meta */
+  async setMeta(store, scope, meta) {
+    const [serverUrl, accountId] = prefix(scope);
+    await run(store, ["shared"], "readwrite", async ([t]) => {
+      await req(t.put({
+        serverUrl, accountId, shareId: META_KEY,
+        contactsRevMax: meta.contactsRevMax, restoreEpoch: meta.restoreEpoch, rekeyEpoch: meta.rekeyEpoch ?? 0,
+        book: meta.book ?? null, floors: meta.floors ?? {},
+      }));
+    });
+  },
+
+  /**
+   * The device's sharing record as it was last stored (sealed under K_record), or null.
+   * @param {import("./idb.mjs").Store} store @param {SharedScope} scope
+   * @returns {Promise<Uint8Array | null>}
+   */
+  async record(store, scope) {
+    const found = await run(store, ["shared"], "readonly", ([t]) => req(t.get([...prefix(scope), RECORD_KEY])));
+    return found?.sealed instanceof Uint8Array ? found.sealed : null;
+  },
+
+  /** @param {import("./idb.mjs").Store} store @param {SharedScope} scope @param {Uint8Array} sealed */
+  async setRecord(store, scope, sealed) {
+    if (!(sealed instanceof Uint8Array)) throw new TypeError("the sealed record is bytes");
+    const [serverUrl, accountId] = prefix(scope);
+    await run(store, ["shared"], "readwrite", async ([t]) => {
+      await req(t.put({ serverUrl, accountId, shareId: RECORD_KEY, sealed }));
+    });
+  },
+});
+
+/**
+ * The records of an account in an open `shared` table, on every server: what signing out removes (`all`
+ * false: the device record stays) and what "Forget this server" removes (`server` given: only that one, the
+ * device record too). Returns how many went.
+ * @param {IDBObjectStore} table
+ * @param {string} accountId
+ * @param {{ server?: string, all?: boolean }} [options]
+ */
+export async function removeOfAccount(table, accountId, { server, all = false } = {}) {
+  let removed = 0;
+  for (const key of /** @type {any[][]} */ (await req(table.getAllKeys()))) {
+    if (key[1] !== accountId || (server !== undefined && key[0] !== server)) continue;
+    if (!all && key[2] === RECORD_KEY) continue;
+    await req(table.delete(key));
+    removed += 1;
+  }
+  return removed;
+}

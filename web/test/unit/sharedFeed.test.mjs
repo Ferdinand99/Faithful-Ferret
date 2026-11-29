@@ -1,0 +1,333 @@
+// The recipient's feed of shared items (spec Fase 1 § 8.9): verified shares only, refuse and keep the last good, a
+// share that ends leaves the store in the same round, a changed key hides the sharer's items, the event and the focus
+// read the inbox, the store opens the shares offline, the merged list keeps the sources apart, and a lock and
+// "Forget this server" leave nothing behind.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { b64u, hex16 } from "../../src/b64.mjs";
+import { confirmContact, lookupContact } from "../../src/flows/contacts.mjs";
+import { shareItem, stopSharing } from "../../src/flows/share.mjs";
+import { cache } from "../../src/store/cache.mjs";
+import { forgetServer } from "../../src/store/forget.mjs";
+import { STORES } from "../../src/store/idb.mjs";
+import { shared } from "../../src/store/shared.mjs";
+import { createLiveChannel } from "../../src/sync/events.mjs";
+import { createSharedFeed, mergedItems, POLL_MS } from "../../src/sync/shared.mjs";
+import { freshStore } from "./idbHelpers.mjs";
+import { fakePageEvents, fakeStreamApi } from "./liveHelpers.mjs";
+import { fakeClock, settle } from "./vaultHelpers.mjs";
+import { fakeOwn, fakeSharingClient, keysOf, SERVER, sharingApi, storeService, twoAccounts } from "./sharingHelpers.mjs";
+
+const LOGIN = { item_type: "login", name: "Netflix", urls: [{ url: "https://netflix.example" }], fields: [{ id: "username", value: "ada" }] };
+
+/** Ada (the sharer) and Bea (the recipient), with Bea's store and feed. */
+async function world({ clock = fakeClock(), page = fakePageEvents() } = {}) {
+  const { server, ada, bea, clients } = await twoAccounts();
+  const db = await freshStore();
+  const store = storeService(db);
+  const scope = { serverUrl: SERVER, accountId: bea };
+  const timers = { set: (fn, ms) => clock.setTimeout(fn, ms), clear: (id) => clock.clearTimeout(id) };
+  const makeFeed = (client = clients[bea]) => createSharedFeed({ api: sharingApi(server, bea), client, store, scope, timers, win: page, now: clock.now });
+  const sharer = fakeOwn(clients[ada]);
+  const adaEnv = { api: sharingApi(server, ada), client: clients[ada], guard: sharer.guard };
+  /** Ada writes an item (an ordinary write, as her engine makes it). */
+  const write = (item, body = LOGIN) => server.writeRow(ada, item, clients[ada].write(item, body));
+  /** Ada shares an item with someone. */
+  const share = async (item, recipient = bea, env = adaEnv) => {
+    const handle = clients[ada].openOwn(item);
+    try {
+      return (await shareItem(env, handle, item, { accountId: recipient, keys: server.account(recipient).keys })).shareId;
+    } finally {
+      clients[ada].vault.close_item(handle);
+    }
+  };
+  /** Ada signs the newest row of an item (what her client does right after an edit). */
+  const sign = async (item) => {
+    const handle = clients[ada].openOwn(item);
+    const sig = clients[ada].vault.row_sign(handle, null);
+    clients[ada].vault.close_item(handle);
+    server.handle(ada, "PUT", "/api/sharing/row-sig", { item_id: item, rev: sig.rev, ik_commit: b64u.encode(sig.ik_commit), row_sig: b64u.encode(sig.row_sig) });
+  };
+  return { server, ada, bea, clients, db, store, scope, clock, page, makeFeed, write, share, sign, adaEnv, sharer };
+}
+
+/** A third account that confirmed Bea's code (Bea has not confirmed hers) and can share with her. */
+async function stranger(w, email = "cid@example.test") {
+  const id = w.server.addAccount(email);
+  const client = fakeSharingClient({ accountId: id });
+  client.vault.sharing_record_open(null, 0);
+  const up = client.vault.user_keys_new(null);
+  client.vault.user_keys_commit();
+  w.server.account(id).keys = { key_generation: up.key_generation, sign_public: b64u.encode(up.sign_public), seal_public: b64u.encode(up.seal_public), self_sig: b64u.encode(up.self_sig) };
+  w.server.account(id).keysWrap = b64u.encode(up.keys_wrap);
+  const env = { api: sharingApi(w.server, id), client, store: storeService(await freshStore()), scope: { serverUrl: SERVER, accountId: id }, now: () => 1 };
+  client.vault.contacts_open(0, null);
+  await confirmContact(env, (await lookupContact(env, "bea@example.test")).pending);
+  return { id, client, env, guard: fakeOwn(client).guard };
+}
+
+/** Every key and value of every store, read straight from the database. */
+async function everything(db) {
+  const out = [];
+  await new Promise((resolve, reject) => {
+    const tx = db.store.db.transaction([...STORES], "readonly");
+    for (const name of STORES) {
+      const table = tx.objectStore(name);
+      table.getAllKeys().onsuccess = (e) => out.push(...e.target.result);
+      table.getAll().onsuccess = (e) => out.push(...e.target.result);
+    }
+    tx.oncomplete = resolve;
+    tx.onerror = () => reject(tx.error);
+  });
+  return out;
+}
+
+/** Whether `needle` (text, or bytes in any of their spellings) is anywhere in `value`. */
+function holds(value, needle) {
+  const bytes = typeof needle === "string" ? null : needle;
+  const texts = bytes ? [Buffer.from(bytes).toString("hex"), b64u.encode(bytes)] : [needle];
+  const seen = new Set();
+  const walk = (v) => {
+    if (v === null || v === undefined) return false;
+    if (typeof v === "string") return texts.some((t) => v.includes(t)) || (bytes !== null && Buffer.from(v).includes(Buffer.from(bytes)));
+    if (v instanceof Uint8Array) return (bytes !== null && Buffer.from(v).includes(Buffer.from(bytes))) || texts.some((t) => Buffer.from(v).includes(Buffer.from(t)));
+    if (typeof v !== "object" || seen.has(v)) return false;
+    seen.add(v);
+    return Object.values(v).some(walk);
+  };
+  return walk(value);
+}
+
+test("the_feed_opens_verified_shares_and_keeps_unverified_ones_out_of_the_list", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const shareId = await w.share(item);
+  const cid = await stranger(w);
+  const other = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.server.writeRow(cid.id, other, cid.client.write(other, { item_type: "login", name: "From Cid" }));
+  const handle = cid.client.openOwn(other);
+  const cidShare = (await shareItem({ api: cid.env.api, client: cid.client, guard: cid.guard }, handle, other, { accountId: w.bea, keys: w.server.account(w.bea).keys })).shareId;
+
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  const list = feed.list();
+  assert.equal(list.length, 1, "only the share of a confirmed sharer");
+  assert.equal(list[0].id, shareId, "the id is the share id");
+  assert.equal(list[0].name, "Netflix");
+  assert.equal(list[0].username, "ada");
+  assert.deepEqual(list[0].shared, { by: "ada@example.test", verified: true }, "the e-mail from the contact book");
+  assert.equal(list[0].readOnly, true);
+  assert.equal(list[0].source, "shared");
+  assert.equal(list[0].itemId, item);
+  // The share of a sender Bea has not confirmed waits under Sharing, with the server's e-mail and the reason.
+  assert.deepEqual(feed.health().waiting, [{ shareId: cidShare, sharerId: cid.id, sharerEmail: "cid@example.test", state: "unverified", code: "share_unverified" }]);
+  await assert.rejects(feed.open(cidShare), (e) => e.code === "not_found");
+  // Only the verified share is kept in the store: its grant and the last good row, as ciphertext.
+  const kept = await shared.list(await w.store.open(), w.scope);
+  assert.deepEqual(kept.map((r) => r.shareId), [shareId]);
+  assert.equal(kept[0].row.rev, 1);
+  // The item opens read-only, as a shared handle.
+  const opened = await feed.open(shareId);
+  assert.equal(opened.view.shared, true);
+  assert.equal(opened.view.read_only, true);
+  await opened.close();
+  // Bea's floor for the item went into her book.
+  assert.ok(w.server.account(w.bea).book.rev >= 2);
+  feed.stop();
+});
+
+test("a_stopped_share_leaves_no_byte_in_indexeddb", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const shareId = await w.share(item);
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  const grant = w.server.shares.get(shareId);
+  const { ik_seal: ikSeal } = grant;
+  const blob = w.server.account(w.ada).items.get(item).blob;
+  assert.ok(holds(await everything(w.db), shareId) && holds(await everything(w.db), ikSeal) && holds(await everything(w.db), blob), "the share is in the store (the check can fail)");
+  // Ada stops between two rounds.
+  await stopSharing(w.adaEnv, item, [shareId]);
+  await feed.refresh();
+  assert.deepEqual(feed.list(), []);
+  assert.equal(w.clients[w.bea].opened.size, 0, "the share is closed");
+  const all = await everything(w.db);
+  for (const needle of [shareId, ikSeal, blob, b64u.decode(ikSeal), b64u.decode(blob)]) assert.ok(!holds(all, needle), "nothing of the share is left");
+  feed.stop();
+});
+
+test("a_lower_rev_is_refused_and_the_last_good_version_stays", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const shareId = await w.share(item);
+  const old = w.server.handle(w.bea, "GET", `/api/sharing/rows/${shareId}`).body; // revision 1, signed
+  w.write(item, { ...LOGIN, name: "Netflix (new)" });
+  await w.sign(item);
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  assert.equal(feed.list()[0].rev, 2);
+  // The sharer writes revision 3, and the server answers the row with the old revision 1.
+  w.write(item, { ...LOGIN, name: "Netflix (newest)" });
+  await w.sign(item);
+  const real = w.server.handle.bind(w.server);
+  w.server.handle = (who, method, path, body) => (path === `/api/sharing/rows/${shareId}` ? { status: 200, body: old } : real(who, method, path, body));
+  await feed.refresh();
+  assert.equal(feed.list()[0].rev, 2, "the last good version stays");
+  assert.equal(feed.list()[0].name, "Netflix (new)");
+  assert.deepEqual(feed.health().refused, [{ shareId, code: "shared_rev_lower" }]);
+  assert.equal((await shared.get(await w.store.open(), w.scope, shareId)).row.rev, 2, "the store keeps the last good row");
+  // A row without a valid signature is refused the same way.
+  w.server.handle = (who, method, path, body) => (path === `/api/sharing/rows/${shareId}`
+    ? { status: 200, body: { ...real(who, method, path, body).body, row_sig: b64u.encode(new Uint8Array(64)) } } : real(who, method, path, body));
+  await feed.refresh();
+  assert.deepEqual(feed.health().refused, [{ shareId, code: "shared_row_invalid" }]);
+  assert.equal(feed.list()[0].rev, 2);
+  // An honest server again: the newest signed revision opens.
+  w.server.handle = real;
+  await feed.refresh();
+  assert.equal(feed.list()[0].rev, 3);
+  assert.deepEqual(feed.health().refused, []);
+  feed.stop();
+});
+
+test("a_changed_sharer_key_hides_the_item_and_says_key_changed", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const shareId = await w.share(item);
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  assert.equal(feed.list().length, 1);
+  // The server shows other keys for Ada (a rotation, or a swap): sharing stops until Bea compares the code again.
+  w.server.account(w.ada).keys = keysOf(w.ada, 2);
+  await feed.refresh();
+  assert.deepEqual(feed.list(), [], "the item is hidden");
+  assert.deepEqual(feed.health().waiting.map((x) => [x.shareId, x.state, x.code]), [[shareId, "key_changed", "share_key_changed"]]);
+  assert.deepEqual(await shared.list(await w.store.open(), w.scope), [], "and gone from the store");
+  await assert.rejects(feed.open(shareId), (e) => e.code === "not_found");
+  feed.stop();
+});
+
+test("the_shared_event_and_focus_refresh_the_feed", async () => {
+  const clock = fakeClock();
+  const page = fakePageEvents();
+  const w = await world({ clock, page });
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  const stream = fakeStreamApi();
+  const channel = createLiveChannel({
+    api: stream, onHint: () => {}, onShared: () => feed.refresh(), win: fakePageEvents(),
+    timers: { set: (fn, ms) => clock.setTimeout(fn, ms), clear: (id) => clock.clearTimeout(id) }, now: clock.now, random: () => 0.5,
+  });
+  channel.start();
+  await settle();
+  stream.last.hello(1);
+  await settle();
+  const first = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(first);
+  await w.share(first);
+  assert.equal(feed.list().length, 0, "nothing until the feed reads");
+  stream.last.push("event: shared\ndata: {}\n\n");
+  await settle(200);
+  assert.equal(feed.list().length, 1, "the event read the inbox");
+  const second = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(second);
+  await w.share(second);
+  page.fire("focus");
+  await settle(200);
+  assert.equal(feed.list().length, 2, "the focus read it");
+  const third = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(third);
+  await w.share(third);
+  clock.advance(POLL_MS);
+  await settle(200);
+  assert.equal(feed.list().length, 3, "and so does the five-minute round");
+  channel.stop();
+  feed.stop();
+  // A stopped feed hears nothing more.
+  page.fire("focus");
+  assert.equal(page.count(), 0);
+});
+
+test("offline_the_cached_shares_open", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const shareId = await w.share(item);
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  feed.stop();
+  // The next unlock, without a network: the record, the book and the shares come from the store.
+  w.server.offline = true;
+  const again = w.makeFeed();
+  await again.start();
+  assert.deepEqual(again.list().map((i) => [i.id, i.name, i.shared.by]), [[shareId, "Netflix", "ada@example.test"]]);
+  await again.refresh();
+  assert.equal(again.health().offline, true);
+  assert.equal(again.list().length, 1, "an offline round keeps what is cached");
+  const opened = await again.open(shareId);
+  assert.equal(opened.view.name, "Netflix");
+  await opened.close();
+  again.stop();
+});
+
+test("mergedItems_routes_open_to_the_right_source_and_keeps_ids_apart", async () => {
+  const own = { list: () => [{ id: "a".repeat(32), name: "Mine" }], open: async (id) => ({ from: "own", id }) };
+  const feed = {
+    list: () => [{ id: "b".repeat(32), name: "Shared", source: "shared" }, { id: "a".repeat(32), name: "Collides", source: "shared" }],
+    open: async (id) => ({ from: "shared", id }),
+  };
+  const merged = mergedItems(own, feed);
+  assert.deepEqual(merged.list().map((i) => i.name), ["Mine", "Shared"], "own first; a shared id that is an own id is left out");
+  assert.deepEqual(await merged.open("b".repeat(32)), { from: "shared", id: "b".repeat(32) });
+  assert.deepEqual(await merged.open("a".repeat(32)), { from: "own", id: "a".repeat(32) });
+  assert.deepEqual(await merged.open("c".repeat(32)), { from: "own", id: "c".repeat(32) }, "the engine answers an unknown id");
+  // The merged view is given the engine's reading part only: it has no write to hand on.
+  assert.deepEqual(Object.keys(merged).sort(), ["list", "open"]);
+});
+
+test("lock_and_forget_server_clear_the_feed", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const shareId = await w.share(item);
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  const opened = await feed.open(shareId);
+  assert.ok(w.clients[w.bea].handles.has(opened.handle));
+  // A lock: every shared handle closes and the index is empty. The ciphertext stays for the next unlock.
+  feed.stop();
+  assert.deepEqual(feed.list(), []);
+  assert.equal(w.clients[w.bea].opened.size, 0);
+  assert.equal(w.clients[w.bea].handles.size, 0);
+  assert.equal((await shared.list(await w.store.open(), w.scope)).length, 1);
+  // Another account on the same browser, and the same account on another server, keep theirs.
+  const db = await w.store.open();
+  const elsewhere = { serverUrl: "https://other.example", accountId: w.bea };
+  await shared.put(db, elsewhere, { shareId, grant: { kept: true }, row: null });
+  await shared.setRecord(db, { serverUrl: SERVER, accountId: w.ada }, new Uint8Array([1, 2, 3]));
+  // Signing out clears the shares and the meta record; the device's sealed record stays.
+  await cache.clearAccount(db, w.bea);
+  assert.deepEqual(await shared.list(db, w.scope), []);
+  assert.ok((await shared.record(db, w.scope)) !== null);
+  assert.deepEqual(await shared.list(db, elsewhere), [], "signing out is for the account on every server");
+  await shared.put(db, w.scope, { shareId, grant: { kept: true }, row: null });
+  await shared.put(db, elsewhere, { shareId, grant: { kept: true }, row: null });
+  // "Forget this server" clears everything of the account on this server, the record too.
+  const result = await forgetServer(db, SERVER, w.bea);
+  assert.equal(result.removed.shared, 2, "the share and the device record (signing out took the meta record)");
+  assert.deepEqual(await shared.list(db, w.scope), []);
+  assert.equal(await shared.record(db, w.scope), null);
+  assert.equal((await shared.list(db, elsewhere)).length, 1, "another server's records stay");
+  assert.ok((await shared.record(db, { serverUrl: SERVER, accountId: w.ada })) !== null, "another account's record stays");
+});

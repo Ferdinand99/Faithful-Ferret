@@ -362,7 +362,7 @@ test("the_notice_texts_exist_for_every_kind_and_actor", async () => {
   for (const lang of ["en", "nb"]) {
     const { t, missing } = i18n(lang);
     await withDom(async () => {
-      const kinds = ["account_created", "sign_in_code_issued", "sign_in_code_redeemed", "account_disabled", "account_enabled", "signed_out_everywhere", "server_restored", "later_kind"];
+      const kinds = ["account_created", "sign_in_code_issued", "sign_in_code_redeemed", "account_disabled", "account_enabled", "signed_out_everywhere", "server_restored", "shares_ended", "later_kind"];
       for (const [i, kind] of kinds.entries()) {
         for (const actor of ["admin", "server_command", "server", "account"]) {
           accountNoticeView({ t, events: [event(10 + i, kind, actor, ""), event(5, "account_disabled")], locale: lang, now: AT * 1000 });

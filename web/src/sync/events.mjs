@@ -1,8 +1,11 @@
 // The live-update channel: a reader for the server's event stream and the
 // client that keeps one stream open. An event is only a hint (Spec: Fase 1
 // section 8.2, 8.7): it carries a `seq` and nothing else, and the engine reads
-// and checks the feed itself. Nothing here decodes anything but a small JSON
-// number, and nothing here is ever evaluated.
+// and checks the feed itself. The event `shared` (delivery 2, § 8.9) carries
+// nothing at all: it tells the feed of shared items to read its inbox
+// (`onShared`); a client without that feed, as 0.13 was, ignores it.
+// Nothing here decodes anything but a small JSON number, and nothing here is
+// ever evaluated.
 //
 // Reading the stream follows the WHATWG event-stream rules (lines end in LF,
 // CR or CRLF; a blank line ends an event; a line that starts with a colon is a
@@ -191,6 +194,7 @@ function seqOf(data) {
  *   now?: () => number,
  *   onHint: (seq: number | null) => unknown,
  *   onState?: (state: LiveState) => void,
+ *   onShared?: () => unknown,
  *   confirm?: () => Promise<unknown>,
  *   helloTimeoutMs?: number,
  *   silenceMs?: number,
@@ -209,6 +213,7 @@ export function createLiveChannel({
   now = Date.now,
   onHint,
   onState = () => {},
+  onShared,
   confirm,
   helloTimeoutMs = 10_000,
   silenceMs = 60_000,
@@ -438,6 +443,14 @@ export function createLiveChannel({
             hint(seq);
           } else if (item.event === "sync" && one.hello) {
             hint(seqOf(item.data));
+          } else if (item.event === "shared" && one.hello && onShared !== undefined) {
+            // Its data is not read: the feed reads and checks the inbox itself.
+            try {
+              const result = onShared();
+              if (result && typeof (/** @type {any} */ (result)).catch === "function") /** @type {any} */ (result).catch(() => {});
+            } catch {
+              // A failed read is the feed's to report.
+            }
           }
         }
       }

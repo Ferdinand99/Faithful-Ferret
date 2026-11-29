@@ -2,7 +2,8 @@
 // started, a channel to the server's event stream is opened for it, and when
 // the engine stops (the vault locks, or the session ends) the channel is
 // closed. An event only makes the engine read the feed now; it carries nothing
-// the engine would trust (Spec: Fase 1 section 8.2).
+// the engine would trust (Spec: Fase 1 section 8.2). The event `shared` makes
+// the feed of shared items read its inbox (section 8.9).
 //
 // The screen shows `state()` and listens with `on("state", fn)`.
 import { createLiveChannel } from "../sync/events.mjs";
@@ -42,6 +43,8 @@ export default {
       const made = createLiveChannel({
         api,
         onHint: () => engine.syncNow(),
+        // The event `shared`: the feed of shared items that runs beside this engine reads its inbox.
+        onShared: () => (typeof sync.sharedFeed === "function" ? sync.sharedFeed()?.refresh() : undefined),
         // After each connection, the session must still be the account the engine runs for (`flows/sessionBound.mjs`).
         ...(typeof sync.confirmSession === "function" ? { confirm: () => sync.confirmSession(engine) } : {}),
         onState: (next) => {

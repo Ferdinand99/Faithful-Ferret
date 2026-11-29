@@ -1,0 +1,142 @@
+// The account's user keys for sharing (spec Fase 1 § 4.5, "When they are made", "Rotation"; § 4.6
+// `user-keys.put`). The web vault and the browser extension share this file (extension/shared.json): it takes
+// the API client and the crypto client from outside and assumes no cookie.
+//
+// After every unlock the client calls `ensureUserKeys`:
+//
+//   GET /api/sharing/keys/self          the keys the server holds, or 404
+//   vault.user_keys_action(shown)       the device's pin decides: open them, make the first ones, or rotate
+//                                       forward after an accepted restore. A 404 or older keys inside the
+//                                       pin's restore epoch are `user_keys_older`: an attack or a denial, so
+//                                       nothing is made (never new keys over a suspicious 404)
+//   open:    vault.user_keys_open(shown)                  -> the own code
+//   create:  vault.user_keys_new(shown), signed PUT       -> 201/200: vault.user_keys_commit() -> the own code
+//                                                        -> 409: another tab or device was first: read the
+//                                                           keys again, open and pin them (made once)
+//
+// The device's sharing record holds the pin: it must be open (`sharing_record_open`) before, and `record.save()`
+// stores it sealed after every change. Nothing here is a secret: the upload holds public keys, a signature and
+// the seeds sealed under VK; the proof and the nonce are public.
+import { ApiError } from "../api.mjs";
+import { b64u } from "../b64.mjs";
+import { encodeWireBytes, NONCE_LEN, PROOF_LEN } from "../wire.mjs";
+
+/** The path of the own keys. */
+export const KEYS_SELF_PATH = "/api/sharing/keys/self";
+
+/** The signed operation that uploads the keys. */
+export const USER_KEYS_OP = "user-keys.put";
+
+/**
+ * What a flow of sharing is given: the API client (session-bound in the web vault, the device's tokens in the
+ * extension) and the crypto client. `record.save()` stores the device's sharing record after a change.
+ * @typedef {{ api: any, client: any, record?: { save(): Promise<void> } }} SharingEnv
+ */
+
+/** The bytes of the own keys as the binding takes them, from the wire. @param {Record<string, any>} wire */
+export function ownKeysOf(wire) {
+  return {
+    key_generation: wire.key_generation,
+    sign_public: b64u.decode(wire.sign_public),
+    seal_public: b64u.decode(wire.seal_public),
+    self_sig: b64u.decode(wire.self_sig),
+    keys_wrap: b64u.decode(wire.keys_wrap),
+    vk_epoch: wire.vk_epoch,
+  };
+}
+
+/** The wire form of an upload the binding made. @param {Record<string, any>} up */
+function uploadWire(up) {
+  return {
+    key_generation: up.key_generation,
+    sign_public: b64u.encode(up.sign_public),
+    seal_public: b64u.encode(up.seal_public),
+    self_sig: b64u.encode(up.self_sig),
+    keys_wrap: b64u.encode(up.keys_wrap),
+    vk_epoch: up.vk_epoch,
+  };
+}
+
+/**
+ * The own keys the server holds (`GET /api/sharing/keys/self`), in the wire form, or null for `404`. It makes
+ * nothing.
+ * @param {{ api: any }} env
+ * @returns {Promise<Record<string, any> | null>}
+ */
+export async function readUserKeys({ api }) {
+  try {
+    return await api.get(KEYS_SELF_PATH, { shape: "user_keys_self_res" });
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 404) return null;
+    throw error;
+  }
+}
+
+/**
+ * Uploads keys the binding made, with the `sk_a` proof `user-keys.put` over the exact bytes.
+ * @param {{ api: any, client: any }} env
+ * @param {Record<string, any>} up
+ */
+async function putKeys({ api, client }, up) {
+  const bytes = encodeWireBytes("user_keys_put_req", uploadWire(up));
+  const challenge = await api.post("/api/auth/challenge", undefined, { shape: "challenge_res" });
+  const nonce = b64u.decode(challenge.nonce);
+  if (nonce.length !== NONCE_LEN) throw new ApiError(200, "bad_response");
+  const proof = await client.vault.auth_sign(USER_KEYS_OP, nonce.slice(), bytes.slice());
+  if (!(proof instanceof Uint8Array) || proof.length !== PROOF_LEN) throw new ApiError(200, "bad_response");
+  await api.sendSigned("PUT", KEYS_SELF_PATH, bytes, { nonce, proof }, { empty: true });
+}
+
+/**
+ * Uploads `up` and pins it once the server took it; a `409` (another tab or device was first) reads the keys
+ * the server holds now and opens and pins those. Answers the own code.
+ * @param {SharingEnv} env
+ * @param {Record<string, any>} up
+ * @returns {Promise<{ code: string }>}
+ */
+async function upload(env, up) {
+  const { client } = env;
+  try {
+    await putKeys(env, up);
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 409) throw error;
+    const winner = await readUserKeys(env);
+    if (winner === null) throw error; // the server took none and says another did: say so, make nothing more
+    const opened = await client.vault.user_keys_open(ownKeysOf(winner));
+    await env.record?.save();
+    return { code: opened.code };
+  }
+  const committed = await client.vault.user_keys_commit();
+  await env.record?.save();
+  return { code: committed.code };
+}
+
+/**
+ * Makes sure the account has user keys and the device holds them open: after every unlock. Answers the own
+ * sharing code. Rejects with the binding's `user_keys_older` when the server shows older or other keys than
+ * this device pinned, or none inside the pin's restore epoch: warn, and make nothing.
+ * @param {SharingEnv} env
+ * @returns {Promise<{ code: string }>}
+ */
+export async function ensureUserKeys(env) {
+  const { client } = env;
+  const shown = await readUserKeys(env);
+  const own = shown === null ? null : ownKeysOf(shown);
+  const { action } = await client.vault.user_keys_action(own);
+  if (action === "open") {
+    const opened = await client.vault.user_keys_open(own);
+    await env.record?.save();
+    return { code: opened.code };
+  }
+  return upload(env, await client.vault.user_keys_new(own));
+}
+
+/**
+ * "Replace my sharing keys": new keys at the next generation, uploaded and pinned. The caller re-keys every item
+ * it shares afterwards (`maintainShares` with `rekeyAll`), so every grant and row is signed with the new key.
+ * @param {SharingEnv} env
+ * @returns {Promise<{ code: string }>}
+ */
+export async function rotateUserKeys(env) {
+  return upload(env, await env.client.vault.user_keys_rotate());
+}

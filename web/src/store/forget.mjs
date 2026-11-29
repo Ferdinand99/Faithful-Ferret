@@ -9,7 +9,10 @@
 // the note about an accepted restore (`restore.note.<server>.<account>`, one per
 // server, so it goes even when the other records are shared), the date of the last
 // export (`export.reminder.<server>.<account>`, likewise), what "Activity" last
-// showed (`activity.seen.<server>.<account>`, likewise) and the device secrets.
+// showed (`activity.seen.<server>.<account>`, likewise), the device secrets, and
+// everything of the store `shared` for this server and account (the shares, the
+// meta record and the device's sealed sharing record; keyed by server, so never
+// another origin's).
 // What stays: this browser's device id, and everything that belongs to another
 // account or another server.
 //
@@ -28,9 +31,10 @@ import { activitySeenKey } from "./activitySeen.mjs";
 import { exportReminderKey } from "./exportReminder.mjs";
 import { req, run, serverKey } from "./idb.mjs";
 import { restoreNoteKey } from "./restoreNote.mjs";
+import { removeOfAccount } from "./shared.mjs";
 
 /** The stores this removes from, in the order the report lists them. */
-export const FORGET_STORES = Object.freeze(["pinned", "sync_state", "rows", "outbox", "trash", "settings", "device_secrets"]);
+export const FORGET_STORES = Object.freeze(["pinned", "sync_state", "rows", "outbox", "trash", "settings", "device_secrets", "shared"]);
 
 /** @param {unknown} accountId */
 function checkAccount(accountId) {
@@ -58,7 +62,7 @@ export async function forgetServer(store, serverUrl, accountId) {
   const reminderKey = exportReminderKey(serverUrl, accountId);
   const seenKey = activitySeenKey(serverUrl, accountId);
 
-  return run(store, FORGET_STORES, "readwrite", async ([pinned, syncState, rows, outbox, trash, settings, secrets]) => {
+  return run(store, FORGET_STORES, "readwrite", async ([pinned, syncState, rows, outbox, trash, settings, secrets, sharedTable]) => {
     /** @type {Record<string, number>} */
     const removed = {};
     // A record under one key.
@@ -106,6 +110,8 @@ export async function forgetServer(store, serverUrl, accountId) {
     const queued = shared ? [] : await req(outbox.index("by_scope").getAllKeys(ofAccount));
     for (const primary of queued) await req(outbox.delete(primary));
     removed.outbox = queued.length;
+    // The store `shared` is keyed by the server: only this origin's records go, also when the account is shared.
+    removed.shared = await removeOfAccount(sharedTable, accountId, { server, all: true });
     const report = Object.fromEntries(FORGET_STORES.map((name) => [name, removed[name]]));
     return shared ? { removed: report, shared: true } : { removed: report };
   });

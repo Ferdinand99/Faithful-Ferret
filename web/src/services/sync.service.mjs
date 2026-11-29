@@ -19,6 +19,14 @@
 // not poll `current()`: they register with `onEngine`, which hands them each
 // engine once it has started and `null` once it has stopped.
 //
+// Items other accounts share with this one come through a feed of their own (`sync/shared.mjs`), which runs beside the
+// engine in the same tab and stops with it: it is started once the engine runs, the device's user keys are then made
+// or opened (`flows/userKeys.mjs`, so after every unlock), and it is stopped when the engine is retired (a lock,
+// standby, another account's session). `items()` lists the own items and the shared ones together (`mergedItems`);
+// `sharing()` gives the flows of sharing what they take: the bound API client, the crypto client, the store, the
+// account, a guard over the engine (never the engine) and the device's sharing record. After each change of the vault
+// the sharer's side is kept up (`maintainShares`: sign a newer row, or re-key).
+//
 // The engine's requests are bound to the account it runs for (`flows/sessionBound.mjs`): when the session of the
 // browser profile turns out to be another account's (another tab signed in as it), the engine is stopped at once,
 // with its outbox kept, and `onSessionOther` tells the page, which locks the tab.
@@ -28,6 +36,12 @@ import { serverKey } from "../store/idb.mjs";
 import { createSyncEngine, SyncError } from "../sync/engine.mjs";
 import { memoryStore, unavailableMemory } from "../sync/memory.mjs";
 import { createOwner, ownerName } from "../sync/owner.mjs";
+import { ensureUserKeys } from "../flows/userKeys.mjs";
+import { afterRestoreDone, afterRestoreItems, maintainShares } from "../flows/share.mjs";
+import { createSharedFeed, mergedItems } from "../sync/shared.mjs";
+
+/** How long after a change of the vault the sharer's side is looked at (changes that come together share one look). */
+const MAINTAIN_DELAY_MS = 1_500;
 
 /**
  * The sync memory of an account. Where the browser has no Web Locks the engine
@@ -81,8 +95,125 @@ export default {
     };
     /** Ends the announced engine, if there is one. */
     const retire = () => {
+      stopShared();
       if (announced !== null) announce(null);
     };
+
+    // ---- the feed of shared items, beside the engine
+    /**
+     * What runs beside the engine for sharing, or null.
+     * @type {{ engine: any, feed: ReturnType<typeof createSharedFeed>, env: any, keys: { code: string | null, error: string | null }, off: () => void, timer: any, running: Promise<void> | null } | null}
+     */
+    let sharing = null;
+    /** @type {Set<(feed: ReturnType<typeof createSharedFeed> | null) => void>} */
+    const feedListeners = new Set();
+    /** @param {ReturnType<typeof createSharedFeed> | null} next */
+    const announceFeed = (next) => {
+      for (const listener of [...feedListeners]) {
+        try {
+          listener(next);
+        } catch {
+          // A listener that throws must not stop the feed or the others.
+        }
+      }
+    };
+    const clock = () => timers ?? globalThis;
+
+    function stopShared() {
+      const old = sharing;
+      sharing = null;
+      if (old === null) return;
+      old.off();
+      if (old.timer !== null) clock().clearTimeout(old.timer);
+      old.feed.stop();
+      announceFeed(null);
+    }
+
+    /**
+     * The sharer's side after a change: sign a newer row, or re-key (see `flows/share.mjs`).
+     * @param {NonNullable<typeof sharing>} one
+     * @returns {Promise<void>}
+     */
+    async function maintain(one) {
+      if (sharing !== one || one.keys.code === null) return;
+      if (one.running !== null) return one.running;
+      one.running = (async () => {
+        try {
+          const info = one.feed.recordInfo();
+          const restoreItems = await afterRestoreItems(one.env, info);
+          if (sharing !== one) return;
+          const done = await maintainShares({ ...one.env, own: { list: () => one.engine.list() }, afterRestore: restoreItems });
+          if (restoreItems.length > 0 && !done.skipped.some((id) => restoreItems.includes(id))) await afterRestoreDone(one.env, info.restoreEpoch);
+        } catch {
+          // Offline, or the server refused: the next change or round tries again.
+        } finally {
+          one.running = null;
+        }
+      })();
+      return one.running;
+    }
+
+    /**
+     * Starts the feed of shared items for an engine that has just started, then makes or opens the user keys.
+     * @param {ReturnType<typeof createSyncEngine>} made
+     * @param {import("../store/cache.mjs").Scope} scope
+     * @param {any} boundApi
+     */
+    function startShared(made, scope, boundApi) {
+      stopShared();
+      // A crypto client without the sharing calls (an older WASM package) runs the vault without the feed.
+      if (typeof client?.vault?.sharing_record_open !== "function") return;
+      /** @type {string} */
+      let server;
+      try {
+        server = serverKey(serverUrl);
+      } catch {
+        return;
+      }
+      const where = { serverUrl: server, accountId: scope.accountId };
+      const feed = createSharedFeed({ api: boundApi, client, store, scope: { ...where, vaultId: scope.vaultId, vkEpoch: scope.vkEpoch } });
+      const guard = {
+        /** @param {string} id */
+        pending: (id) => {
+          const item = made.list().find((i) => i.id === id);
+          return item !== undefined && (item.pending || item.conflict || item.blocked);
+        },
+        /** @param {string} id */
+        open: (id) => made.open(id),
+        syncNow: () => made.syncNow(),
+      };
+      const env = { api: boundApi, client, store, scope: where, guard, record: { save: feed.saveRecord } };
+      /** @type {NonNullable<typeof sharing>} */
+      const one = { engine: made, feed, env, keys: { code: null, error: null }, off: () => {}, timer: null, running: null };
+      sharing = one;
+      if (typeof made.on === "function") {
+        one.off = made.on("changed", () => {
+          if (sharing !== one || one.timer !== null) return;
+          one.timer = clock().setTimeout(() => {
+            one.timer = null;
+            void maintain(one);
+          }, MAINTAIN_DELAY_MS);
+        });
+      }
+      void (async () => {
+        try {
+          await feed.start();
+          if (sharing !== one) return;
+          announceFeed(feed);
+          try {
+            one.keys = { code: (await ensureUserKeys(env)).code, error: null };
+          } catch (error) {
+            // `user_keys_older` is a warning the Sharing page shows: nothing was made.
+            one.keys = { code: null, error: /** @type {any} */ (error)?.code ?? "internal" };
+          }
+          if (sharing !== one) return;
+          await feed.refresh();
+          await maintain(one);
+        } catch {
+          // The feed reports its own state (`health()`); the vault works without it.
+        }
+      })();
+    }
     const running = () => {
       if (!engine) throw new Error("the sync engine is not running");
       return engine;
@@ -279,6 +410,7 @@ export default {
       // A stop (or another start, or a hand-over) that came while this one was starting has replaced the engine: it is not announced.
       if (engine !== made) return null;
       announce(made);
+      startShared(made, scope, bound.api);
       return made;
     }
 
@@ -527,6 +659,40 @@ export default {
       },
       /** The running engine, or null (locked, or not started yet). */
       current: () => engine,
+      /** The feed of shared items that runs beside the engine, or null. */
+      sharedFeed: () => sharing?.feed ?? null,
+      /**
+       * Calls `listener` with the feed once it has opened what the store holds, and with null once it has stopped.
+       * Returns the function that removes the listener.
+       * @param {(feed: ReturnType<typeof createSharedFeed> | null) => void} listener
+       * @returns {() => void}
+       */
+      onFeed(listener) {
+        feedListeners.add(listener);
+        return () => void feedListeners.delete(listener);
+      },
+      /**
+       * The own items and the shared ones together (own first): `{ list, open }`, the engine's reading part only. Null
+       * while no engine runs.
+       */
+      items() {
+        if (engine === null) return null;
+        const made = engine;
+        const own = { list: () => made.list(), open: (/** @type {string} */ id) => made.open(id) };
+        const feed = sharing?.engine === made ? sharing.feed : null;
+        return feed === null ? own : mergedItems(own, feed);
+      },
+      /**
+       * What the flows of sharing take (`flows/{contacts,share,userKeys}.mjs`): the bound API client, the crypto client,
+       * the store, the account, the guard over the engine and the device's record; `active` names the shares active in
+       * the inbox now, `keys` the own code (or the code of why there is none), and `maintain()` runs the sharer's side
+       * now. Null while no feed runs.
+       */
+      sharing() {
+        const one = sharing;
+        if (one === null) return null;
+        return { ...one.env, active: one.feed.activeShares(), keys: { ...one.keys }, maintain: () => maintain(one) };
+      },
       /**
        * Checks that the session of the browser profile is still the account an engine runs for (the live channel asks
        * after each connection). Rejects with `401 session_other_account` (and stops the engine) when it is another

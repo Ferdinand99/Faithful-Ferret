@@ -29,9 +29,11 @@ import { checkStep, MAX_EVENTS_PAGE } from "../wire.mjs";
 /** The address of the account log. */
 export const EVENTS_PATH = "/api/account/events";
 
-/** The kinds of delivery 1; any other kind is "Other event" on the page. */
+/** The kinds the page knows (delivery 1, and `shares_ended` of delivery 2); any other kind is "Other event" on the page. */
 export const EVENT_KINDS = Object.freeze([
   "account_created", "sign_in_code_issued", "sign_in_code_redeemed", "account_disabled", "account_enabled", "signed_out_everywhere", "server_restored",
+  // Delivery 2: an administrator (or a command on the server) deleted an account this one shared items with, or received them from.
+  "shares_ended",
 ]);
 
 /** The actors whose events are a notice: everything that the account did not do itself. */
