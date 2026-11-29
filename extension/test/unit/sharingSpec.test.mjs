@@ -45,6 +45,15 @@ test("the_sharing_constructions_are_in_the_spec", () => {
     "A **lower** generation than the pinned one is no change but an attack",
     // The device keeps what it must hold against the server.
     "- **The device's sharing record.**",
+    // The pins follow the accepted restore epoch: after a restore the devices rotate forward.
+    "**After a restore the user accepts**",
+    "it **rotates forward**, with fresh seeds at a generation above its pin",
+    "the server replaces the row with any higher generation",
+    // Floors of a lower epoch never come back in a merge.
+    "**Merging across epochs:**",
+    // The record names contacts and items, so it is sealed at rest.
+    "| `K_record` | `ferret/v1/sharing-record` |",
+    "**sealed at rest** under `K_record`",
   ]) {
     assert.ok(keys.includes(rule), rule);
   }
