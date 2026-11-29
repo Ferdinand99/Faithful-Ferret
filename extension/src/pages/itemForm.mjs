@@ -1,0 +1,429 @@
+// The popup's edit form (the `edit` feature; design document, section 10.11, and the approved sketch "Edit"): Cancel and
+// Save at the top, then Name, E-mail, User name, Password (show, generate, and the note about the history when the item
+// has a password), the one-time code (hidden text, show, the facts, "Preview: 123 456", "Remove code" / "Keep" and the
+// warning about the server's own host), Website and the login's notes, and "Move to trash" at the bottom.
+//
+// The form never holds a stored secret. The password and the one-time code fields start empty with the hint that an
+// empty field keeps what is stored; "show" shows only what the user typed or generated. "Generate" asks the background
+// for a value with the generator's options (`generate`, UK143). The one-time code is checked by the background 300 ms
+// after the last key (`totp_preview`), which answers its facts and code and never the secret; every refusal is one text.
+// "Save" sends what changed (itemFormFlow.mjs) with the edit reference; Enter in a field saves, never deletes: the only
+// submit button is Save, and "Move to trash" is a plain button that never has the focus when the form opens (UK139).
+//
+// A save that the background refused because the item changed elsewhere (`item_changed`) keeps nothing: the form is
+// emptied and says so, with "Open again". The form is emptied too when it is saved, cancelled, deleted, and when the
+// vault locks (the popup calls `wipe`).
+//
+// Nothing typed here is kept outside the fields: it is never stored, logged or put in an attribute.
+
+import { el, mount } from "../shared/dom.mjs";
+import { FEATURES } from "../shared/features.mjs";
+import { EDIT_LIMITS } from "../shared/protocol.mjs";
+import { groupCode } from "./codeCard.mjs";
+import { createGeneratorFlow, errorKey as generatorErrorKey } from "./generatorView.mjs";
+import { createPreviewer, errorKey, isDirty, previewOf, saveRequest, stateOfEdit, stateOfNew } from "./itemFormFlow.mjs";
+
+/** @typedef {import("./page.mjs").Texts} Texts */
+/** @typedef {import("./itemFormFlow.mjs").FormState} FormState */
+
+/** What browsers and other password managers are asked to leave alone on a field that is not a sign-in (as the web vault does). */
+const IGNORE = Object.freeze({ "data-1p-ignore": "true", "data-lpignore": "true", "data-bwignore": "true", "data-form-type": "other" });
+
+/** Counts the forms, so the ids of one form never meet another's. */
+let forms = 0;
+
+/** An icon of the form, drawn by edit.css as a mask in the text colour. @param {string} name */
+const icon = (name) => el("span", { class: `ff-ico ff-ico-${name}`, "aria-hidden": "true" });
+
+/**
+ * @param {{
+ *   texts: Texts,
+ *   ui: { request: import("./ui.mjs").Request },
+ *   mode: "edit" | "new",
+ *   start: any,
+ *   options: { load(): Promise<any> },
+ *   onSaved: (result: { pending: boolean, ref: string | null, name: string }) => void,
+ *   onCancel: () => void,
+ *   onDeleted: (result: { undoId: string, pending: boolean, hasPasskey: boolean, name: string }) => void,
+ *   onReopen?: (() => void) | null,
+ *   serverHost?: string,
+ *   timers?: { setTimeout(fn: () => void, ms: number): unknown, clearTimeout(id: any): void },
+ * }} deps `start`: the answer of `item_edit_open` (edit) or of `item_new_prefill` (new); `options`: the generator's
+ *   options (generatorView.mjs `createOptionsStore`); `onReopen`: "Open again" after the item changed elsewhere;
+ *   `serverHost`: the host of the signed-in server, for the warning about a code of the Ferret account itself
+ * @returns {{ root: HTMLElement, wipe(): void, dirty(): boolean, focus(): void }}
+ */
+export function createItemForm({ texts, ui, mode, start, options, onSaved, onCancel, onDeleted, onReopen = null, serverHost = "", timers = globalThis }) {
+  if (!FEATURES.edit) throw new TypeError("itemForm: the edit feature is off");
+  const t = texts.t;
+  forms += 1;
+  const idOf = (/** @type {string} */ name) => `ff-edit-${forms}-${name}`;
+  /** @type {FormState} */
+  const begin = mode === "edit" ? stateOfEdit(start) : stateOfNew(start ?? {});
+  const has = begin.start;
+  let removeTotp = false;
+  let busy = false;
+  /** Set once the form was emptied for good (saved, cancelled, deleted, changed elsewhere, locked): late answers do nothing. */
+  let ended = false;
+  const generator = createGeneratorFlow(ui.request);
+
+  // ------------------------------------------------------------ the fields
+
+  /**
+   * A labelled field of the form.
+   * @param {{ key: string, label: string, max: number, value?: string, type?: string, inputmode?: string, multiline?: boolean, ltr?: boolean, spell?: boolean }} o
+   */
+  function field({ key, label, max, value = "", type = "text", inputmode, multiline = false, ltr = false, spell = false }) {
+    const input = /** @type {HTMLInputElement} */ (
+      el(multiline ? "textarea" : "input", {
+        id: idOf(key),
+        class: multiline ? "ff-input ff-edit-notes" : "ff-input",
+        type: multiline ? null : type,
+        rows: multiline ? 4 : null,
+        autocomplete: "off",
+        inputmode: inputmode ?? null,
+        maxlength: max,
+        dir: ltr ? "ltr" : null,
+        "data-role": `edit-${key}`,
+      })
+    );
+    input.value = value;
+    input.spellcheck = spell;
+    const row = el("div", { class: "ff-field ff-edit-field", "data-role": `edit-field-${key}` }, el("label", { for: idOf(key), class: "ff-label" }, label), input);
+    return { row, input };
+  }
+
+  /** A show button for a hidden field: one name, and `aria-pressed` says whether the text shows. @param {string} role @param {string} label @param {string} controls */
+  const showButton = (role, label, controls) =>
+    el("button", { type: "button", class: "ff-edit-icon", "data-role": role, "aria-pressed": "false", "aria-label": label, title: label, "aria-controls": controls }, icon("eye"));
+
+  const name = field({ key: "name", label: t("edit.name"), max: EDIT_LIMITS.name, value: begin.values.name, spell: true });
+  name.input.required = true;
+  const email = field({ key: "email", label: t("edit.email"), max: EDIT_LIMITS.email, value: begin.values.email, type: "email", inputmode: "email", ltr: true });
+  const username = field({ key: "username", label: t("edit.username"), max: EDIT_LIMITS.username, value: begin.values.username, ltr: true });
+
+  // The password: empty, whatever is stored (UK134).
+  const passwordHints = has.hasPassword ? [idOf("password-unchanged"), idOf("password-history")] : [];
+  const password = /** @type {HTMLInputElement} */ (
+    el("input", {
+      id: idOf("password"),
+      class: "ff-input ff-edit-secret",
+      type: "password",
+      autocomplete: "new-password",
+      maxlength: EDIT_LIMITS.password,
+      dir: "ltr",
+      placeholder: has.hasPassword ? t("edit.password.unchanged") : null,
+      "aria-describedby": passwordHints.length > 0 ? passwordHints.join(" ") : null,
+      "data-role": "edit-password",
+      ...IGNORE,
+    })
+  );
+  password.spellcheck = false;
+  const passwordShow = showButton("edit-password-show", t("edit.password.show"), idOf("password"));
+  const generateLabel = t(has.hasPassword ? "edit.password.generate_new" : "edit.password.generate");
+  const generate = el("button", { type: "button", class: "ff-edit-icon ff-edit-generate", "data-role": "edit-password-generate", "aria-label": generateLabel, title: generateLabel }, icon("generate"));
+  const passwordRow = el(
+    "div",
+    { class: "ff-field ff-edit-field", "data-role": "edit-field-password" },
+    el("label", { for: idOf("password"), class: "ff-label" }, t("edit.password")),
+    el("div", { class: "ff-edit-line" }, password, passwordShow, generate),
+    has.hasPassword ? el("p", { class: "ff-hint", id: idOf("password-unchanged"), "data-role": "edit-password-unchanged" }, t("edit.password.unchanged_hint")) : null,
+    has.hasPassword ? el("p", { class: "ff-hint", id: idOf("password-history"), "data-role": "edit-password-history" }, t("edit.password.history")) : null,
+  );
+
+  // The one-time code: empty, whatever is stored; the text is hidden like a password.
+  const totp = /** @type {HTMLInputElement} */ (
+    el("input", {
+      id: idOf("totp"),
+      class: "ff-input ff-edit-secret",
+      type: "password",
+      autocomplete: "off",
+      maxlength: EDIT_LIMITS.totp,
+      dir: "ltr",
+      placeholder: t("edit.totp.placeholder"),
+      "aria-describedby": [has.hasTotp ? idOf("totp-kept") : null, idOf("totp-info")].filter(Boolean).join(" "),
+      "data-role": "edit-totp",
+      ...IGNORE,
+    })
+  );
+  totp.spellcheck = false;
+  const totpShow = showButton("edit-totp-show", t("edit.totp.show"), idOf("totp"));
+  const totpKept = has.hasTotp ? el("p", { class: "ff-hint", id: idOf("totp-kept"), "data-role": "edit-totp-kept" }, t("edit.totp.kept")) : null;
+  const totpInfo = el("div", { class: "ff-edit-totp-info", id: idOf("totp-info"), "data-role": "edit-totp-info", "aria-live": "polite" });
+  const remove = has.hasTotp ? el("button", { type: "button", class: "ff-edit-link ff-edit-bad", "data-role": "edit-totp-remove" }, t("edit.totp.remove")) : null;
+  const keep = has.hasTotp ? el("button", { type: "button", class: "ff-edit-link", "data-role": "edit-totp-keep", hidden: true }, t("edit.totp.keep")) : null;
+  const removed = has.hasTotp ? el("p", { class: "ff-hint", "data-role": "edit-totp-removed", hidden: true }, t("edit.totp.removed")) : null;
+  const totpRow = el(
+    "div",
+    { class: "ff-field ff-edit-field", "data-role": "edit-field-totp" },
+    el("label", { for: idOf("totp"), class: "ff-label" }, t("edit.totp")),
+    el("div", { class: "ff-edit-line" }, totp, totpShow),
+    totpKept,
+    totpInfo,
+    remove !== null ? el("div", { class: "ff-edit-totp-actions" }, removed, remove, keep) : null,
+  );
+
+  const url = field({ key: "url", label: t("edit.url"), max: EDIT_LIMITS.url, value: begin.values.url, inputmode: "url", ltr: true });
+  const notes = has.notes !== null ? field({ key: "notes", label: t("edit.notes"), max: EDIT_LIMITS.notes, value: begin.values.notes, multiline: true, spell: true }) : null;
+
+  // ------------------------------------------------------------ the frame
+
+  const title = mode === "edit" ? t("edit.title", { name: has.name === "" ? t("popup.item.unnamed") : has.name }) : t("edit.new.title.login");
+  const cancel = el("button", { type: "button", class: "ff-edit-cancel", "data-role": "edit-cancel" }, t("edit.cancel"));
+  const save = el("button", { type: "submit", class: "ff-button ff-primary ff-edit-save", "data-role": "edit-save" }, t("edit.save"));
+  const heading = el("h2", { class: "ff-edit-title", id: idOf("title"), "data-role": "edit-title" }, title);
+  const status = el("p", { class: "ff-status ff-edit-status", role: "status", "data-role": "edit-status" });
+  const error = el("p", { class: "ff-error", role: "alert", "data-role": "edit-error", hidden: true });
+  const passkeyNote = has.passkeySite !== null ? el("p", { class: "ff-notice", "data-role": "edit-passkey-note" }, t("edit.passkey_note", { host: has.passkeySite })) : null;
+  const trash = mode === "edit" ? el("button", { type: "button", class: "ff-button ff-edit-trash", "data-role": "edit-trash" }, t("edit.trash")) : null;
+  const form = el(
+    "form",
+    { class: "ff-edit", "data-role": "edit-form", "aria-labelledby": idOf("title"), autocomplete: "off" },
+    el("div", { class: "ff-edit-head" }, cancel, heading, save),
+    el(
+      "div",
+      // Firefox gives a scrolling box a stop of its own in the Tab order; every field in it has one, and a field that gets
+      // the focus is scrolled into sight, so the box itself is left out.
+      { class: "ff-edit-body", "data-role": "edit-body", tabindex: "-1" },
+      status,
+      error,
+      passkeyNote,
+      name.row,
+      email.row,
+      username.row,
+      passwordRow,
+      totpRow,
+      url.row,
+      notes?.row ?? null,
+    ),
+    trash !== null ? el("div", { class: "ff-edit-foot" }, trash) : null,
+  );
+  // The form's own checks of the browser (a required name, an e-mail's shape) would block Save with a bubble: the form
+  // says it itself, and the background checks again.
+  form.setAttribute("novalidate", "");
+
+  // What shows after `item_changed`: nothing of the form, the reason, and "Open again".
+  const changed = el("section", { class: "ff-edit-changed", "data-role": "edit-changed", hidden: true });
+  const root = el("div", { class: "ff-edit-wrap", "data-role": "item-form", "data-feature": "edit" }, form, changed);
+
+  // ------------------------------------------------------------ the state
+
+  /** @returns {FormState} */
+  const current = () => ({
+    ...begin,
+    values: {
+      name: name.input.value,
+      email: email.input.value,
+      username: username.input.value,
+      password: password.value,
+      totp: removeTotp ? "" : totp.value,
+      url: url.input.value,
+      notes: notes === null ? "" : notes.input.value,
+    },
+    removeTotp,
+  });
+
+  /** @param {string | null} key */
+  function showError(key) {
+    error.textContent = key === null ? "" : t(key);
+    error.hidden = key === null;
+  }
+
+  /** @param {HTMLInputElement} input @param {HTMLElement} button @param {boolean} on */
+  function reveal(input, button, on) {
+    input.setAttribute("type", on ? "text" : "password");
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+
+  // ------------------------------------------------------------ the one-time code
+
+  /** @param {any} reply */
+  function showPreview(reply) {
+    if (ended) return;
+    const shown = previewOf(reply);
+    if (shown.kind === "throttled") {
+      previewer.typed(totp.value, name.input.value);
+      return;
+    }
+    totp.setAttribute("aria-invalid", shown.kind === "invalid" ? "true" : "false");
+    if (shown.kind === "empty") {
+      mount(totpInfo);
+      return;
+    }
+    if (shown.kind === "invalid") {
+      mount(totpInfo, el("p", { class: "ff-edit-invalid", "data-role": "edit-totp-invalid" }, t("edit.totp.invalid")));
+      return;
+    }
+    const lines = [
+      shown.code !== null
+        ? el("p", { class: "ff-edit-preview", "data-role": "edit-totp-preview" }, t("edit.totp.preview", { code: groupCode(shown.code) }))
+        : null,
+      shown.issuer !== "" ? el("p", { class: "ff-hint", "data-role": "edit-totp-issuer" }, t("edit.totp.issuer", { issuer: shown.issuer })) : null,
+      shown.label !== "" ? el("p", { class: "ff-hint", "data-role": "edit-totp-account" }, t("edit.totp.account", { label: shown.label })) : null,
+      el("p", { class: "ff-hint", "data-role": "edit-totp-facts" }, t("edit.totp.facts", { digits: shown.digits, period: shown.period, algorithm: shown.algorithm })),
+      shown.ownHost ? el("p", { class: "ff-notice ff-edit-warning", "data-role": "edit-totp-own-host" }, t("edit.totp.own_host", { host: serverHost })) : null,
+    ];
+    mount(totpInfo, ...lines.filter((line) => line !== null));
+  }
+
+  const previewer = createPreviewer({
+    preview: (value, itemName) => ui.request("totp_preview", { totp_secret: value, name: itemName }),
+    onAnswer: showPreview,
+    timers,
+  });
+  totp.addEventListener("input", () => previewer.typed(totp.value, name.input.value));
+
+  /** "Remove code" (on) or "Keep" (off): takes effect on save, with no question. @param {boolean} on */
+  function markRemoved(on) {
+    if (remove === null || keep === null || removed === null) return;
+    removeTotp = on;
+    previewer.cancel();
+    totp.value = "";
+    reveal(totp, totpShow, false);
+    mount(totpInfo);
+    if (on) totp.setAttribute("disabled", "");
+    else totp.removeAttribute("disabled");
+    if (totpKept !== null) totpKept.hidden = on;
+    removed.hidden = !on;
+    keep.hidden = !on;
+    remove.hidden = on;
+    (on ? keep : remove).focus();
+  }
+  remove?.addEventListener("click", () => markRemoved(true));
+  keep?.addEventListener("click", () => markRemoved(false));
+
+  // ------------------------------------------------------------ the password
+
+  passwordShow.addEventListener("click", () => reveal(password, passwordShow, password.getAttribute("type") === "password"));
+  totpShow.addEventListener("click", () => reveal(totp, totpShow, totp.getAttribute("type") === "password"));
+  generate.addEventListener("click", async () => {
+    if (busy || ended) return;
+    generate.setAttribute("disabled", "");
+    showError(null);
+    try {
+      const made = await generator.generate(await options.load());
+      if (ended) return;
+      if (made.ok) {
+        password.value = made.generated.value;
+        reveal(password, passwordShow, true);
+      } else {
+        showError(generatorErrorKey(made.reason));
+      }
+    } finally {
+      generate.removeAttribute("disabled");
+    }
+  });
+
+  // ------------------------------------------------------------ save, cancel, delete
+
+  /** Empties every field and ends the preview; nothing typed stays in the form. */
+  function wipe() {
+    ended = true;
+    previewer.cancel();
+    for (const input of [name.input, email.input, username.input, password, totp, url.input, notes?.input]) if (input) input.value = "";
+    reveal(password, passwordShow, false);
+    reveal(totp, totpShow, false);
+    mount(totpInfo);
+    removeTotp = false;
+    showError(null);
+    status.textContent = "";
+  }
+
+  /** The item changed elsewhere: nothing is kept, and the form can be opened again. */
+  function changedElsewhere() {
+    wipe();
+    form.hidden = true;
+    const again = onReopen !== null ? el("button", { type: "button", class: "ff-button ff-primary", "data-role": "edit-open-again" }, t("edit.open_again")) : null;
+    again?.addEventListener("click", () => onReopen?.());
+    const close = el("button", { type: "button", class: "ff-button", "data-role": "edit-changed-cancel" }, t("edit.cancel"));
+    close.addEventListener("click", () => onCancel());
+    const head = el("h2", { class: "ff-edit-title", tabindex: "-1", "data-role": "edit-changed-title" }, t("edit.changed"));
+    mount(changed, head, el("p", { "data-role": "edit-changed-body" }, t("edit.changed_body")), el("div", { class: "ff-actions" }, again, close));
+    changed.hidden = false;
+    head.focus();
+  }
+
+  /** @param {boolean} on */
+  function setBusy(on) {
+    busy = on;
+    for (const button of [save, trash, generate]) {
+      if (button === null) continue;
+      if (on) button.setAttribute("disabled", "");
+      else button.removeAttribute("disabled");
+    }
+    status.textContent = on ? t("edit.saving") : "";
+  }
+
+  /**
+   * One request of the form; a refusal of the port becomes a reason.
+   * @param {string} type @param {Record<string, unknown>} body
+   */
+  async function ask(type, body) {
+    try {
+      return await ui.request(type, body);
+    } catch (failure) {
+      return { ok: false, reason: /** @type {any} */ (failure)?.code };
+    }
+  }
+
+  async function submit() {
+    if (busy || ended) return;
+    const state = current();
+    if (state.values.name.trim() === "") {
+      showError("edit.error.name_required");
+      name.input.focus();
+      return;
+    }
+    showError(null);
+    setBusy(true);
+    const reply = await ask("item_save", saveRequest(state));
+    setBusy(false);
+    if (ended) return;
+    if (reply?.ok === true) {
+      const saved = state.values.name.trim();
+      wipe();
+      onSaved({ pending: reply.pending !== false, ref: typeof reply.ref === "string" ? reply.ref : null, name: saved });
+      return;
+    }
+    if (reply?.reason === "item_changed") {
+      changedElsewhere();
+      return;
+    }
+    showError(errorKey(reply?.reason));
+  }
+
+  form.addEventListener("submit", (event) => {
+    // Enter in a field saves, as the one submit button does; nothing is sent the way a page form sends.
+    event.preventDefault();
+    void submit();
+  });
+  cancel.addEventListener("click", () => {
+    wipe();
+    onCancel();
+  });
+  trash?.addEventListener("click", async () => {
+    if (busy || ended || begin.editId === null) return;
+    showError(null);
+    setBusy(true);
+    const reply = await ask("item_delete", { edit_id: begin.editId });
+    setBusy(false);
+    if (ended) return;
+    if (reply?.ok === true && typeof reply.undo_id === "string") {
+      wipe();
+      onDeleted({ undoId: reply.undo_id, pending: reply.pending !== false, hasPasskey: reply.has_passkey === true, name: has.name });
+      return;
+    }
+    if (reply?.reason === "item_changed") {
+      changedElsewhere();
+      return;
+    }
+    showError(errorKey(reply?.reason));
+  });
+
+  return {
+    root,
+    wipe,
+    dirty: () => !ended && isDirty(current()),
+    focus: () => name.input.focus(),
+  };
+}

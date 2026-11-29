@@ -14,8 +14,15 @@
 // suggestion after a sign-in; it changes every 30 seconds and is made in the core).
 // A copy is written to the clipboard by the background, and a fill is done by the
 // background in the page's frame; the popup only learns whether it worked.
+//
+// In a build with the `edit` feature on, the item's view has "Edit" at the top when the background says the item can be
+// edited here (`editable`), and says why not otherwise, with the way to the web vault where that helps. "Edit" opens the
+// edit form (itemForm.mjs, which the popup hands in through the generated pages/edit.gen.mjs) in place of the view; a
+// list that is built again by itself never replaces an open form.
 
 import { el, mount } from "../shared/dom.mjs";
+import { FEATURES } from "../shared/features.mjs";
+import { EDIT_REASONS } from "../shared/protocol.mjs";
 import { createCodeCard } from "./codeCard.mjs";
 import { createCopyMenu } from "./copyMenu.mjs";
 import { COPY_FIELDS, FILTER_TYPES, actionErrorKey } from "./popupFlow.mjs";
@@ -32,7 +39,31 @@ const TOAST_MS = 4000;
 const TINTS = 6;
 
 /** The icons of the layout (popup.css draws each one as a mask in the text colour). */
-const ICONS = Object.freeze(["vault", "search", "filter", "copy", "open", "back", "more"]);
+const ICONS = Object.freeze(["vault", "search", "filter", "copy", "open", "back", "more", "edit"]);
+
+/** The reasons not to edit an item here for which the web vault is the way on (the item can be changed there). */
+const WEB_VAULT_REASONS = Object.freeze(["read_only", "web_only", "too_long"]);
+
+/** The refusals of "Edit" that have a text of their own (`edit.error.<reason>`); any other gets the general one. */
+const OPEN_ERRORS = Object.freeze(["not_found", "vault_locked", "not_available", "too_long", "not_editable"]);
+
+/**
+ * The address of the web vault, from the server address the background holds: only http and https, without a user,
+ * a query or a fragment. Null for anything else.
+ * @param {unknown} server @returns {string | null}
+ */
+export function webVaultUrl(server) {
+  if (typeof server !== "string") return null;
+  let parsed;
+  try {
+    parsed = new URL(server);
+  } catch {
+    return null;
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return null;
+  if (parsed.username !== "" || parsed.password !== "") return null;
+  return `${parsed.origin}${parsed.pathname.replace(/\/+$/, "")}/`;
+}
 
 /** One icon of the layout: an empty element whose class names the drawing. @param {string} name */
 function icon(name) {
@@ -51,16 +82,28 @@ function tintOf(name) {
 const initialOf = (name) => ([...name.trim()][0] ?? "?").toLocaleUpperCase();
 
 /**
+ * @typedef {{
+ *   createForm: typeof import("./itemForm.mjs").createItemForm,
+ *   ui: { request: import("./ui.mjs").Request },
+ *   options: { load(): Promise<any> },
+ *   serverHost?: string,
+ *   openWebVault?: (() => void) | null,
+ * }} EditParts what the item's view needs for "Edit" (a build with the `edit` feature): the form, the port, the
+ *   generator's options, the host of the signed-in server, and the way to the web vault
+ */
+
+/**
  * @param {{
  *   texts: Texts,
  *   list: ListFlow,
  *   tabId: number | null,
  *   onFilled: () => void,
  *   onGrant: (origin: string) => void,
+ *   edit?: EditParts | null,
  * }} options `tabId` is the tab whose page the popup is about (null: none); `onFilled` runs after a fill worked;
- *   `onGrant` opens the tab that asks for a frame's host permission
+ *   `onGrant` opens the tab that asks for a frame's host permission; `edit`: null in a build without the feature
  */
-export function createVaultList({ texts, list, tabId, onFilled, onGrant }) {
+export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = null }) {
   const t = texts.t;
   /** The filter by type that is on, or null. @type {string | null} */
   let type = null;
@@ -79,6 +122,10 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant }) {
   let quietBuild = false;
   /** The live codes on show: each one's timer ends when the list is built again or an item's view opens. @type {Array<{ stop: () => void }>} */
   let cards = [];
+  /** The edit form on show, if any. @type {{ wipe(): void } | null} */
+  let form = null;
+  /** Whether the item's view may offer "Edit" (a build with the feature, and the parts it needs). */
+  const canEdit = FEATURES.edit && edit !== null && typeof edit.createForm === "function";
 
   /** Ends the timers of the codes on show. */
   function stopCards() {
@@ -115,6 +162,13 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant }) {
   const body = el("div", { class: "ff-list", "data-role": "list" });
   const toast = el("p", { class: "ff-toast", role: "status", "data-role": "toast", hidden: true });
   const root = el("div", { class: "ff-vault", "data-role": "vault" }, picker, searchRow, chips, body, toast);
+
+  /** Empties and drops the edit form on show (before anything else is shown, and when the vault locks). */
+  function endForm() {
+    form?.wipe();
+    form = null;
+    body.removeAttribute("data-editing");
+  }
 
   /** @param {string} key @param {Record<string, string | number>} [vars] @param {boolean} [bad] */
   function say(key, vars, bad = false) {
@@ -405,11 +459,14 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant }) {
    *   activity of the user and must not keep the vault open
    */
   async function reload({ automatic = false } = {}) {
+    // A read the popup makes by itself (the sync, an answered offer) never takes an open edit form away.
+    if (automatic && form !== null) return;
     generation += 1;
     const mine = generation;
     quietBuild = automatic;
     stopCards();
     closeMenus();
+    endForm();
     const searching = query.trim() !== "";
     const [page, found] = await Promise.all([
       searching ? Promise.resolve(null) : list.page(tabId, { automatic }),
@@ -464,13 +521,11 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant }) {
   /** Shows one item: its name, user name and addresses, and what can be copied. Never a value that is secret. @param {Row} row */
   async function showItem(row) {
     generation += 1;
+    const mine = generation;
     stopCards();
+    endForm();
     const back = el("button", { type: "button", class: "ff-back", "data-role": "back" }, icon("back"), t("popup.item.back"));
-    back.addEventListener("click", () => {
-      searchRow.hidden = false;
-      picker.hidden = false;
-      void reload().then(() => input.focus());
-    });
+    back.addEventListener("click", backToList);
     searchRow.hidden = true;
     picker.hidden = true;
     chips.hidden = true;
@@ -483,6 +538,7 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant }) {
     } catch {
       view = { ok: false, reason: "unknown" };
     }
+    if (mine !== generation) return;
     if (!view?.ok) {
       mount(body, el("section", { class: "ff-item", "data-role": "item-view" }, back, el("p", { class: "ff-error", role: "alert" }, t(actionErrorKey(view?.reason)))));
       return;
@@ -514,7 +570,8 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant }) {
       el(
         "section",
         { class: "ff-item", "data-role": "item-view" },
-        back,
+        el("div", { class: "ff-item-top" }, back, editButton(row, view)),
+        editReason(view),
         el("div", { class: "ff-item-head" }, el("span", { class: `ff-tile ${tintOf(name)}`, "aria-hidden": "true" }, initialOf(name)), el("h2", { class: "ff-item-name", "data-role": "item-name" }, name, view.favorite ? el("span", { class: "ff-star", role: "img", "aria-label": t("popup.item.favorite") }, " ★") : null)),
         copyable.includes("username") ? valueRow("username", typeof view.username === "string" ? view.username : "") : null,
         // A password is never shown: the popup does not have it. The one-time code is: it is made for the minute.
@@ -524,6 +581,99 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant }) {
         site,
       ),
     );
+  }
+
+  /** Back from an item's view or the edit form to the list. */
+  function backToList() {
+    endForm();
+    searchRow.hidden = false;
+    picker.hidden = false;
+    void reload().then(() => input.focus());
+  }
+
+  /**
+   * "Edit" at the top of an item's view, when the background says the item can be edited here (never in a build without
+   * the feature, whose answer has no `editable`).
+   * @param {Row} row @param {any} view
+   */
+  function editButton(row, view) {
+    if (!canEdit || view?.editable !== true) return null;
+    const button = el("button", { type: "button", class: "ff-edit-open", "data-role": "item-edit", "data-feature": "edit" }, icon("edit"), t("edit.open"));
+    button.addEventListener("click", () => void openForm(row));
+    return button;
+  }
+
+  /**
+   * Why an item cannot be edited here, when the background says so, and the way to the web vault where the item can be
+   * changed there.
+   * @param {any} view
+   */
+  function editReason(view) {
+    if (!canEdit || view?.editable !== false) return null;
+    const reason = typeof view.edit_reason === "string" && EDIT_REASONS.includes(view.edit_reason) ? view.edit_reason : "web_only";
+    const open = typeof edit?.openWebVault === "function" && WEB_VAULT_REASONS.includes(reason) ? edit.openWebVault : null;
+    /** @type {HTMLElement | null} */
+    let link = null;
+    if (open !== null) {
+      link = el("button", { type: "button", class: "ff-edit-link", "data-role": "item-edit-web-vault", "data-feature": "edit" }, t("edit.web_vault_open"));
+      link.addEventListener("click", () => open());
+    }
+    return el("p", { class: "ff-hint ff-edit-reason", "data-role": "item-edit-reason", "data-reason": reason }, t(`edit.reason.${reason}`), link !== null ? " " : null, link);
+  }
+
+  /**
+   * The edit form of an item in place of its view: asked for with the row's reference, which the background turns into an
+   * edit reference bound to the item and the revision it has now.
+   * @param {Row} row
+   */
+  async function openForm(row) {
+    if (!canEdit || edit === null) return;
+    generation += 1;
+    const mine = generation;
+    stopCards();
+    endForm();
+    const back = el("button", { type: "button", class: "ff-back", "data-role": "back" }, icon("back"), t("popup.item.back"));
+    back.addEventListener("click", () => void showItem(row));
+    mount(body, el("section", { class: "ff-item", "data-role": "item-view" }, back, el("p", { class: "ff-hint" }, t("popup.item.loading"))));
+    /** @type {any} */
+    let reply;
+    try {
+      reply = await edit.ui.request("item_edit_open", { ref: row.ref });
+    } catch (failure) {
+      reply = { ok: false, reason: /** @type {any} */ (failure)?.code };
+    }
+    if (mine !== generation) return;
+    if (reply?.ok !== true || reply.editable !== true) {
+      const reason = reply?.reason;
+      const why = reply?.ok === true
+        ? editReason(reply)
+        : el("p", { class: "ff-error", role: "alert", "data-role": "item-edit-error" }, t(`edit.error.${typeof reason === "string" && OPEN_ERRORS.includes(reason) ? reason : "internal"}`));
+      mount(body, el("section", { class: "ff-item", "data-role": "item-view" }, back, why));
+      back.focus();
+      return;
+    }
+    const made = edit.createForm({
+      texts,
+      ui: edit.ui,
+      mode: "edit",
+      start: reply,
+      options: edit.options,
+      serverHost: edit.serverHost ?? "",
+      onCancel: () => void showItem(row),
+      onReopen: () => void openForm(row),
+      onSaved: ({ pending }) => {
+        backToList();
+        say(pending ? "edit.saved_pending" : "edit.saved");
+      },
+      onDeleted: ({ name }) => {
+        backToList();
+        say("edit.trashed", { name: name === "" ? t("popup.item.unnamed") : name });
+      },
+    });
+    form = made;
+    body.setAttribute("data-editing", "1");
+    mount(body, made.root);
+    made.focus();
   }
 
   /** The chip of the filter that is on, and the badge on the filter button. */
@@ -586,7 +736,9 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant }) {
     root,
     reload,
     focus: () => input.focus(),
-    /** Whether the user is in the middle of something the list must not be built again under. */
-    busy: () => openMenu !== null || !filterMenu.hidden || body.querySelector('[data-role="item-view"]') !== null,
+    /** Whether the user is in the middle of something the list must not be built again under (the edit form among them). */
+    busy: () => form !== null || openMenu !== null || !filterMenu.hidden || body.querySelector('[data-role="item-view"]') !== null,
+    /** Empties the edit form, if one is open (the vault locked, another view is shown, the popup closes). */
+    wipe: () => endForm(),
   };
 }

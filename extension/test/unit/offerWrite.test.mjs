@@ -657,8 +657,9 @@ const ALLOWED_WRITES = Object.freeze({
   "background/pinHost.mjs": ["alarms.create", "windows.create", "windows.update"],
   "background/menus.mjs": ["menus.create"],
   "background/fillFlow.mjs": ["tabs.create"],
-  // The popup and the settings page open the web vault in a tab ("Manage in the web vault").
-  "pages/popup.mjs": ["browser.tabs.create", "browser.tabs.create", "browser.tabs.create", "browser.windows.create"],
+  // The popup and the settings page open the web vault in a tab ("Manage in the web vault", and "Open the web vault" for an
+  // item the popup does not edit).
+  "pages/popup.mjs": ["browser.tabs.create", "browser.tabs.create", "browser.tabs.create", "browser.tabs.create", "browser.windows.create"],
   "pages/settings.mjs": ["browser.tabs.create"],
   "background/sync.mjs": ["run.writer.update"],
   "background/offerWrite.mjs": ["engine.create", "engine.update"],
@@ -727,6 +728,8 @@ const ALLOWED_FEATURE_DELETES = Object.freeze({
   "background/itemWrite.mjs": ["engine.remove", "engine.restoreFromTrash"],
   // ... which the edit operations reach through the writer, never the engine.
   "background/editFlow.mjs": ["itemWriter.remove"],
+  // The text of "Remove code" in the edit form (the code goes on save, through the writer).
+  "pages/itemForm.mjs": ["edit.totp.remove"],
 });
 
 test("only_the_writers_call_engine_create_update_remove_or_restore", async () => {

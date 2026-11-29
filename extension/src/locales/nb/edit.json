@@ -93,7 +93,7 @@
   "edit.error.too_long": "Et felt i elementet er lengre enn skjemaet tillater. Rediger det i webhvelvet.",
   "edit.error.shared_read_only": "Elementet er delt med deg. Bare den som deler det, kan redigere det.",
   "edit.error.not_available": "Denne versjonen av Ferret kan ikke redigere elementer.",
-  "edit.error.vault_locked": "Hvelvet ble låst, så ingenting ble lagret. Lås det opp og prøv igjen.",
+  "edit.error.vault_locked": "Hvelvet ble låst før Ferret fikk bekreftet endringen. Lås det opp og se på elementet før du prøver igjen.",
   "edit.error.not_in_trash": "Elementet ligger ikke i papirkurven lenger, så det kunne ikke legges tilbake.",
   "edit.error.undo_offline": "Kan ikke angre uten nett. Elementet ligger i papirkurven i webhvelvet i 30 dager når slettingen er sendt."
 }

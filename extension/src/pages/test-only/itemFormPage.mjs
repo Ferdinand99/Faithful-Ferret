@@ -1,0 +1,104 @@
+// The popup's edit form with a canned background (test build only): the form (itemForm.mjs) as the Firefox specs and the
+// screenshots see it, laid out in the popup's own frame (the header, the bottom bar and the foot) without a vault, a
+// sync engine or a core. The scenario is in the address (`?s=edit&theme=dark`). The form's requests are answered here and
+// written to the body's data-calls (the type and the names of the keys, never a value); what the form ended with (saved,
+// cancelled, deleted) goes to data-done.
+//
+// Scenarios: edit (a login with a password, a one-time code, a passkey and notes), plain (nothing stored but the name),
+// long (a long name, long notes and a passkey: the form scrolls), changed (Save answers `item_changed`).
+import { el, mount } from "../../shared/dom.mjs";
+import { readOptions } from "../generatorView.mjs";
+import { createItemForm } from "../itemForm.mjs";
+import { loadTexts, translateStatic } from "../page.mjs";
+import { createPopupTabs } from "../popupTabs.mjs";
+
+/** @param {Record<string, unknown>} over */
+const login = (over) => ({
+  ok: true,
+  edit_id: "e".repeat(32),
+  type: "login",
+  editable: true,
+  name: "Example",
+  email: "anna@example.com",
+  username: "anna",
+  url: "https://login.example.com",
+  notes: "",
+  has_password: true,
+  has_totp: true,
+  ...over,
+});
+
+/** @type {Record<string, Record<string, unknown>>} */
+const SCENARIOS = {
+  edit: login({ passkey_site: "login.example.com", notes: "Recovery codes are in the safe." }),
+  plain: login({ email: "", has_password: false, has_totp: false, notes: "" }),
+  long: login({
+    name: `Example ${"with a very long name ".repeat(8)}`,
+    passkey_site: "login.example.com",
+    notes: Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of the notes of this item.`).join("\n"),
+  }),
+  changed: login({}),
+};
+
+async function main() {
+  const root = /** @type {HTMLElement} */ (document.getElementById("root"));
+  const params = new URLSearchParams(location.search);
+  const scenario = Object.hasOwn(SCENARIOS, params.get("s") ?? "") ? /** @type {string} */ (params.get("s")) : "edit";
+  if (params.get("theme") === "dark" || params.get("theme") === "light") document.documentElement.style.setProperty("color-scheme", /** @type {string} */ (params.get("theme")));
+  const texts = await loadTexts();
+  translateStatic(document, texts);
+  /** @type {{ calls: Array<{ type: string, keys: string[] }>, done: string }} */
+  const probe = { calls: [], done: "" };
+  // What the specs read, as JSON on the body (the page's own variables are not visible to a script that a driver runs).
+  const publish = () => {
+    document.body.dataset.calls = JSON.stringify(probe.calls);
+    document.body.dataset.done = probe.done;
+  };
+  publish();
+  /** @param {string} type @param {Record<string, unknown>} body */
+  const request = async (type, body) => {
+    probe.calls.push({ type, keys: Object.keys(body).sort() });
+    publish();
+    if (type === "item_save") return scenario === "changed" ? { ok: false, reason: "item_changed" } : { ok: true, pending: true };
+    if (type === "item_delete") return { ok: true, undo_id: "u".repeat(32), pending: true, has_passkey: false };
+    if (type === "totp_preview") {
+      return { ok: true, issuer: "Example", label: "anna@example.com", digits: 6, period: 30, algorithm: "SHA1", code: "482913", seconds_left: 21, own_host: false };
+    }
+    if (type === "generate") return { ok: true, generation_id: "g".repeat(32), value: "Generated-Test-Value-1", kind: "password", bits: 120, expires_at: 0 };
+    return { ok: false, reason: "internal" };
+  };
+  /** @param {string} done */
+  const end = (done) => () => {
+    probe.done = done;
+    publish();
+  };
+  const form = createItemForm({
+    texts,
+    ui: { request },
+    mode: "edit",
+    start: SCENARIOS[scenario],
+    options: { load: async () => readOptions(null) },
+    serverHost: "vault.example.com",
+    onSaved: end("saved"),
+    onCancel: end("cancelled"),
+    onDeleted: end("deleted"),
+    onReopen: end("reopened"),
+  });
+  // The frame of the open vault in the popup: the vault's part holds the list, here with the form in its place.
+  const list = el("div", { class: "ff-list", "data-role": "list", "data-editing": "1" }, form.root);
+  const vault = el("div", { class: "ff-vault", "data-role": "vault" }, list);
+  const tabs = createPopupTabs({ texts, vault, makeGenerator: () => null, makeSettings: () => null });
+  mount(
+    root,
+    el(
+      "section",
+      { class: "ff-panel ff-unlocked", "data-role": "unlocked-view" },
+      tabs.root,
+      el("footer", { class: "ff-foot" }, el("div", { class: "ff-where" }, el("span", { class: "ff-where-account" }, "anna@example.com"), el("span", { class: "ff-where-host ff-host", dir: "ltr" }, "vault.example.com"))),
+    ),
+  );
+  form.focus();
+  document.body.dataset.ready = "1";
+}
+
+main().catch(() => {});

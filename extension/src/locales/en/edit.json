@@ -93,7 +93,7 @@
   "edit.error.too_long": "A field of this item is longer than the form allows. Edit it in the web vault.",
   "edit.error.shared_read_only": "This item is shared with you. Only the person who shares it can edit it.",
   "edit.error.not_available": "This version of Ferret cannot edit items.",
-  "edit.error.vault_locked": "The vault locked, so nothing was saved. Unlock it and try again.",
+  "edit.error.vault_locked": "The vault locked before Ferret could confirm the change. Unlock it and look at the item before you try again.",
   "edit.error.not_in_trash": "The item is no longer in the trash, so it could not be put back.",
   "edit.error.undo_offline": "Can't undo without a network. The item is in the trash of the web vault for 30 days once the deletion is sent."
 }
