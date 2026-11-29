@@ -18,7 +18,7 @@ import {
   encode,
   encodeRefusal,
 } from "../../src/shared/protocol.mjs";
-import { keysOf, walk } from "../../src/shared/schema.mjs";
+import { boolean, keysOf, object, string, walk } from "../../src/shared/schema.mjs";
 
 /** @param {Record<string, unknown>} over */
 function envelope(over = {}) {
@@ -364,7 +364,7 @@ test("the_edit_reply_carries_note_text_and_card_facts_but_never_number_or_code",
     "has_card_code", "has_card_number", "has_password", "has_totp", "name", "notes", "ok", "passkey_site", "reason", "type", "url", "username",
   ]);
   const card = {
-    ok: true, edit_id: "e1", type: "card", name: "Visa", card_holder: "Ferdinand", card_brand: "Visa", card_exp_month: "04", card_exp_year: "2029",
+    ok: true, edit_id: "e1", type: "card", name: "Visa", card_holder: "Anna Berg", card_brand: "Visa", card_exp_month: "04", card_exp_year: "2029",
     has_card_number: true, has_card_code: true, editable: true,
   };
   assert.deepEqual(decode(ui("item_edit_open", card), UI_TYPES, { reply: true }).body, card);
@@ -396,7 +396,7 @@ test("no_item_or_copy_reply_carries_a_hidden_field", () => {
   // `item_edit_open`, after the click on Edit).
   assert.deepEqual(keysOf(UI_TYPES.item.reply).sort(), ["copyable", "edit_reason", "editable", "favorite", "name", "ok", "reason", "type", "urls", "username"]);
   assert.deepEqual(keysOf(UI_TYPES.copy.reply).sort(), ["ok", "reason"]);
-  const view = { ok: true, name: "Netflix", username: "ferdinand", type: "login", favorite: false, urls: ["https://netflix.com"], copyable: ["username", "password"], editable: true };
+  const view = { ok: true, name: "Netflix", username: "anna", type: "login", favorite: false, urls: ["https://netflix.com"], copyable: ["username", "password"], editable: true };
   assert.deepEqual(decode(ui("item", view), UI_TYPES, { reply: true }).body, view);
   for (const key of ["password", "value", "code", "totp_secret", "card_number", "card_code", "number", "notes", "fields", "secret", "has_password"]) {
     refuses(() => decode(ui("item", { ...view, [key]: "x" }), UI_TYPES, { reply: true }), "bad_shape");
@@ -434,4 +434,36 @@ test("card_number_and_card_code_are_forbidden_elsewhere", () => {
     refuses(() => decode(ui(type, {}), CONTENT_TYPES), "unknown_type");
     refuses(() => decode(ui(type, {}), PUSH_TYPES), "unknown_type");
   }
+});
+
+test("note_text_and_card_details_go_down_only_in_the_reply_of_item_edit_open", () => {
+  // Amended GC 94 and section 10.11: a note's text, a login's notes and a card's holder, brand and expiry are sent to a page
+  // only in the reply of `item_edit_open`, after the click on Edit. They go up only in the request of `item_save`.
+  const KEYS = ["notes", "card_holder", "card_brand", "card_exp_month", "card_exp_year"];
+  /**
+   * Where each of the keys is, as channel/type/direction.
+   * @param {Record<string, Record<string, { request?: any, reply?: any }>>} tables
+   */
+  const holdersIn = (tables) => {
+    /** @type {string[]} */
+    const out = [];
+    for (const [channel, table] of Object.entries(tables)) {
+      for (const [type, def] of Object.entries(table)) {
+        for (const [direction, schema] of [["request", def.request], ["reply", def.reply]]) {
+          if (!schema) continue;
+          for (const key of keysOf(schema)) if (KEYS.includes(key)) out.push(`${channel}/${type}/${direction}`);
+        }
+      }
+    }
+    return [...new Set(out)].sort();
+  };
+  const tables = { ui: UI_TYPES, content: CONTENT_TYPES, push: PUSH_TYPES };
+  assert.deepEqual(holdersIn(tables), ["ui/item_edit_open/reply", "ui/item_save/request"]);
+  // Positive control: a reply or a push that carried one would be found.
+  const planted = {
+    ...tables,
+    ui: { ...UI_TYPES, item: { request: UI_TYPES.item.request, reply: object({ ok: boolean(), notes: string({ max: 10 }) }) } },
+    push: { ...PUSH_TYPES, planted: { request: object({ card_brand: string({ max: 10 }) }) } },
+  };
+  assert.deepEqual(holdersIn(planted), ["push/planted/request", "ui/item/reply", "ui/item_edit_open/reply", "ui/item_save/request"]);
 });

@@ -1279,7 +1279,7 @@ async function editPathsIn(dir, files, extra = {}) {
   /** @type {string[]} */
   const found = [];
   const types = [...EDIT_PATHS.types, ...(extra.types ?? [])];
-  for (const path of [...EDIT_PATHS.files, ...(extra.files ?? [])]) if (files.has(path)) found.push(`file ${path}`);
+  for (const path of new Set([...EDIT_PATHS.files, ...(extra.files ?? [])])) if (files.has(path)) found.push(`file ${path}`);
   const register = files.get("background/handlers.gen.mjs")?.toString("utf8") ?? "";
   const handlers = [...register.matchAll(/from "\.\/(handlers\/[^"]+)"/g)].map((m) => `background/${m[1]}`);
   assert.ok(handlers.length > 0, "the register names the handlers");

@@ -197,7 +197,7 @@ export const PASSKEY_CLEANUP_FILE = "background/passkeyCleanup.mjs";
  * (editGenModule, EDIT_GEN_EXPORTS). The handler of the feature stays in the package and refuses while the feature is off.
  * test/unit/features.test.mjs reads this list, and its guard finds a file of the feature that is missing from it.
  */
-export const EDIT_FILES = Object.freeze(/** @type {string[]} */ ([]));
+export const EDIT_FILES = Object.freeze(/** @type {string[]} */ (["background/itemWrite.mjs"]));
 /** The package files of each feature that has files of its own. */
 export const FEATURE_FILES = Object.freeze({ save: SAVE_FILES, unlock: UNLOCK_FILES, passkeys: PASSKEY_FILES, edit: EDIT_FILES });
 
@@ -1093,7 +1093,11 @@ export const EDIT_PAGES_GEN_FILE = "pages/edit.gen.mjs";
  * change that adds a module of the feature that code outside it uses adds its exports here (and the file to EDIT_FILES).
  */
 export const EDIT_GEN_EXPORTS = Object.freeze({
-  [EDIT_GEN_FILE]: Object.freeze(/** @type {(readonly [string, string])[]} */ ([])),
+  [EDIT_GEN_FILE]: Object.freeze(/** @type {(readonly [string, string])[]} */ ([
+    ["createItemWriter", "./itemWrite.mjs"],
+    ["editableBy", "./itemWrite.mjs"],
+    ["editReasonOf", "./itemWrite.mjs"],
+  ])),
   [EDIT_PAGES_GEN_FILE]: Object.freeze(/** @type {(readonly [string, string])[]} */ ([])),
 });
 

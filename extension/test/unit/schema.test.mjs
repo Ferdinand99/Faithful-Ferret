@@ -488,20 +488,20 @@ test("every UI request and reply round-trips with a sample body", () => {
     item_edit_open: [
       { ref: "h1" },
       {
-        ok: true, edit_id: "e1", type: "login", name: "Netflix", username: "ferdinand", email: "ferdinand@example.test", url: "https://netflix.com",
+        ok: true, edit_id: "e1", type: "login", name: "Netflix", username: "anna", email: "anna@example.test", url: "https://netflix.com",
         has_password: true, has_totp: true, passkey_site: "netflix.com", editable: true, notes: "Family plan",
       },
     ],
     item_save: [
-      { edit_id: "e1", type: "login", name: "Netflix", username: "ferdinand", email: "ferdinand@example.test", password: "vK7#pQ2!rL9m", url: "https://netflix.com", totp_secret: "JBSWY3DPEHPK3PXP", notes: "" },
+      { edit_id: "e1", type: "login", name: "Netflix", username: "anna", email: "anna@example.test", password: "vK7#pQ2!rL9m", url: "https://netflix.com", totp_secret: "JBSWY3DPEHPK3PXP", notes: "" },
       { ok: true, pending: true },
     ],
     item_new_prefill: [{ tab_id: 7 }, { ok: true, name: "github.com", url: "https://github.com", host: "github.com" }],
     item_delete: [{ edit_id: "e1" }, { ok: true, undo_id: "u1", pending: true, has_passkey: false }],
     item_undo: [{ undo_id: "u1" }, { ok: false, reason: "undo_offline" }],
     totp_preview: [
-      { totp_secret: "otpauth://totp/GitHub:ferdinand?secret=JBSWY3DPEHPK3PXP&issuer=GitHub", name: "GitHub" },
-      { ok: true, issuer: "GitHub", label: "GitHub:ferdinand", digits: 6, period: 30, algorithm: "SHA1", code: "482913", seconds_left: 21, own_host: false },
+      { totp_secret: "otpauth://totp/GitHub:anna?secret=JBSWY3DPEHPK3PXP&issuer=GitHub", name: "GitHub" },
+      { ok: true, issuer: "GitHub", label: "GitHub:anna", digits: 6, period: 30, algorithm: "SHA1", code: "482913", seconds_left: 21, own_host: false },
     ],
   };
   assert.deepEqual(Object.keys(samples).sort(), Object.keys(UI_TYPES).sort());

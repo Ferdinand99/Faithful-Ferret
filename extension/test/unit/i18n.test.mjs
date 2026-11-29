@@ -6,7 +6,10 @@ import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { extensionRoot } from "./buildHelpers.mjs";
+import { build } from "../../scripts/build.mjs";
+import { EDIT_REASONS } from "../../src/shared/protocol.mjs";
+import { extensionRoot, makeRoot } from "./buildHelpers.mjs";
+import { pkg } from "./sessionHelpers.mjs";
 
 const LOCALES = join(extensionRoot, "src", "locales");
 /** The placeholders of the catalog (as web/src/i18n.mjs fills them in). */
@@ -113,10 +116,30 @@ test("no_text_is_empty", () => {
   assert.deepEqual(problems(planted).empty.sort(), ["en/edit.json: edit.cancel", "nb/edit.json: edit.save"]);
 });
 
-test("the_edit_texts_of_the_sketches_are_there", () => {
+test("the_build_refuses_a_key_of_the_edit_catalog_without_its_prefix", async () => {
+  // Every key of a feature's catalog starts with the feature's name: a key that would land in another feature's texts
+  // (or overwrite one) stops the build.
+  for (const lang of ["en", "nb"]) {
+    const edit = JSON.parse(readFileSync(join(LOCALES, lang, "edit.json"), "utf8"));
+    for (const key of ["popup.save", "editx.save", "save"]) {
+      const env = makeRoot({ [`src/locales/${lang}/edit.json`]: `${JSON.stringify({ ...edit, [key]: "x" }, null, 2)}\n` });
+      try {
+        await assert.rejects(
+          build({ root: env.root, webRoot: env.webRoot, out: env.out, wasmTar: env.tarPath, manifest: "mv2", variant: "test" }),
+          new RegExp(`locales/${lang}/edit\\.json: key ${key.replace(".", "\\.")} must start with edit\\.`),
+          `${lang}: ${key}`,
+        );
+      } finally {
+        env.cleanup();
+      }
+    }
+  }
+});
+
+test("the_edit_texts_of_the_sketches_are_there", async () => {
   const { en, nb } = readCatalogs();
   const edit = { en: en["edit.json"], nb: nb["edit.json"] };
-  // Every key of the feature's catalog starts with `edit.` (the build refuses anything else too).
+  // Every key of the feature's catalog starts with `edit.` (the build refuses anything else, the test above).
   for (const lang of /** @type {const} */ (["en", "nb"])) {
     for (const key of Object.keys(edit[lang])) assert.match(key, /^edit\.[a-z_.]+$/, `${lang}: ${key}`);
   }
@@ -153,20 +176,35 @@ test("the_edit_texts_of_the_sketches_are_there", () => {
       "Kan ikke angre uten nett. Elementet ligger i papirkurven i webhvelvet i 30 dager når slettingen er sendt."],
     // A card's number and security code are write-only, like the password.
     ["edit.card.unchanged", "Unchanged", "Uendret"],
+    // The other labels and buttons of the four sketches (the edit form, the new item, the line after a deletion). The
+    // sketches say "Username"; the extension and the web vault say "User name", and that is kept.
+    ["edit.name", "Name", "Navn"],
+    ["edit.email", "E-mail", "E-post"],
+    ["edit.username", "User name", "Brukernavn"],
+    ["edit.password", "Password", "Passord"],
+    ["edit.password.show", "Show password", "Vis passord"],
+    ["edit.password.generate", "Generate a password", "Lag et passord"],
+    ["edit.password.generate_new", "Generate a new password", "Lag et nytt passord"],
+    ["edit.totp.placeholder", "otpauth://… or the secret", "otpauth://… eller hemmeligheten"],
+    ["edit.email_or_username", "E-mail or user name", "E-post eller brukernavn"],
   ];
   for (const [key, english, norwegian] of sketch) {
     assert.equal(edit.en[key], english, `en: ${key}`);
     assert.equal(edit.nb[key], norwegian, `nb: ${key}`);
   }
   // Every reason an item is not editable and every refusal of the feature has its text.
-  for (const why of ["read_only", "damaged", "quarantined", "blocked", "conflict", "missing", "web_only", "too_long", "shared"]) {
-    assert.ok(edit.en[`edit.reason.${why}`], why);
+  // Every reason an item is not editable (the protocol's list) and every refusal of the writer (its own list) has its text,
+  // and so have the refusals of the edit operations around it.
+  const { ITEM_WRITE_ERRORS } = await (await pkg()).load("background/itemWrite.mjs");
+  for (const lang of /** @type {const} */ (["en", "nb"])) {
+    for (const why of EDIT_REASONS) assert.ok(edit[lang][`edit.reason.${why}`], `${lang}: ${why}`);
+    for (const code of [...ITEM_WRITE_ERRORS, "throttled", "too_long", "not_available"]) assert.ok(edit[lang][`edit.error.${code}`], `${lang}: ${code}`);
   }
-  for (const code of ["internal", "invalid_input", "item_changed", "name_required", "malformed_otpauth", "too_large", "throttled", "not_found",
-    "not_editable", "too_long", "shared_read_only", "not_available", "vault_locked", "not_in_trash", "undo_offline"]) {
-    assert.ok(edit.en[`edit.error.${code}`], code);
+  // Every refusal of a pasted one-time code in the preview is one text of its own (UK140), and a save that the core
+  // refuses for its code says the same. A message that is too large is not about a code.
+  for (const lang of /** @type {const} */ (["en", "nb"])) {
+    assert.equal(edit[lang]["edit.totp.invalid"], edit[lang]["edit.error.malformed_otpauth"], lang);
+    assert.notEqual(edit[lang]["edit.error.too_large"], edit[lang]["edit.totp.invalid"], lang);
   }
-  // Every refusal of a pasted one-time code is one text (UK140).
-  assert.equal(edit.en["edit.error.too_large"], edit.en["edit.error.malformed_otpauth"]);
-  assert.equal(edit.nb["edit.error.too_large"], edit.nb["edit.error.malformed_otpauth"]);
+  assert.equal(edit.en["edit.error.too_large"], "This is too long to save. Make it shorter and try again.");
 });

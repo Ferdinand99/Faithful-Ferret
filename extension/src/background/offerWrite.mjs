@@ -3,8 +3,9 @@
 // the one write the user's click on the offer makes.
 //
 // The sync (sync.mjs) makes one writer per unlock and hands it the sync engine;
-// this is the only module of the extension's own code that calls the engine's
-// `create` or `update` (a test of the built package checks it). It is given a
+// besides the passkey writer and the writer of the popup's edit form
+// (itemWrite.mjs), this is the only module of the extension's own code that calls
+// the engine's `create` or `update` (a test of the built package checks it). It is given a
 // captured form (`Capture`), which the background holds in its memory only; it
 // keeps no capture itself and never hands one on.
 //
@@ -54,10 +55,20 @@ import { clip } from "./match.mjs";
 /** The id of the password field: the only field a captured password is compared with or written to. */
 export const PASSWORD_FIELD = "password";
 
-/** The web vault's labels of a new login's fields, by language (web/src/locales/<lang>/vault.json). */
+/**
+ * The labels of a new item's fields, by language: the same an item made in the web vault gets. The user name and the
+ * password are the web vault's edit form's (web/src/locales/<lang>/vault.json); the e-mail and a card's fields, which that
+ * form does not make, are the importer's (web/src/locales/<lang>/import.json; in English its DEFAULT_LABELS).
+ */
 export const FIELD_LABELS = Object.freeze({
-  en: Object.freeze({ username: "User name", password: "Password" }),
-  nb: Object.freeze({ username: "Brukernavn", password: "Passord" }),
+  en: Object.freeze({
+    username: "User name", password: "Password", email: "E-mail",
+    cardholder_name: "Cardholder name", brand: "Brand", number: "Card number", exp_month: "Expiry month", exp_year: "Expiry year", code: "Security code",
+  }),
+  nb: Object.freeze({
+    username: "Brukernavn", password: "Passord", email: "E-post",
+    cardholder_name: "Kortholders navn", brand: "Merke", number: "Kortnummer", exp_month: "Utløpsmåned", exp_year: "Utløpsår", code: "Sikkerhetskode",
+  }),
 });
 
 /**
