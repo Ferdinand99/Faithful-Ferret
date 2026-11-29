@@ -34,8 +34,9 @@ use ferret_server::wire::{
     ContactsPutReq, ContactsPutRes, ContactsRes, CurrentRevRes, IK_COMMIT_LEN, IK_SEAL_LEN,
     InboxRes, KEYS_WRAP_LEN, LookupReq, LookupRes, MAX_CONTACTS_BLOB, MAX_EMAIL_BYTES,
     MAX_KEY_GENERATION, MAX_OUTGOING_ITEMS, MAX_RECIPIENTS_PER_ITEM, MAX_SHARES_IN, MAX_SHARES_OUT,
-    OutgoingRes, ROW_UNSIGNED, ResumeReq, RowSigReq, RowUnsignedRes, SIGNATURE_LEN, ShareCreateReq,
-    ShareCreateRes, SharedRowRes, StopReq, StopRes, UserKeysJson, UserKeysPutReq, UserKeysSelfRes,
+    OutgoingRes, ROW_UNSIGNED, ResealJson, ResumeReq, RowSigReq, RowUnsignedRes, SIGNATURE_LEN,
+    ShareCreateReq, ShareCreateRes, SharedRowRes, StopReq, StopRes, UserKeysJson, UserKeysPutReq,
+    UserKeysSelfRes,
 };
 use ferret_server_auth::{AuthError, DenyReason, Malformed, SessionScope};
 use serde::Serialize;
@@ -2171,10 +2172,28 @@ fn invalid_cases_are_refused_the_same_way_in_rust_and_js() {
         "contacts_put_req blob of 65 537 bytes",
         "contacts_res: rev 0 with a book",
         "resume_req: an empty reseal",
+        "share_create_req rev 0",
+        "row_sig_req rev 0",
+        "inbox_res share rev 0",
+        "shared_row_res rev 0",
+        "outgoing_res item signed_rev 0",
+        "row_unsigned_res signed_rev 0",
+        "stop_res rev 0",
+        "contacts_put_res rev 0",
+        "inbox_res share with a repeated field",
+        "stop_req reseal with a repeated field",
     ] {
         assert!(
             l2.iter().any(|case| case.name == name),
             "no case named {name}"
+        );
+    }
+    // A repeated field is refused in every shape of sharing.
+    for shape in L2_SHAPES {
+        assert!(
+            l2.iter()
+                .any(|case| case.shape == *shape && case.name.ends_with("with a repeated field")),
+            "{shape}"
         );
     }
 }
@@ -3885,17 +3904,54 @@ fn wire_contract_fixtures_cover_every_sharing_shape() {
         r#"{"error":"row_unsigned","signed_rev":3}"#
     );
 
-    // A stop ends one share and reseals the other; a re-key ends none and
-    // reseals both; a resume reseals both and has no `stop`.
+    // A stop, a re-key and a resume name exactly the shares § 8.9 says, as
+    // the outgoing list has them: a stop and a re-key reseal the item's
+    // active shares that do not end (a paused share keeps its old seal); a
+    // resume reseals the one paused share it resumes and the item's active
+    // ones.
+    let shares_of = |item: [u8; 16], paused: bool| -> BTreeSet<[u8; 16]> {
+        outgoing
+            .shares
+            .iter()
+            .filter(|s| s.item_id == item && s.paused == paused)
+            .map(|s| s.share_id)
+            .collect()
+    };
+    let resealed = |reseal: &[ResealJson]| -> BTreeSet<[u8; 16]> {
+        reseal.iter().map(|r| r.share_id).collect()
+    };
     let stop: StopReq = parse("stop_req.json");
     assert_eq!(stop.stop, [share.share_id]);
-    assert_eq!(stop.reseal.len(), 1);
+    let active = shares_of(stop.item_id, false);
+    assert!(stop.stop.iter().all(|id| active.contains(id)));
+    let kept: BTreeSet<[u8; 16]> = active
+        .iter()
+        .filter(|id| !stop.stop.contains(id))
+        .copied()
+        .collect();
+    assert_eq!(resealed(&stop.reseal), kept, "active shares minus stop");
+    assert!(!kept.is_empty());
     assert_eq!(stop.reseal[0].key_generation, 2);
     let rekey: StopReq = parse("stop_req.rekey.json");
     assert!(rekey.stop.is_empty());
-    assert_eq!(rekey.reseal.len(), outgoing.shares.len());
+    assert_eq!(rekey.item_id, stop.item_id);
+    assert_eq!(resealed(&rekey.reseal), active, "every active share");
+    for request in [&stop, &rekey] {
+        let paused = shares_of(request.item_id, true);
+        assert!(resealed(&request.reseal).is_disjoint(&paused));
+        assert!(!request.stop.iter().any(|id| paused.contains(id)));
+    }
     let resume: ResumeReq = parse("resume_req.json");
-    assert_eq!(resume.reseal.len(), outgoing.shares.len());
+    let paused = shares_of(resume.item_id, true);
+    assert_eq!(paused.len(), 1, "the item has one paused share");
+    let mut expected = shares_of(resume.item_id, false);
+    expected.extend(paused.iter().copied());
+    assert_eq!(
+        resealed(&resume.reseal),
+        expected,
+        "the resumed share and every active one"
+    );
+    assert_ne!(resume.item_id, stop.item_id);
     assert!(!keys(&json_of("resume_req.json")).contains("stop"));
     assert_eq!(
         keys(&json_of("stop_req.json")["write"]),

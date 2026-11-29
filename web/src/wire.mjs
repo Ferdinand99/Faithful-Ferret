@@ -358,6 +358,11 @@ const generation = (code) => (v) => {
   int()(v);
   if (v < 1 || v > MAX_KEY_GENERATION) refuse("key_generation is 1 to 2^32 - 1", code);
 };
+/** The revision of a row: a wire integer of at least 1 (a row's first revision is 1). @type {Check} */
+const revision = (v) => {
+  int()(v);
+  if (v < 1) refuse("a revision is at least 1");
+};
 /** An e-mail of 1 to 254 bytes (UTF-8, as the server counts). @type {Check} */
 const email = (v) => {
   str(v);
@@ -404,11 +409,11 @@ const outgoingShare = [
   ["created_at", int()],
 ];
 /** One item of the outgoing list: shared now or before, with its newest signed revision. @type {Spec} */
-const outgoingItem = [["item_id", id], ["signed_rev", int()], ["ik_commit", b32], ["rekey_due", bool]];
+const outgoingItem = [["item_id", id], ["signed_rev", revision], ["ik_commit", b32], ["rekey_due", bool]];
 /** One share of the inbox. @type {Spec} */
 const inboxShare = [
   ["share_id", id], ["sharer_id", id], ["sharer_vault_id", id], ["sharer_email", email],
-  ["sharer_keys", nested(userKeys)], ["item_id", id], ["rev", int()], ["key_generation", generation("bad_request")],
+  ["sharer_keys", nested(userKeys)], ["item_id", id], ["rev", revision], ["key_generation", generation("bad_request")],
   ["ik_seal", bytes(IK_SEAL_LEN)], ["grant_sig", signature], ["created_at", int()],
 ];
 /** The write of a stop, a re-key or a resume: a live row under a new item key. @type {Spec} */
@@ -562,21 +567,21 @@ export const SHAPES = Object.freeze({
   lookup_res: [["account_id", id], ["email", email], ["keys", nested(userKeys)]],
   contacts_res: [["rev", int()], ["blob", contactsBlob, true]],
   contacts_put_req: [["base_rev", int()], ["blob", contactsBlob]],
-  contacts_put_res: [["rev", int()]],
+  contacts_put_res: [["rev", revision]],
   current_rev_res: [["current_rev", int()]],
   share_create_req: [
     ["share_id", id], ["item_id", id], ["recipient_id", id], ["key_generation", generation("bad_request")],
-    ["ik_seal", bytes(IK_SEAL_LEN)], ["grant_sig", signature], ["rev", int()], ["ik_commit", b32],
+    ["ik_seal", bytes(IK_SEAL_LEN)], ["grant_sig", signature], ["rev", revision], ["ik_commit", b32],
     ["row_sig", signature],
   ],
   share_create_res: [["share_id", id]],
   outgoing_res: [["shares", capped(outgoingShare, MAX_SHARES_OUT)], ["items", capped(outgoingItem, MAX_OUTGOING_ITEMS)]],
   inbox_res: [["shares", capped(inboxShare, MAX_SHARES_IN)]],
   shared_row_res: [
-    ["share_id", id], ["item_id", id], ["rev", int()], ["blob", b], ["tag", b32], ["ik_commit", b32],
+    ["share_id", id], ["item_id", id], ["rev", revision], ["blob", b], ["tag", b32], ["ik_commit", b32],
     ["row_sig", signature],
   ],
-  row_unsigned_res: [["error", oneOf("row_unsigned")], ["signed_rev", int()]],
+  row_unsigned_res: [["error", oneOf("row_unsigned")], ["signed_rev", revision]],
   stop_req: [
     ["item_id", id], ["stop", shareIds], ["write", nested(stopWrite)], ["ik_commit", b32], ["row_sig", signature],
     ["reseal", capped(reseal, MAX_RECIPIENTS_PER_ITEM)],
@@ -585,8 +590,8 @@ export const SHAPES = Object.freeze({
     ["item_id", id], ["write", nested(stopWrite)], ["ik_commit", b32], ["row_sig", signature],
     ["reseal", capped(reseal, MAX_RECIPIENTS_PER_ITEM)],
   ],
-  stop_res: [["rev", int()], ["seq", int()]],
-  row_sig_req: [["item_id", id], ["rev", int()], ["ik_commit", b32], ["row_sig", signature]],
+  stop_res: [["rev", revision], ["seq", int()]],
+  row_sig_req: [["item_id", id], ["rev", revision], ["ik_commit", b32], ["row_sig", signature]],
 });
 
 /**

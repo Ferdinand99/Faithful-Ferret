@@ -620,8 +620,11 @@ export function fixtures() {
       row_sig: b64("item shared row sig 3", 64),
     },
     "share_create_res.json": { share_id: id("share one") },
-    // Two shares of one item, one of them paused by a restore, and two items:
-    // the shared one, and one whose last share ended without a re-key.
+    // Two active shares of one item (the one the stop and the re-key name);
+    // two shares of another item, one of them paused by a restore (the one
+    // the resume names); and three items: the two shared ones, and one whose
+    // last share ended without a re-key. A stop or a re-key reseals the
+    // item's active shares only: a paused share keeps its old seal.
     "outgoing_res.json": {
       shares: [
         {
@@ -641,13 +644,34 @@ export function fixtures() {
           recipient_email: "hedy@example.test",
           key_generation: 2,
           recipient_keys: userKeys("second recipient", 2),
-          paused: true,
+          paused: false,
           created_at: 1800000100,
+        },
+        {
+          share_id: id("share three"),
+          item_id: id("item paused"),
+          recipient_id: id("recipient account"),
+          recipient_email: "grace@example.test",
+          key_generation: 1,
+          recipient_keys: userKeys("recipient"),
+          paused: true,
+          created_at: 1800000200,
+        },
+        {
+          share_id: id("share four"),
+          item_id: id("item paused"),
+          recipient_id: id("second recipient account"),
+          recipient_email: "hedy@example.test",
+          key_generation: 2,
+          recipient_keys: userKeys("second recipient", 2),
+          paused: false,
+          created_at: 1800000300,
         },
       ],
       items: [
         { item_id: id("item shared"), signed_rev: 3, ik_commit: b64("item shared ik commit", 32), rekey_due: false },
         { item_id: id("item once shared"), signed_rev: 7, ik_commit: b64("item once shared ik commit", 32), rekey_due: true },
+        { item_id: id("item paused"), signed_rev: 2, ik_commit: b64("item paused ik commit", 32), rekey_due: false },
       ],
     },
     "outgoing_res.empty.json": { shares: [], items: [] },
@@ -697,12 +721,14 @@ export function fixtures() {
       reseal: [reseal("share one", 1), reseal("share two", 2)],
     },
     "stop_res.json": { rev: 5, seq: 12 },
+    // "Continue sharing" of the paused share three: a re-key of its item
+    // that reseals it and the item's other active share.
     "resume_req.json": {
-      item_id: id("item shared"),
-      write: stopWrite("resumed"),
-      ik_commit: b64("item shared resumed ik commit", 32),
-      row_sig: b64("item shared row sig 5 resumed", 64),
-      reseal: [reseal("share two", 2), reseal("share one", 1)],
+      item_id: id("item paused"),
+      write: { ...stopWrite("resumed"), base_rev: 2 },
+      ik_commit: b64("item paused resumed ik commit", 32),
+      row_sig: b64("item paused row sig 3", 64),
+      reseal: [reseal("share three", 1), reseal("share four", 2)],
     },
     "row_sig_req.json": {
       item_id: id("item shared"),
@@ -1792,6 +1818,26 @@ export function invalidCases() {
     }
     return text(value);
   };
+  /** A revision of a row: a wire integer that is at least 1. */
+  const revisionAt = (where, shape, file, path, field) => {
+    wholeNumber(where, shape, file, path, field);
+    parse(`${where} ${field} 0`, shape, at(file, path, { [field]: 0 }), `${field} is a revision, at least 1`);
+  };
+  /** The text of `value` with the first field of the object at `path` written twice. */
+  const repeatedAt = (file, path) => {
+    const twice = (part) => {
+      const [first] = Object.keys(part);
+      return `{${JSON.stringify(first)}:${JSON.stringify(part[first])},${JSON.stringify(part).slice(1)}`;
+    };
+    const value = clone(file);
+    if (path.length === 0) return twice(value);
+    let parent = value;
+    for (const step of path.slice(0, -1)) parent = parent[step];
+    const last = path[path.length - 1];
+    const part = parent[last];
+    parent[last] = "\u0000repeated";
+    return text(value).replace(JSON.stringify("\u0000repeated"), twice(part));
+  };
   /** The cases of a field of `size` bytes at `path`: one short, one long, empty, padded, not text. */
   const sizedAt = (where, shape, file, path, field, size, code) => {
     for (const [name, n] of [["one short", size - 1], ["one long", size + 1], ["empty", 0]]) {
@@ -1896,8 +1942,9 @@ export function invalidCases() {
   validate("contacts_res: rev 0 with a book", "contacts_res", with_("contacts_res.json", { rev: 0 }), bookWhy);
   validate("contacts_res: rev 3 without a book", "contacts_res", with_("contacts_res.json", { blob: undefined }), bookWhy);
   validate("contacts_res: rev 3 with a null book", "contacts_res", with_("contacts_res.json", { blob: null }), bookWhy);
+  revisionAt("contacts_put_res", "contacts_put_res", "contacts_put_res.json", [], "rev");
+  wholeNumber("current_rev_res", "current_rev_res", "current_rev_res.json", [], "current_rev");
   for (const [where, file, field] of [["contacts_put_res", "contacts_put_res.json", "rev"], ["current_rev_res", "current_rev_res.json", "current_rev"]]) {
-    wholeNumber(where, where, file, [], field);
     required(where, where, file, [], [field]);
     unknownAt(where, where, file, []);
   }
@@ -1910,7 +1957,7 @@ export function invalidCases() {
   sizedAt(...share, "grant_sig", 64, "bad_request");
   sizedAt(...share, "ik_commit", 32, "bad_request");
   sizedAt(...share, "row_sig", 64, "bad_request");
-  wholeNumber(...share, "rev");
+  revisionAt(...share, "rev");
   required(...share, ["share_id", "item_id", "recipient_id", "key_generation", "ik_seal", "grant_sig", "rev", "ik_commit", "row_sig"]);
   unknownAt(...share);
   parse("share_create_req with the recipient's keys", "share_create_req", with_("share_create_req.json", { recipient_keys: clone("lookup_res.json").keys }), "the server reads the recipient's keys itself");
@@ -1929,7 +1976,7 @@ export function invalidCases() {
   unknownAt(...outShare);
   const outItem = ["outgoing_res item", "outgoing_res", "outgoing_res.json", ["items", 1]];
   idAt(...outItem, "item_id");
-  wholeNumber(...outItem, "signed_rev");
+  revisionAt(...outItem, "signed_rev");
   sizedAt(...outItem, "ik_commit", 32, "bad_request");
   boolAt(...outItem, "rekey_due");
   required(...outItem, ["item_id", "signed_rev", "ik_commit", "rekey_due"]);
@@ -1942,7 +1989,7 @@ export function invalidCases() {
   const inShare = ["inbox_res share", "inbox_res", "inbox_res.json", ["shares", 0]];
   for (const field of ["share_id", "sharer_id", "sharer_vault_id", "item_id"]) idAt(...inShare, field);
   emailAt(...inShare, "sharer_email");
-  wholeNumber(...inShare, "rev");
+  revisionAt(...inShare, "rev");
   generation(...inShare, "bad_request");
   sizedAt(...inShare, "ik_seal", 80, "bad_request");
   sizedAt(...inShare, "grant_sig", 64, "bad_request");
@@ -1959,7 +2006,7 @@ export function invalidCases() {
   const row = ["shared_row_res", "shared_row_res", "shared_row_res.json", []];
   idAt(...row, "share_id");
   idAt(...row, "item_id");
-  wholeNumber(...row, "rev");
+  revisionAt(...row, "rev");
   parse("shared_row_res blob padded", "shared_row_res", with_("shared_row_res.json", { blob: "AA==" }), "not strict base64url");
   sizedAt(...row, "tag", 32, "bad_request");
   sizedAt(...row, "ik_commit", 32, "bad_request");
@@ -1969,7 +2016,7 @@ export function invalidCases() {
   for (const value of ["conflict", "Row_unsigned", "", 409, null]) {
     parse(`row_unsigned_res error ${JSON.stringify(value)}`, "row_unsigned_res", with_("row_unsigned_res.json", { error: value }), "error is row_unsigned");
   }
-  wholeNumber("row_unsigned_res", "row_unsigned_res", "row_unsigned_res.json", [], "signed_rev");
+  revisionAt("row_unsigned_res", "row_unsigned_res", "row_unsigned_res.json", [], "signed_rev");
   required("row_unsigned_res", "row_unsigned_res", "row_unsigned_res.json", [], ["error", "signed_rev"]);
 
   // A stop, a re-key and a resume: at most 10 shares in `stop` and `reseal`
@@ -2017,15 +2064,50 @@ export function invalidCases() {
   validate("stop_req: one share in stop and in reseal", "stop_req", with_("stop_req.json", { reseal: [reseal("share one", 1)] }), sharesWhy);
   validate("stop_req: one share twice in reseal", "stop_req", with_("stop_req.json", { reseal: [reseal("share two", 2), reseal("share two", 2)] }), sharesWhy);
   validate("resume_req: an empty reseal", "resume_req", with_("resume_req.json", { reseal: [] }), "a resume reseals the resumed share");
-  validate("resume_req: one share twice in reseal", "resume_req", with_("resume_req.json", { reseal: [reseal("share one", 1), reseal("share one", 1)] }), sharesWhy);
-  for (const field of ["rev", "seq"]) wholeNumber("stop_res", "stop_res", "stop_res.json", [], field);
+  validate("resume_req: one share twice in reseal", "resume_req", with_("resume_req.json", { reseal: [reseal("share three", 1), reseal("share three", 1)] }), sharesWhy);
+  revisionAt("stop_res", "stop_res", "stop_res.json", [], "rev");
+  wholeNumber("stop_res", "stop_res", "stop_res.json", [], "seq");
   required("stop_res", "stop_res", "stop_res.json", [], ["rev", "seq"]);
   unknownAt("stop_res", "stop_res", "stop_res.json", []);
+
+  // A repeated field is refused in every shape of sharing, also inside its parts.
+  for (const [where, shape, file, path] of [
+    ["user_keys_self_res", "user_keys_self_res", "user_keys_self_res.json", []],
+    ["user_keys_put_req", "user_keys_put_req", "user_keys_put_req.json", []],
+    ["lookup_req", "lookup_req", "lookup_req.json", []],
+    ["lookup_res", "lookup_res", "lookup_res.json", []],
+    ["lookup_res keys", "lookup_res", "lookup_res.json", ["keys"]],
+    ["contacts_res", "contacts_res", "contacts_res.json", []],
+    ["contacts_put_req", "contacts_put_req", "contacts_put_req.json", []],
+    ["contacts_put_res", "contacts_put_res", "contacts_put_res.json", []],
+    ["current_rev_res", "current_rev_res", "current_rev_res.json", []],
+    ["share_create_req", "share_create_req", "share_create_req.json", []],
+    ["share_create_res", "share_create_res", "share_create_res.json", []],
+    ["outgoing_res", "outgoing_res", "outgoing_res.json", []],
+    ["outgoing_res share", "outgoing_res", "outgoing_res.json", ["shares", 1]],
+    ["outgoing_res recipient_keys", "outgoing_res", "outgoing_res.json", ["shares", 1, "recipient_keys"]],
+    ["outgoing_res item", "outgoing_res", "outgoing_res.json", ["items", 1]],
+    ["inbox_res", "inbox_res", "inbox_res.json", []],
+    ["inbox_res share", "inbox_res", "inbox_res.json", ["shares", 0]],
+    ["inbox_res sharer_keys", "inbox_res", "inbox_res.json", ["shares", 0, "sharer_keys"]],
+    ["shared_row_res", "shared_row_res", "shared_row_res.json", []],
+    ["row_unsigned_res", "row_unsigned_res", "row_unsigned_res.json", []],
+    ["stop_req", "stop_req", "stop_req.json", []],
+    ["stop_req write", "stop_req", "stop_req.json", ["write"]],
+    ["stop_req reseal", "stop_req", "stop_req.json", ["reseal", 0]],
+    ["resume_req", "resume_req", "resume_req.json", []],
+    ["resume_req write", "resume_req", "resume_req.json", ["write"]],
+    ["resume_req reseal", "resume_req", "resume_req.json", ["reseal", 1]],
+    ["stop_res", "stop_res", "stop_res.json", []],
+    ["row_sig_req", "row_sig_req", "row_sig_req.json", []],
+  ]) {
+    parse(`${where} with a repeated field`, shape, repeatedAt(file, path), "a field is written once, also inside a part");
+  }
 
   // The signature of a row after an ordinary write.
   const sig = ["row_sig_req", "row_sig_req", "row_sig_req.json", []];
   idAt(...sig, "item_id");
-  wholeNumber(...sig, "rev");
+  revisionAt(...sig, "rev");
   sizedAt(...sig, "ik_commit", 32, "bad_request");
   sizedAt(...sig, "row_sig", 64, "bad_request");
   required(...sig, ["item_id", "rev", "ik_commit", "row_sig"]);

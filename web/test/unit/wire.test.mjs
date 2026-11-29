@@ -864,10 +864,14 @@ test("invalid_cases_are_refused_the_same_way_in_rust_and_js", () => {
     "lookup_req email 255 bytes in 128 characters", "inbox_res share sharer_email 255 characters",
     "user_keys_put_req key_generation 0", "lookup_res keys key_generation 0", "share_create_req key_generation 0",
     "stop_req reseal key_generation 0", "contacts_put_req blob of 65 537 bytes", "contacts_res: rev 0 with a book",
-    "resume_req: an empty reseal",
+    "resume_req: an empty reseal", "share_create_req rev 0", "row_sig_req rev 0", "inbox_res share rev 0",
+    "shared_row_res rev 0", "outgoing_res item signed_rev 0", "row_unsigned_res signed_rev 0", "stop_res rev 0",
+    "contacts_put_res rev 0", "inbox_res share with a repeated field", "stop_req reseal with a repeated field",
   ]) {
     assert.ok(l2.some((c) => c.name === name), name);
   }
+  // A repeated field is refused in every shape of sharing.
+  for (const kind of L2_SHAPES) assert.ok(l2.some((c) => c.shape === kind && c.name.endsWith("with a repeated field")), kind);
 });
 
 // ---------------------------------------------------- the third milestone
@@ -1477,11 +1481,23 @@ test("l2_fixtures_decode_and_reencode_identically", () => {
   assert.deepEqual([row.share_id, row.item_id, row.rev], [inbox.shares[0].share_id, inbox.shares[0].item_id, inbox.shares[0].rev]);
   assert.equal(JSON.stringify(readWire("row_unsigned_res", read("row_unsigned_res.json"))), '{"error":"row_unsigned","signed_rev":3}');
 
-  // A stop ends one share and reseals the other; a re-key ends none; a resume has no `stop`.
+  // A stop and a re-key reseal the item's active shares that do not end (a paused share keeps its old seal); a
+  // resume reseals the one paused share it resumes and the item's active ones, and has no `stop`.
+  const sharesOf = (item, paused) => outgoing.shares.filter((s) => s.item_id === item && s.paused === paused).map((s) => s.share_id).sort();
+  const resealed = (request) => request.reseal.map((r) => r.share_id).sort();
   const stop = readWire("stop_req", read("stop_req.json"));
   assert.deepEqual(stop.stop, [share.share_id]);
-  assert.deepEqual(readWire("stop_req", read("stop_req.rekey.json")).stop, []);
-  assert.ok(!("stop" in readWire("resume_req", read("resume_req.json"))));
+  const active = sharesOf(stop.item_id, false);
+  assert.ok(stop.stop.every((id) => active.includes(id)));
+  assert.deepEqual(resealed(stop), active.filter((id) => !stop.stop.includes(id)));
+  const rekey = readWire("stop_req", read("stop_req.rekey.json"));
+  assert.deepEqual(rekey.stop, []);
+  assert.deepEqual(resealed(rekey), active);
+  const resume = readWire("resume_req", read("resume_req.json"));
+  const paused = sharesOf(resume.item_id, true);
+  assert.equal(paused.length, 1);
+  assert.deepEqual(resealed(resume), [...sharesOf(resume.item_id, false), ...paused].sort());
+  assert.ok(!("stop" in resume));
   assert.deepEqual(Object.keys(stop.write), ["base_rev", "blob", "tag", "idem"]);
 });
 

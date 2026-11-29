@@ -2754,7 +2754,7 @@ macro_rules! fixed_array_b64 {
     ($(#[$meta:meta])* $name:ident, $len:expr, $code:literal) => {
         $(#[$meta])*
         pub mod $name {
-            use super::{Deserialize, Deserializer, Serializer, b64url, decode_len, de};
+            use super::{Deserialize, Deserializer, Serializer, b64url, de};
 
             /// Writes the bytes as base64url.
             pub fn serialize<S: Serializer>(
@@ -2771,9 +2771,15 @@ macro_rules! fixed_array_b64 {
                 deserializer: D,
             ) -> Result<[u8; $len], D::Error> {
                 let text = String::deserialize(deserializer)?;
-                let bytes = decode_len(&text, $len, $code).map_err(de::Error::custom)?;
-                <[u8; $len]>::try_from(bytes)
-                    .map_err(|_| de::Error::custom(concat!($code, ": wrong length")))
+                let bytes = b64url::decode(&text)
+                    .map_err(|_| de::Error::custom(concat!($code, ": not base64url")))?;
+                let got = bytes.len();
+                <[u8; $len]>::try_from(bytes).map_err(|_| {
+                    de::Error::custom(format_args!(
+                        "{}: expected {} bytes, got {got}",
+                        $code, $len
+                    ))
+                })
             }
         }
     };
@@ -2837,6 +2843,23 @@ pub mod key_generation {
     /// Reads the generation.
     pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
         generation(deserializer, "bad_request")
+    }
+}
+
+/// `deserialize_with = "revision::deserialize"`: the revision of a row, a
+/// whole number of 1 to [`MAX_JSON_INT`] (a row's first revision is 1), else
+/// `bad_request`.
+pub mod revision {
+    use super::{Deserialize, Deserializer, MAX_JSON_INT, de};
+
+    /// Reads a revision and refuses 0 and a number a JavaScript number cannot
+    /// hold.
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+        let value = u64::deserialize(deserializer)?;
+        if value == 0 || value > MAX_JSON_INT {
+            return Err(de::Error::custom("a revision is 1 to 2^53 - 1"));
+        }
+        Ok(value)
     }
 }
 
@@ -3111,7 +3134,7 @@ pub struct ContactsPutReq {
 #[serde(deny_unknown_fields)]
 pub struct ContactsPutRes {
     /// The revision stored.
-    #[serde(deserialize_with = "u53::deserialize")]
+    #[serde(deserialize_with = "revision::deserialize")]
     pub rev: u64,
 }
 
@@ -3151,7 +3174,7 @@ pub struct ShareCreateReq {
     #[serde(with = "serde_signature")]
     pub grant_sig: [u8; 64],
     /// The revision of the item the row signature covers.
-    #[serde(deserialize_with = "u53::deserialize")]
+    #[serde(deserialize_with = "revision::deserialize")]
     pub rev: u64,
     /// The commitment to the item key the row is under.
     #[serde(with = "serde_b32")]
@@ -3207,7 +3230,7 @@ pub struct OutgoingItemJson {
     #[serde(with = "serde_hex16")]
     pub item_id: [u8; 16],
     /// The newest revision that has the sharer's signature.
-    #[serde(deserialize_with = "u53::deserialize")]
+    #[serde(deserialize_with = "revision::deserialize")]
     pub signed_rev: u64,
     /// The commitment to the item key of that revision.
     #[serde(with = "serde_b32")]
@@ -3255,7 +3278,7 @@ pub struct InboxShareJson {
     #[serde(with = "serde_hex16")]
     pub item_id: [u8; 16],
     /// The item's newest signed revision.
-    #[serde(deserialize_with = "u53::deserialize")]
+    #[serde(deserialize_with = "revision::deserialize")]
     pub rev: u64,
     /// The generation of the caller's keys the item key is sealed to.
     #[serde(deserialize_with = "key_generation::deserialize")]
@@ -3293,7 +3316,7 @@ pub struct SharedRowRes {
     #[serde(with = "serde_hex16")]
     pub item_id: [u8; 16],
     /// The revision of the row.
-    #[serde(deserialize_with = "u53::deserialize")]
+    #[serde(deserialize_with = "revision::deserialize")]
     pub rev: u64,
     /// The envelope.
     #[serde(with = "serde_b64")]
@@ -3318,7 +3341,7 @@ pub struct RowUnsignedRes {
     #[serde(deserialize_with = "row_unsigned_code::deserialize")]
     pub error: String,
     /// The newest signed revision.
-    #[serde(deserialize_with = "u53::deserialize")]
+    #[serde(deserialize_with = "revision::deserialize")]
     pub signed_rev: u64,
 }
 
@@ -3463,7 +3486,7 @@ impl ResumeReq {
 #[serde(deny_unknown_fields)]
 pub struct StopRes {
     /// The new revision.
-    #[serde(deserialize_with = "u53::deserialize")]
+    #[serde(deserialize_with = "revision::deserialize")]
     pub rev: u64,
     /// The sequence number of the change.
     #[serde(deserialize_with = "u53::deserialize")]
@@ -3480,7 +3503,7 @@ pub struct RowSigReq {
     #[serde(with = "serde_hex16")]
     pub item_id: [u8; 16],
     /// The revision signed.
-    #[serde(deserialize_with = "u53::deserialize")]
+    #[serde(deserialize_with = "revision::deserialize")]
     pub rev: u64,
     /// The commitment to the item key the row is under.
     #[serde(with = "serde_b32")]
