@@ -44,7 +44,7 @@ Retrieved 2026-10-29 (RFC 9180: 2026-11-29).
 | `rfc9497-oprf-ristretto255.json` | `2dd137ce56560149b25b547b7cc8070aa918f843026310f01700b1e7c009211b` |
 | `rfc6238-totp.json` | `315bf51a41feecc1febb6be3245f16d8f84529f141a73d5290b6733afd691499` |
 | `rfc4226-hotp.json` | `11e6b75510b0eb55164447cb5db1c59f2ab6ccd8f135c2b35399ad054fde3198` |
-| `rfc9180-hpke.json` | `213f1ec5e9f3f832a2924aad629f5e1ed74f23c7b647534d8013e3bb22de32e2` |
+| `rfc9180-hpke.json` | `553f5f6a20acddb579af3ff83ffe7873feebe42b66a765088f8fc506bd0f5d71` |
 
 The two OTP files (RFC 4226 and RFC 6238, URLs `https://www.rfc-editor.org/rfc/rfc4226.txt` and `https://www.rfc-editor.org/rfc/rfc6238.txt`) were entered from the printed tables and then recomputed with an independent HMAC implementation (Python `hmac`, `hashlib`) on 2026-10-29; every value agreed. RFC 6238 uses a seed per algorithm: `12345678901234567890` (20 bytes) for SHA-1, the same digits extended to 32 bytes for SHA-256 and to 64 bytes for SHA-512.
 
