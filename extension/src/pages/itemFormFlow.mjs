@@ -149,7 +149,8 @@ export function stateOfNew(prefill = {}, type = "login") {
 /**
  * The body of `item_save` for the form: the edit reference (when it edits), the type and the name, and only what the user
  * changed, of the fields of the item's type and no other. An empty password, one-time code, card number or security code
- * field is left out and keeps the stored one; "Remove code" sends `remove_totp` and no code. A new item carries no edit
+ * field is left out and keeps the stored one (a one-time code, card number or security code of only white space counts as
+ * empty; a password is taken as typed); "Remove code" sends `remove_totp` and no code. A new item carries no edit
  * or Undo reference.
  * @param {FormState} state
  * @returns {Record<string, unknown>}
@@ -165,10 +166,11 @@ export function saveRequest(state) {
   if (state.type === "card") {
     const card = state.values.card ?? emptyCard();
     // A shown field goes up when it differs from what the card holds (a new card holds nothing: when it holds something;
-    // a cleared one goes up empty); the number and the security code only when typed.
+    // a cleared one goes up empty); the number and the security code only when typed. A number or code of only white
+    // space is a slip, not a value: it counts as empty, so the stored one is kept.
     const stored = state.start.card;
     for (const [wire, key] of CARD_SHOWN) if (card[key] !== (stored?.[key] ?? "")) body[wire] = card[key];
-    for (const [wire, key] of CARD_SECRET) if (card[key] !== "") body[wire] = card[key];
+    for (const [wire, key] of CARD_SECRET) if (card[key].trim() !== "") body[wire] = card[key];
     return body;
   }
   for (const key of CHANGEABLE) {

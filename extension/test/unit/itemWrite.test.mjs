@@ -452,6 +452,24 @@ test("a_note_and_a_card_are_editable_and_identity_is_web_only", async () => {
   await assert.rejects(w.writer.save({ itemId: idOf(2), rev: 2 }, { type: "card", name: "x", notes: "x" }), { code: "invalid_input" });
 });
 
+test("a_card_number_or_code_of_only_spaces_keeps_the_stored_one", async () => {
+  // A number or a security code made only of spaces (or other white space) is a slip, not a value: it is treated as an
+  // empty field, so the stored one is kept, as the popup's form leaves it out too.
+  const w = await writerOver([card(1)]);
+  await w.writer.save({ itemId: idOf(1), rev: 1 }, { type: "card", name: "Visa", card: { cardholder_name: "Ola Normann", brand: "Visa", number: " ", exp_month: "12", exp_year: "2030", code: "\t  " } });
+  const draft = w.calls.filter((c) => c.op === "update")[0].draft;
+  assert.deepEqual(draft.fields, [{ id: "cardholder_name" }, { id: "brand" }, { id: "number" }, { id: "exp_month" }, { id: "exp_year" }, { id: "code" }]);
+  const after = /** @type {any} */ (w.live.get(idOf(1))).body.fields;
+  assert.deepEqual(after.map((/** @type {any} */ f) => f.value), ["Ola Normann", "Visa", STORED_NUMBER, "12", "2030", STORED_CODE]);
+  // A new card with a number and a code of only spaces gets neither field.
+  await w.writer.save(null, { type: "card", name: "Spaces", card: { cardholder_name: "Kari", number: "   ", code: " " } });
+  assert.deepEqual(draftOf(w, "create").fields.map((/** @type {any} */ f) => f.id), ["cardholder_name"]);
+  // A real number with spaces in it is a value, and goes up as typed.
+  await w.writer.save({ itemId: idOf(1), rev: /** @type {any} */ (w.live.get(idOf(1))).rev }, { type: "card", name: "Visa", card: { number: "4111 1111 1111 1111" } });
+  const typed = w.calls.filter((c) => c.op === "update")[1].draft;
+  assert.equal(typed.fields.find((/** @type {any} */ f) => f.id === "number").value, "4111 1111 1111 1111");
+});
+
 test("an_item_with_a_value_over_the_limits_is_not_editable_and_never_clipped", async () => {
   const long = (/** @type {number} */ n) => "x".repeat(n);
   const cases = /** @type {Array<[string, ReturnType<typeof stored>]>} */ ([

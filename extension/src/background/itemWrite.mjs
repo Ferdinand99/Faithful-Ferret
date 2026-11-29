@@ -69,6 +69,7 @@ const NOT_WRITABLE = Object.freeze(["read_only", "damaged", "quarantined", "bloc
 /** The card fields the form shows, by id; the others (number, security code) are write-only. */
 const SHOWN_CARD_FIELDS = Object.freeze(CARD_FIELDS.filter(([, kind]) => kind !== "hidden").map(([id]) => id));
 const CARD_IDS = Object.freeze(CARD_FIELDS.map(([id]) => id));
+const WRITE_ONLY_CARD_FIELDS = Object.freeze(CARD_FIELDS.filter(([, kind]) => kind === "hidden").map(([id]) => id));
 
 /** The keys of a form, by type: what the form of that type has. */
 const FORM_KEYS = Object.freeze({
@@ -93,7 +94,8 @@ const FORM_KEYS = Object.freeze({
  *   type: string, name: string, username?: string, email?: string, password?: string, url?: string, totpSecret?: string,
  *   removeTotp?: boolean, notes?: string, card?: Partial<Record<string, string>>,
  * }} ItemForm what the user's form holds. A key left out is not in the form and changes nothing; a write-only value
- *   (`password`, `card.number`, `card.code`) that is empty keeps the stored one, as an empty `totpSecret` does
+ *   (`password`, `card.number`, `card.code`) that is empty keeps the stored one, as an empty `totpSecret` does (a card
+ *   number or security code of only white space counts as empty)
  * @typedef {{
  *   list(): Summary[],
  *   open(id: string): Promise<{ handle: number, view: any, close(): Promise<void> }>,
@@ -388,7 +390,12 @@ export function createItemWriter({ engine, liveClient, language, now = Date.now,
       if (f.removeTotp === true) form.removeTotp = true;
       else if (totpUri !== null) form.totpUri = totpUri;
     }
-    if (f.type === "card" && f.card !== undefined) form.card = /** @type {NonNullable<import("../shared/items/draft.mjs").DraftForm["card"]>} */ ({ ...f.card });
+    if (f.type === "card" && f.card !== undefined) {
+      const card = { ...f.card };
+      // A number or a security code of only white space is a slip, not a value: it keeps the stored one, as an empty one does.
+      for (const id of WRITE_ONLY_CARD_FIELDS) if (typeof card[id] === "string" && card[id].trim() === "") delete card[id];
+      form.card = /** @type {NonNullable<import("../shared/items/draft.mjs").DraftForm["card"]>} */ (card);
+    }
     if (notes !== undefined) form.notes = notes;
     return form;
   }

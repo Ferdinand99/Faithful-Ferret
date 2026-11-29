@@ -296,8 +296,45 @@ test("card_number_and_code_start_empty_with_the_unchanged_hint", async () => {
     assert.equal(none.el(role).hasAttribute("placeholder"), false, role);
     assert.equal(none.el(`${role}-unchanged`), null, role);
   }
-  // Nothing stored reaches the form: the reply has no number or code, and the form never asks for one.
-  assert.equal(JSON.stringify(w.bg.requests).includes("card_number"), false);
+  // The form never asks the background for anything as it opens (so never for a stored number or code).
+  assert.deepEqual(w.bg.types(), [], "no request on opening");
+  // A reply that broke the contract and carried a stored number and code: neither reaches a field, a text or an attribute.
+  const planted = await formWorld({ start: { ...CARD, card_number: "4999888877776666", card_code: "9182", number: "4999888877776666", code: "9182" } });
+  for (const value of ["4999888877776666", "9182"]) {
+    assert.equal(fieldValues(planted.form.root).includes(value), false, `${value}: in no field`);
+    assert.equal(shownText(planted.form.root).includes(value), false, `${value}: in no text or attribute`);
+  }
+  // The control: a shown fact of the same reply does reach its field.
+  assert.equal(fieldValues(planted.form.root).includes("Anna Example"), true);
+  assert.deepEqual(planted.bg.types(), []);
+});
+
+test("a_card_number_or_code_of_only_spaces_is_left_out_and_keeps_the_stored_one", async () => {
+  // A number or security code of only white space is a slip: it is left out like an empty field, so the stored one stays.
+  for (const blank of [" ", "   ", "\t", "   "]) {
+    const w = await formWorld({ start: CARD });
+    await typeInto(w.el("edit-card-number"), blank);
+    await typeInto(w.el("edit-card-code"), blank);
+    assert.equal(w.form.dirty(), false, JSON.stringify(blank));
+    fire(w.el("edit-form"), "submit");
+    await settle();
+    assert.deepEqual(w.bg.saved(), { edit_id: EDIT_ID, type: "card", name: "Visa" }, JSON.stringify(blank));
+  }
+  // A new card the same: a number of spaces is no number.
+  const fresh = await formWorld({ mode: "new", start: { ok: true, name: "", url: "", host: "" } });
+  await click(fresh.el("edit-type-card"));
+  await typeInto(fresh.el("edit-name"), "Card");
+  await typeInto(fresh.el("edit-card-number"), "  ");
+  await typeInto(fresh.el("edit-card-code"), " ");
+  fire(fresh.el("edit-form"), "submit");
+  await settle();
+  assert.deepEqual(fresh.bg.saved(), { type: "card", name: "Card" });
+  // A number with spaces between its digits is a number, and goes up as typed.
+  const spaced = await formWorld({ start: CARD });
+  await typeInto(spaced.el("edit-card-number"), "4111 1111 1111 1111");
+  fire(spaced.el("edit-form"), "submit");
+  await settle();
+  assert.deepEqual(spaced.bg.saved(), { edit_id: EDIT_ID, type: "card", name: "Visa", card_number: "4111 1111 1111 1111" });
 });
 
 test("an_empty_card_number_or_code_is_left_out_and_keeps_the_stored_one", async () => {
