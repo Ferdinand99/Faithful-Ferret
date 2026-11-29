@@ -7,7 +7,7 @@
 // handlers and the capture host are the package's own.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { REFUSAL_REASONS, UI_PORT, UI_TYPES, CONTENT_TYPES, PUSH_TYPES, decode, encode } from "../../src/shared/protocol.mjs";
+import { MARK_KEYS, REFUSAL_REASONS, TYPED_CREDENTIAL_KEYS, UI_PORT, UI_TYPES, CONTENT_TYPES, PUSH_TYPES, decode, encode } from "../../src/shared/protocol.mjs";
 import { keysOf } from "../../src/shared/schema.mjs";
 import { contentScriptSender, createFakeBrowser, extensionPageSender } from "./fakeBrowser.mjs";
 import { createAlarmsAndIdle, createClock, createFakeClient, createFakeTimers, createPort, createSessionStorage } from "./backgroundHelpers.mjs";
@@ -423,9 +423,16 @@ test("no_ui_reply_or_push_type_carries_a_captured_value", () => {
   for (const [type, def] of Object.entries(UI_TYPES)) {
     // The replies with a value are the generator's (the password or passphrase the core has just made) and the offer's
     // "Show" (the password of one offer, to the popup session that was told of it, on a click): never a list of offers.
-    for (const key of keysOf(def.reply)) if (!(["generate", "offer_reveal"].includes(type) && key === "value")) assert.doesNotMatch(key, /pass|secret|^value$/i, `ui reply ${type}: ${key}`);
+    // A mark of MARK_KEYS (whether an item opened for editing has a password, the site of its passkey) is a boolean or a host.
+    const marks = /** @type {Record<string, readonly string[]>} */ (MARK_KEYS)[type] ?? [];
+    for (const key of keysOf(def.reply)) {
+      if ((["generate", "offer_reveal"].includes(type) && key === "value") || marks.includes(key)) continue;
+      assert.doesNotMatch(key, /pass|secret|^value$/i, `ui reply ${type}: ${key}`);
+    }
+    // What the user types goes up in the types of TYPED_CREDENTIAL_KEYS (the sign-in, the unlock, Ferret's edit form) and no other.
+    const typed = /** @type {Record<string, readonly string[]>} */ (TYPED_CREDENTIAL_KEYS)[type] ?? [];
     for (const key of keysOf(def.request)) {
-      if (!["sign_in", "unlock"].includes(type)) assert.doesNotMatch(key, /pass|secret|^value$/i, `ui request ${type}: ${key}`);
+      if (!typed.includes(key)) assert.doesNotMatch(key, /pass|secret|^value$/i, `ui request ${type}: ${key}`);
     }
   }
   for (const [type, def] of Object.entries(PUSH_TYPES)) {

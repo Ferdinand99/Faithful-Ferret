@@ -273,38 +273,53 @@ STUB
   first="$suffix"
   run_ext scripts/lanbox-ext.sh e2e || { cat "$ext/out" >&2; fail "ext: second e2e run failed"; }
   [ "$(awk 'NR == 1 { print $2 }' "$ext/stack.log")" != "$first" ] || fail "ext: e2e: two runs used one stack"
+  # Without --channel each channel runs on a stack of its own, one after the other, each removed when its channel is done.
+  [ "$(grep -c '^e2e-up' "$ext/stack.log")" -eq 2 ] || fail "ext: e2e: expected a stack per channel ($(stack_words))"
+  [ "$(grep -c '^e2e-down' "$ext/stack.log")" -eq 2 ] || fail "ext: e2e: expected both stacks removed ($(stack_words))"
+  [ "$(grep '^e2e-up' "$ext/stack.log" | awk '{ print $2 }' | sort -u | wc -l)" -eq 2 ] || fail "ext: e2e: two channels used one stack"
+  for ch in release esr; do
+    tests="$(grep -lx FERRET_EXT_STEP=e2e "$ext"/calls/call-* | xargs grep -lx "FERRET_CHANNELS=$ch")" || fail "ext: e2e: no test step for $ch"
+    [ "$(grep -cxE 'ferret-x[0-9a-f]{8}-net' "$tests")" -eq 1 ] || fail "ext: e2e: the $ch test step is not on one stack of the run"
+  done
   # A named stack is used as it is and left up; --no-up leaves the default stack alone.
   run_ext FERRET_E2E_SUFFIX=mine scripts/lanbox-ext.sh e2e || { cat "$ext/out" >&2; fail "ext: e2e with a named stack failed"; }
   [ "$(stack_words)" = "e2e-up/mine e2e-ca/mine e2e-token/mine e2e-chromium/mine " ] \
     || fail "ext: e2e: a named stack was not used as it is ($(stack_words))"
   run_ext scripts/lanbox-ext.sh e2e --no-up || { cat "$ext/out" >&2; fail "ext: e2e --no-up failed"; }
   [ "$(stack_words)" = "e2e-ca/- e2e-token/- e2e-chromium/- " ] || fail "ext: e2e --no-up touched the stack ($(stack_words))"
-  grep -qx "ferret-e2e-net" "$(grep -lx FERRET_EXT_STEP=e2e "$ext"/calls/call-*)" || fail "ext: e2e --no-up: not on the default stack's network"
+  while read -r f; do
+    grep -qx "ferret-e2e-net" "$f" || fail "ext: e2e --no-up: not on the default stack's network"
+  done < <(grep -lx FERRET_EXT_STEP=e2e "$ext"/calls/call-*)
 
   # gate: the firefox step (no network) and the e2e step (the run's stack), MV2 unless told otherwise.
   run_ext FERRET_EXT_OUT_DIR="$ext/gate-out" DEV_RUN=ext-probe-g scripts/lanbox-ext.sh gate \
     || { cat "$ext/out" >&2; fail "ext: gate run failed"; }
   ff="$(grep -lx FERRET_EXT_STEP=firefox "$ext"/calls/call-*)" || fail "ext: gate: no firefox step"
-  ee="$(grep -lx FERRET_EXT_STEP=e2e "$ext"/calls/call-*)" || fail "ext: gate: no e2e step"
   grep -qx none "$ff" || fail "ext: gate: the firefox step has a network"
-  grep -qxE 'ferret-x[0-9a-f]{8}-net' "$ee" || fail "ext: gate: the e2e step is not on the run's stack"
-  grep -qx 'FERRET_EXT_SHOTS=1' "$ee" || fail "ext: gate: the e2e step does not hand back its screenshots"
   grep -qx 'FERRET_EXT_SHOTS=0' "$ff" || fail "ext: gate: the firefox step was asked for screenshots"
   grep -qx 'FERRET_E2E_SETUP_TOKEN=' "$ff" || fail "ext: gate: the firefox step got the stack's setup token"
-  grep -qx 'FERRET_E2E_SETUP_TOKEN=TOKEN' "$ee" || fail "ext: gate: the e2e step has no setup token"
-  for f in "$ff" "$ee"; do
-    grep -qx 'FERRET_MANIFEST=mv2' "$f" || fail "ext: gate: not the MV2 build"
-    grep -qxE 'ferret-ext-probe-g-gate-(firefox|e2e)-[0-9]+' "$f" || fail "ext: gate: container name is wrong"
-    grep -qx 'owner=ferret-core' "$f" || fail "ext: gate: owner label is missing"
+  # The e2e step: one container per channel, each on a stack of its own.
+  [ "$(grep -lx FERRET_EXT_STEP=e2e "$ext"/calls/call-* | wc -l)" -eq 2 ] || fail "ext: gate: expected an e2e step per channel"
+  for ch in release esr; do
+    ee="$(grep -lx FERRET_EXT_STEP=e2e "$ext"/calls/call-* | xargs grep -lx "FERRET_CHANNELS=$ch")" || fail "ext: gate: no e2e step for $ch"
+    grep -qxE 'ferret-x[0-9a-f]{8}-net' "$ee" || fail "ext: gate: the $ch e2e step is not on the run's stack"
+    grep -qx 'FERRET_EXT_SHOTS=1' "$ee" || fail "ext: gate: the $ch e2e step does not hand back its screenshots"
+    grep -qx 'FERRET_E2E_SETUP_TOKEN=TOKEN' "$ee" || fail "ext: gate: the $ch e2e step has no setup token"
+    grep -qxE "ferret-ext-probe-g-gate-e2e-$ch-[0-9]+" "$ee" || fail "ext: gate: the $ch e2e container name is wrong"
   done
+  while read -r f; do
+    grep -qx 'FERRET_MANIFEST=mv2' "$f" || fail "ext: gate: not the MV2 build"
+    grep -qxE 'ferret-ext-probe-g-gate-(firefox|e2e-release|e2e-esr)-[0-9]+' "$f" || fail "ext: gate: container name is wrong"
+    grep -qx 'owner=ferret-core' "$f" || fail "ext: gate: owner label is missing"
+  done < <(grep -lx -e FERRET_EXT_STEP=firefox -e FERRET_EXT_STEP=e2e "$ext"/calls/call-*)
   [ "$(awk 'END { print $1 }' "$ext/stack.log")" = e2e-down ] || fail "ext: gate: the run's stack was not removed"
   [ -d "$ext/gate-out" ] || fail "ext: gate: the screenshot folder was not made"
-  # The matrix of the three sets follows, one channel at a time, each on a stack of its own that is removed again: the e2e step and
-  # six matrix steps, so seven stacks, up and down in pairs, with seven different names.
+  # The matrix of the three sets follows, one channel at a time, each on a stack of its own that is removed again: the two channels
+  # of the e2e step and six matrix steps, so eight stacks, up and down in pairs, with eight different names.
   [ "$(grep -lx FERRET_EXT_STEP=matrix "$ext"/calls/call-* | wc -l)" -eq 6 ] || fail "ext: gate: expected six matrix steps"
-  [ "$(grep -c '^e2e-up' "$ext/stack.log")" -eq 7 ] || fail "ext: gate: expected seven stacks up ($(stack_words))"
-  [ "$(grep -c '^e2e-down' "$ext/stack.log")" -eq 7 ] || fail "ext: gate: expected seven stacks down ($(stack_words))"
-  [ "$(grep '^e2e-up' "$ext/stack.log" | awk '{ print $2 }' | sort -u | wc -l)" -eq 7 ] || fail "ext: gate: two steps used one stack"
+  [ "$(grep -c '^e2e-up' "$ext/stack.log")" -eq 8 ] || fail "ext: gate: expected eight stacks up ($(stack_words))"
+  [ "$(grep -c '^e2e-down' "$ext/stack.log")" -eq 8 ] || fail "ext: gate: expected eight stacks down ($(stack_words))"
+  [ "$(grep '^e2e-up' "$ext/stack.log" | awk '{ print $2 }' | sort -u | wc -l)" -eq 8 ] || fail "ext: gate: two steps used one stack"
   for want in corpus holdout parity; do
     for ch in release esr; do
       grep -lx "FERRET_MATRIX_SET=$want" "$ext"/calls/call-* | xargs grep -lx "FERRET_CHANNELS=$ch" | xargs grep -lx FERRET_EXT_STEP=matrix > /dev/null || fail "ext: gate: no $want matrix step for $ch"

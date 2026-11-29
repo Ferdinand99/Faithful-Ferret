@@ -1,0 +1,485 @@
+/* The edit form of the popup (the `edit` feature; the approved sketch "Edit"), in the Hedgerow tokens of session.css:
+   Cancel, the title and Save at the top, the fields in the middle, which scroll, and "Move to trash" at the bottom. The
+   form takes the place of the list, so the popup's header, the bottom bar and the foot stay whole (popup.css: the open
+   vault is exactly as tall as Firefox lets a popup be). "Edit" sits at the top right of an item's view. */
+
+/* "Edit" in an item's view, and why an item cannot be edited here. */
+.ff-item-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ff-edit-open {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  color: var(--text);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ff-edit-reason {
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--card);
+}
+
+.ff-ico-edit {
+  --ico: url(data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2024%2024%27%20fill=%27none%27%20stroke=%27black%27%20stroke-width=%272%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27%3E%3Cpath%20d=%27M4%2020h4L19%209l-4-4L4%2016v4z%27/%3E%3C/svg%3E);
+}
+
+.ff-ico-eye {
+  --ico: url(data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2024%2024%27%20fill=%27none%27%20stroke=%27black%27%20stroke-width=%272%27%20stroke-linecap=%27round%27%3E%3Cpath%20d=%27M2%2012s4-7%2010-7%2010%207%2010%207-4%207-10%207S2%2012%202%2012z%27/%3E%3Ccircle%20cx=%2712%27%20cy=%2712%27%20r=%273%27/%3E%3C/svg%3E);
+}
+
+.ff-ico-generate {
+  --ico: url(data:image/svg+xml,%3Csvg%20xmlns=%27http://www.w3.org/2000/svg%27%20viewBox=%270%200%2024%2024%27%20fill=%27none%27%20stroke=%27black%27%20stroke-width=%272%27%20stroke-linecap=%27round%27%20stroke-linejoin=%27round%27%3E%3Cpath%20d=%27M20%2012a8%208%200%201%201-2.3-5.6M20%204v5h-5%27/%3E%3C/svg%3E);
+}
+
+/* The form in the list's place: the list itself no longer scrolls, the form's middle does. */
+.ff-list[data-editing] {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.ff-edit-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ff-edit-wrap [hidden] {
+  display: none !important;
+}
+
+.ff-edit {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.ff-edit-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--line);
+}
+
+.ff-edit-title {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  text-align: center;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.ff-edit-cancel {
+  min-height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.ff-edit-cancel:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.ff-edit-save {
+  min-height: 36px;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.ff-edit-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px;
+}
+
+/* A click between the fields gives the box the focus (it is out of the Tab order): no ring for that. */
+.ff-edit-body:focus {
+  outline: none;
+}
+
+.ff-edit-body .ff-status:empty {
+  display: none;
+}
+
+.ff-edit-field .ff-label {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ff-edit-body .ff-input {
+  min-width: 0;
+  font-size: 14px;
+}
+
+.ff-edit-body .ff-hint,
+.ff-edit-body p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.ff-edit-body .ff-notice {
+  font-size: 12px;
+}
+
+/* A hidden field with its buttons on one line. */
+.ff-edit-line {
+  display: flex;
+  gap: 6px;
+}
+
+.ff-edit-line .ff-input {
+  flex: 1;
+}
+
+.ff-edit-secret {
+  font-family: var(--mono);
+}
+
+/* The password, the one-time code, a card's number and security code: text fields whose characters are hidden until
+   "show" (never a password field, so the browser never offers to save them as a password). An empty field's hint
+   ("Unchanged") stays readable: the characters are hidden only while the field holds some. */
+.ff-edit-masked[data-masked="true"]:not(:placeholder-shown) {
+  -webkit-text-security: disc;
+}
+
+/* A note's own text: the room of a page. */
+.ff-edit-note-text {
+  min-height: 180px;
+}
+
+.ff-edit-icon {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  padding: 0;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.ff-edit-icon .ff-ico {
+  width: 17px;
+  height: 17px;
+}
+
+.ff-edit-generate {
+  color: var(--brand);
+}
+
+.ff-edit-icon[aria-pressed="true"] {
+  border-color: var(--brand);
+  background: var(--brand-fill);
+  color: var(--brand);
+}
+
+.ff-edit-icon:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.ff-edit-notes {
+  min-height: 84px;
+  resize: vertical;
+}
+
+/* The one-time code: its preview, its facts, why it cannot be used, and the warning about the server's own host. */
+.ff-edit-totp-info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ff-edit-totp-info:empty {
+  display: none;
+}
+
+.ff-edit-body p.ff-edit-preview {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ff-edit-preview {
+  font-variant-numeric: tabular-nums;
+}
+
+.ff-edit-body p.ff-edit-invalid {
+  color: var(--bad-text);
+}
+
+.ff-edit-warning {
+  background: var(--bad-fill);
+  color: var(--bad-text);
+}
+
+.ff-edit-totp-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px 12px;
+}
+
+.ff-edit-totp-actions .ff-hint {
+  flex: 1;
+}
+
+.ff-edit-link {
+  min-height: 32px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  color: var(--brand);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.ff-edit-bad {
+  color: var(--bad-text);
+}
+
+.ff-edit-foot {
+  flex: none;
+  display: flex;
+  justify-content: center;
+  padding: 10px 14px;
+  border-top: 1px solid var(--line);
+}
+
+.ff-edit-trash {
+  min-height: 36px;
+  border-color: transparent;
+  background: var(--bad-fill);
+  color: var(--bad-text);
+  font-size: 13px;
+}
+
+/* After `item_changed`: the reason and "Open again", nothing of the form. */
+.ff-edit-changed {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+}
+
+.ff-edit-changed .ff-edit-title {
+  text-align: left;
+  white-space: normal;
+}
+
+.ff-edit-changed .ff-edit-title:focus {
+  outline: none;
+}
+
+.ff-edit-changed .ff-actions {
+  display: flex;
+  gap: 8px;
+}
+
+/* "+ New" next to the vault's count. */
+.ff-picker-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ff-edit-new {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  color: var(--brand);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* A new item (the approved sketch "New item"): the type choice under the top, the line about the tab, the fields of the
+   type that is chosen, and "+ Add a one-time code". */
+.ff-edit-types {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 10px 14px 0;
+}
+
+.ff-edit-type {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ff-edit-type[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--brand-fill);
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.ff-edit-type:disabled {
+  cursor: default;
+}
+
+.ff-edit-part {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ff-edit-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.ff-edit-add {
+  align-self: flex-start;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: var(--r-full);
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ff-edit-add:hover,
+.ff-edit-type:hover {
+  color: var(--text);
+}
+
+/* The line over the list after "Move to trash" (the approved sketch "Delete"): the name, the 30 days, and "Undo". */
+.ff-vault .ff-trash {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-strong);
+  background: var(--card-raised);
+  box-shadow: 0 10px 30px -6px rgba(0, 0, 0, 0.5);
+}
+
+.ff-vault .ff-trash[hidden] {
+  display: none;
+}
+
+.ff-trash-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ff-trash-text p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ff-trash-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ff-trash-body,
+.ff-trash-status {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ff-trash-text .ff-trash-status[hidden] {
+  display: none;
+}
+
+.ff-trash-bad .ff-trash-status {
+  color: var(--bad-text);
+}
+
+.ff-trash-undo {
+  flex: none;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: var(--brand-fill);
+  color: var(--brand);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ff-trash-undo:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.ff-edit-open:focus-visible,
+.ff-edit-cancel:focus-visible,
+.ff-edit-icon:focus-visible,
+.ff-edit-link:focus-visible,
+.ff-edit-new:focus-visible,
+.ff-edit-type:focus-visible,
+.ff-edit-add:focus-visible,
+.ff-trash-undo:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}

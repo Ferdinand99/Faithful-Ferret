@@ -130,13 +130,14 @@ export async function documentsHolding(session, value) {
  * A Firefox signed in to the stack, with the entries made (names tagged with the channel and the time).
  * `grant`: ids of test sites (or page addresses, `https://...`) whose waiting frames get their host permission in the
  * grant tab, as a person gives it (a frame of another origin on the same site waits for it).
- * `account`: whose the browser and the extension are (the run's first account when not given).
+ * `account`: whose the browser and the extension are (the run's first account when not given). `prefs`: more preferences of
+ * the profile.
  * @param {"release" | "esr"} channel
- * @param {{ grant?: string[], entries?: Partial<typeof ENTRIES>, account?: { email: string, password: string, secretKey: string, qrText?: string } }} [options]
+ * @param {{ grant?: string[], entries?: Partial<typeof ENTRIES>, account?: { email: string, password: string, secretKey: string, qrText?: string }, prefs?: Record<string, string | number | boolean> }} [options]
  */
-export async function world(channel, { grant = [], entries = ENTRIES, account: chosen } = {}) {
+export async function world(channel, { grant = [], entries = ENTRIES, account: chosen, prefs = {} } = {}) {
   const server = await fixtures();
-  const session = await start(channel);
+  const session = await start(channel, prefs);
   const page = helpers(session);
   const account = chosen ? await webVaultSignIn(session, channel, chosen) : await webVaultAccount(session, channel);
   const vaultTab = await session.windowHandle();

@@ -8,7 +8,8 @@
 // the draft object is scrubbed.
 //
 // A draft is the core's `DraftDto`: only what the user changed, in the core's
-// own key names (`item_type`, `matching`).
+// own key names (`item_type`, `matching`). The rules live in items/draft.mjs,
+// which the extension's popup uses too.
 //
 // The password input can be shown, with an eye button beside it, so the user can check what they typed. It is hidden again
 // when the form is saved, cancelled, frozen, wiped by a lock or put back in a screen, and a form that is built anew starts
@@ -41,8 +42,9 @@ import { createOptionsStore } from "../generatorPrefs.mjs";
 import { ERROR_CODES as GENERATOR_ERRORS, makeValue } from "./generatorModel.mjs";
 import { typeLabel } from "./item.mjs";
 import { passkeyOf } from "./itemModel.mjs";
-import { groupCode, namesOwnHost, readInput, uriFromSecret } from "./totpModel.mjs";
-import { canPreview, previewCode } from "./totpPreview.mjs";
+import { itemDraft, scrubDraft } from "../items/draft.mjs";
+import { groupCode, namesOwnHost, readInput, uriFromSecret } from "../items/totpModel.mjs";
+import { canPreview, previewCode } from "../items/totpPreview.mjs";
 import { codeTicker, realClock } from "./totpTicker.mjs";
 
 const TYPES = Object.freeze(["login", "note"]);
@@ -64,23 +66,7 @@ const TOTP_REFUSALS = new Set(["malformed_otpauth", "too_large", "invalid_input"
  *   the vault is back in this tab: the form is editable again, under the new engine, and the screen it is put in
  */
 
-/**
- * @typedef {{ id: string, label?: string, kind?: string, value?: string }} FieldDraft
- * @typedef {{
- *   item_type?: string, name: string, favorite: boolean, fields?: FieldDraft[],
- *   urls?: { url: string, matching: string }[], notes?: string, remove_notes?: boolean, folders?: string[],
- *   keep_password_history?: boolean, totp?: { uri: string }, remove_totp?: boolean, remove_passkey?: boolean,
- * }} Draft
- */
-
-/** @param {Draft} draft Empties what the draft holds, so no reference to a typed secret is left. */
-function scrub(draft) {
-  for (const field of draft.fields ?? []) if (typeof field.value === "string") field.value = "";
-  if (typeof draft.notes === "string") draft.notes = "";
-  if (Array.isArray(draft.folders)) draft.folders.length = 0;
-  if (draft.totp) draft.totp.uri = "";
-  draft.name = "";
-}
+/** @typedef {import("../items/draft.mjs").Draft} Draft */
 
 /**
  * @param {{
@@ -222,7 +208,7 @@ export async function editView({
   let totpChecks = 0;
 
   /**
-   * The code of the address being previewed, made by the worker (totpPreview.mjs).
+   * The code of the address being previewed, made by the worker (items/totpPreview.mjs).
    * @param {number} seconds
    */
   async function previewNow(seconds) {
@@ -580,48 +566,24 @@ export async function editView({
     if (on) mount(status);
   }
 
-  /** @returns {Draft} */
+  /**
+   * The draft of what the form holds (items/draft.mjs): the web vault's form has no e-mail input and no card inputs.
+   * @returns {Draft}
+   */
   function buildDraft() {
-    /** @type {Draft} */
-    const draft = { name: name.input.value.trim(), favorite: favorite.checked };
-    const isLogin = showsLogin();
-    if (id === null) draft.item_type = typeSelect.value;
-    if (isLogin) {
-      /** @type {FieldDraft[]} */
-      const fields = oldFields.map((f) => ({ id: String(f.id) })); // by id only: the worker keeps label, kind and value
-      /** @param {string} fieldId @param {string} label @param {string} fieldKind @param {string} value */
-      const set = (fieldId, label, fieldKind, value) => {
-        const entry = fields.find((f) => f.id === fieldId);
-        if (entry) entry.value = value;
-        else if (value !== "") fields.push({ id: fieldId, label, kind: fieldKind, value });
-      };
-      const typedName = username.input.value;
-      if (oldUsername ? typedName !== (oldUsername.value ?? "") : typedName !== "") {
-        set("username", t("vault.edit.username"), "text", typedName);
-      }
-      if (password.input.value !== "") {
-        set("password", t("vault.edit.password"), "password", password.input.value);
-        // A new password on an item that is being changed: the core moves the old one into the item's previous passwords
-        // (it does nothing when the item had none, or when the value is the same). No old value passes through this form.
-        if (id !== null) draft.keep_password_history = true;
-      }
-      if (fields.length > 0) draft.fields = fields;
-      if (removeTotp) draft.remove_totp = true;
-      else if (pendingTotp !== null) draft.totp = { uri: pendingTotp };
-      const first = url.input.value.trim();
-      const urls = [
-        ...(first === "" ? [] : [{ url: first, matching: String(oldUrls[0]?.matching ?? "host") }]),
-        ...oldUrls.slice(1).map((u) => ({ url: String(u.url), matching: String(u.matching ?? "host") })),
-      ];
-      if (id !== null || urls.length > 0) draft.urls = urls;
-    }
-    if (notesLoaded) {
-      const text = notes.input.value;
-      if (text !== "") draft.notes = text;
-      else if (view?.has_notes === true) draft.remove_notes = true;
-    }
-    if (picker.changed()) draft.folders = picker.value();
-    return draft;
+    return itemDraft(
+      {
+        isNew: id === null, type: id === null ? typeSelect.value : kind, loginRows: showsLogin(),
+        fields: oldFields, urls: oldUrls, hasNotes: view?.has_notes === true,
+      },
+      {
+        name: name.input.value, favorite: favorite.checked,
+        username: username.input.value, password: password.input.value, url: url.input.value,
+        totpUri: pendingTotp, removeTotp,
+        notes: notesLoaded ? notes.input.value : null,
+        folders: picker.changed() ? picker.value() : null,
+      },
+      { username: t("vault.edit.username"), password: t("vault.edit.password") });
   }
 
   const save = /** @type {HTMLButtonElement} */ (el("button", { type: "submit", class: "btn btn-primary", "data-role": "save" }, t("vault.edit.save")));
@@ -682,12 +644,12 @@ export async function editView({
       pendingTotp = null;
       try {
         const target = id === null ? await engine.create(draft) : (await engine.update(id, draft, baseRev), id);
-        scrub(draft);
+        scrubDraft(draft);
         wipeForm();
         mount(status);
         go(`/items/${target}`);
       } catch (error) {
-        scrub(draft);
+        scrubDraft(draft);
         mount(status);
         save.disabled = false;
         showError(describeError(t, error));

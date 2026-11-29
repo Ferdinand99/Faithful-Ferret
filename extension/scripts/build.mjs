@@ -10,7 +10,8 @@
 // none); without it a variant has its own default (DEFAULT_FEATURES). The
 // features are `save` (saving and updating passwords from the extension and the
 // password generator), `unlock` (PIN and passkey unlock) and `passkeys` (Ferret as a
-// passkey provider on web pages), all on in a release and in the test variant. The
+// passkey provider on web pages) and `edit` (editing, making and deleting items in
+// the popup), all on in a release and in the test variant; `edit` needs `save`. The
 // build writes shared/features.mjs with the result, and the release check
 // refuses a release package with a feature on that a release does not have
 // (RELEASE_FEATURES), with a feature off that it must have, without that file, or
@@ -104,15 +105,23 @@ export const TEST_ID = "ferret-test@hedgerow.tools";
  * (`--features save,unlock`) to prove that a package with it off holds no path of the feature. The only traces are the
  * removal of a script registration that a build with it on may have left (background/passkeyCleanup.mjs, which names the
  * script ids for that and nothing else).
+ * `edit`: editing an item, making a new one and moving one to the trash from the popup (the handlers, the writer, the edit
+ * form, the line with "Undo"). A release has it on (since the gate of the feature), and so has the test variant; a test
+ * build can turn it off (`--features save,unlock,passkeys`) to prove that "off" leaves no path of it. A package with it off
+ * holds no file of the feature (EDIT_FILES), no handler that serves one of its message types (a handler that stays
+ * refuses with `not_available`) and none of its controls (`data-feature="edit"`). It needs `save`: its form generates passwords with the generator of that feature, and a build that
+ * names `edit` without `save` is refused (FEATURE_NEEDS).
  */
-export const FEATURES = Object.freeze(["save", "unlock", "passkeys"]);
+export const FEATURES = Object.freeze(["save", "unlock", "passkeys", "edit"]);
 /** The features each variant has on when --features does not say. */
 export const DEFAULT_FEATURES = Object.freeze({
-  release: Object.freeze(["save", "unlock", "passkeys"]),
-  test: Object.freeze(["save", "unlock", "passkeys"]),
+  release: Object.freeze(["save", "unlock", "passkeys", "edit"]),
+  test: Object.freeze(["save", "unlock", "passkeys", "edit"]),
 });
+/** Each feature that needs another one, with the feature it needs: a build that names it without that one is refused. */
+export const FEATURE_NEEDS = Object.freeze({ edit: "save" });
 /** The features a release package has on, no more and no fewer: the release check refuses any other set. */
-export const RELEASE_FEATURES = Object.freeze(["save", "unlock", "passkeys"]);
+export const RELEASE_FEATURES = Object.freeze(["save", "unlock", "passkeys", "edit"]);
 /** The generated module that tells the code of a package which features are on. */
 export const FEATURES_FILE = "shared/features.mjs";
 /**
@@ -177,8 +186,27 @@ export const PAGE_WORLD_PATTERN = /["'`]?world["'`]?\s*:\s*(?:["'`]MAIN["'`]|[\w
 export const PASSKEY_SCRIPT_ID_PREFIX = "ferret-passkey-";
 /** The one module that may name them in a package without the feature: it removes a registration an older build left. */
 export const PASSKEY_CLEANUP_FILE = "background/passkeyCleanup.mjs";
+/**
+ * The package files of the `edit` feature: the modules of the background and the pages that only the feature uses (the
+ * writer, the edit references, the edit form and its logic, the line with "Undo", and the test-only stand-in of the form),
+ * each added here in the change that adds it. A package with `edit` off never holds one (the build leaves them out), and
+ * a release has the feature on (since its gate), so the release check requires every one but the test-only stand-in. No
+ * file that stays in every package may import one of them by name: the build refuses a package with a dangling import. Code that stays in every
+ * package reaches the feature's modules only through the generated `background/edit.gen.mjs` and `pages/edit.gen.mjs`
+ * (editGenModule, EDIT_GEN_EXPORTS). The handler of the feature stays in the package and refuses while the feature is off.
+ * test/unit/features.test.mjs reads this list, and its guard finds a file of the feature that is missing from it.
+ */
+export const EDIT_FILES = Object.freeze(/** @type {string[]} */ ([
+  "background/itemWrite.mjs",
+  "background/editFlow.mjs",
+  "pages/itemForm.mjs",
+  "pages/itemFormFlow.mjs",
+  "pages/trashToast.mjs",
+  "pages/test-only/itemFormPage.html",
+  "pages/test-only/itemFormPage.mjs",
+]));
 /** The package files of each feature that has files of its own. */
-export const FEATURE_FILES = Object.freeze({ save: SAVE_FILES, unlock: UNLOCK_FILES, passkeys: PASSKEY_FILES });
+export const FEATURE_FILES = Object.freeze({ save: SAVE_FILES, unlock: UNLOCK_FILES, passkeys: PASSKEY_FILES, edit: EDIT_FILES });
 
 export const CONTENT_TYPES = Object.freeze({
   ".html": "text/html; charset=utf-8",
@@ -1063,6 +1091,54 @@ export function passkeyPagesModule(on, dist) {
   return `${lines.join("\n")}\n`;
 }
 
+/** The generated module through which code of the background outside the `edit` feature reaches the feature's modules. */
+export const EDIT_GEN_FILE = "background/edit.gen.mjs";
+/** The generated module through which Ferret's popup (a page that stays in every package) reaches the feature's page modules. */
+export const EDIT_PAGES_GEN_FILE = "pages/edit.gen.mjs";
+/**
+ * What each generated module of the `edit` feature re-exports when the feature is on, as [name, module beside it]. A
+ * change that adds a module of the feature that code outside it uses adds its exports here (and the file to EDIT_FILES).
+ */
+export const EDIT_GEN_EXPORTS = Object.freeze({
+  [EDIT_GEN_FILE]: Object.freeze(/** @type {(readonly [string, string])[]} */ ([
+    ["createItemWriter", "./itemWrite.mjs"],
+    ["editableBy", "./itemWrite.mjs"],
+    ["editReasonOf", "./itemWrite.mjs"],
+    ["createEditFlow", "./editFlow.mjs"],
+  ])),
+  [EDIT_PAGES_GEN_FILE]: Object.freeze(/** @type {(readonly [string, string])[]} */ ([
+    ["createItemForm", "./itemForm.mjs"],
+    ["createTrashToast", "./trashToast.mjs"],
+  ])),
+});
+
+/**
+ * `background/edit.gen.mjs` and `pages/edit.gen.mjs`: the one way from code that stays in every package to the modules of
+ * the `edit` feature, decided here and not at run time, as `background/passkeys.gen.mjs` is for the passkeys. With `edit`
+ * on each re-exports its names from the feature's modules; with it off each name is `null` and the module imports
+ * nothing, so a package without the feature has no import edge to the files the build leaves out. A user of it checks for
+ * `null` (or `FEATURES.edit`) before it uses a name.
+ * @param {string} file EDIT_GEN_FILE or EDIT_PAGES_GEN_FILE
+ * @param {readonly string[]} on the features that are on
+ * @param {Map<string, Buffer>} dist
+ * @param {readonly (readonly [string, string])[]} [exports] what it re-exports (EDIT_GEN_EXPORTS[file] when left out)
+ * @returns {string}
+ */
+export function editGenModule(file, on, dist, exports) {
+  if (!Object.hasOwn(EDIT_GEN_EXPORTS, file)) throw new Error(`${file}: not a generated module of the edit feature`);
+  const names = exports ?? /** @type {Record<string, readonly (readonly [string, string])[]>} */ (EDIT_GEN_EXPORTS)[file];
+  if (dist.has(file)) {
+    throw new Error(`src/${file} is generated by the build and must not exist`);
+  }
+  const lines = ["// Generated by scripts/build.mjs. Do not edit."];
+  for (const [name, from] of names) {
+    if (!/^[A-Za-z_$][\w$]*$/.test(name) || !/^\.\/[A-Za-z][A-Za-z0-9]*\.mjs$/.test(from)) throw new Error(`${file}: bad export ${name} from ${from}`);
+    lines.push(on.includes("edit") ? `export { ${name} } from ${JSON.stringify(from)};` : `export const ${name} = null;`);
+  }
+  if (names.length === 0) lines.push("export {};");
+  return `${lines.join("\n")}\n`;
+}
+
 /**
  * The features that are on, from the value of --features: names of FEATURES separated
  * by commas, or "none".
@@ -1087,6 +1163,9 @@ function checkFeatures(names) {
     if (!FEATURES.includes(name)) throw new Error(`features: unknown feature ${JSON.stringify(name)} (known: ${FEATURES.join(", ")})`);
   }
   if (new Set(names).size !== names.length) throw new Error("features: a feature is named twice");
+  for (const [name, needed] of Object.entries(FEATURE_NEEDS)) {
+    if (names.includes(name) && !names.includes(needed)) throw new Error(`features: ${name} needs ${needed}`);
+  }
   return [...names].sort(compareText);
 }
 
@@ -1342,6 +1421,7 @@ export async function build({
   dist.set(UNLOCK_STORE_FILE, Buffer.from(unlockStoreModule(on, dist)));
   dist.set(PASSKEY_GEN_FILE, Buffer.from(passkeysModule(on, dist)));
   dist.set(PASSKEY_PAGES_GEN_FILE, Buffer.from(passkeyPagesModule(on, dist)));
+  for (const file of [EDIT_GEN_FILE, EDIT_PAGES_GEN_FILE]) dist.set(file, Buffer.from(editGenModule(file, on, dist)));
   // The content script, joined into one classic script (an injected file cannot be a module).
   if (dist.has(CONTENT_ENTRY)) dist.set(CONTENT_BUNDLE, Buffer.from(classicScript(CONTENT_ENTRY, dist)));
   // The capture script of the `save` feature: its own classic script, joined slim (it runs in every https page).

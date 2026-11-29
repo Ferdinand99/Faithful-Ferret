@@ -84,6 +84,13 @@ export class FakeElement extends FakeNode {
       },
       /** @param {string} name */
       contains: (name) => (element.getAttribute("class") ?? "").split(/\s+/).includes(name),
+      /** @param {string} name @param {boolean} [force] */
+      toggle(name, force) {
+        const on = force ?? !element.classList.contains(name);
+        if (on) element.classList.add(name);
+        else element.classList.remove(name);
+        return on;
+      },
     };
   }
 

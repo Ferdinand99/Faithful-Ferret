@@ -105,17 +105,24 @@ test("firefox_steps_have_no_network_outside_the_test_networks", () => {
   assert.ok(fetchStep.includes("--read-only") && fetchStep.includes("no-new-privileges:true"));
   assert.deepEqual(testStep.filter((a) => a === "--network"), ["--network"], "one network option");
 
-  // e2e: the only network of the test step is the stack's, a stack of the run's own that is removed at the end.
+  // e2e: the only network of the test step is the stack's, a stack of the run's own that is removed at the end. Each channel
+  // has a stack of its own, one after the other (a second channel on the same account would find twice as many entries).
   const e2e = runExt(["e2e"]);
   assert.equal(e2e.status, 0, e2e.output);
-  assert.deepEqual(e2e.stack, ["e2e-up", "e2e-ca", "e2e-token", "e2e-chromium", "e2e-down"]);
+  const oneStack = ["e2e-up", "e2e-ca", "e2e-token", "e2e-chromium", "e2e-down"];
+  assert.deepEqual(e2e.stack, [...oneStack, ...oneStack]);
   const e2eRuns = e2e.calls.filter((call) => call.includes("run"));
+  assert.equal(e2eRuns.length, 3, "a fetch step and a test step per channel");
+  assert.deepEqual(e2eRuns.slice(1).map((call) => call.find((a) => a.startsWith("FERRET_CHANNELS="))), ["FERRET_CHANNELS=release", "FERRET_CHANNELS=esr"]);
+  assert.notEqual(flagValue(e2eRuns[1], "--network"), flagValue(e2eRuns[2], "--network"), "each channel on the network of its own stack");
+  assert.match(flagValue(e2eRuns[2], "--network"), /^ferret-x[0-9a-f]{8}-net$/);
+  assert.deepEqual(runExt(["e2e", "--channel", "esr"]).stack, oneStack, "one channel, one stack");
   assert.match(flagValue(e2eRuns[1], "--network"), /^ferret-x[0-9a-f]{8}-net$/);
   assert.ok(e2eRuns[1].includes("FERRET_E2E_CA_PEM=PEM"), "the stack's CA reaches the test step");
   assert.ok(e2eRuns[1].includes("FERRET_E2E_SETUP_TOKEN=TOKEN"), "the stack's setup token reaches the test step");
   assert.ok(runs[1].includes("FERRET_E2E_SETUP_TOKEN="), "and no token outside e2e");
   assert.equal(e2eRuns[0].includes("--network"), false);
-  assert.deepEqual(runExt(["e2e", "--no-up"]).stack, ["e2e-ca", "e2e-token", "e2e-chromium"], "--no-up leaves the stack alone");
+  assert.deepEqual(runExt(["e2e", "--no-up"]).stack, ["e2e-ca", "e2e-token", "e2e-chromium"], "--no-up leaves the stack alone, and both channels use it");
 
   // Nothing ever joins the host's network or another container's, or publishes a port.
   for (const call of [...firefox.calls, ...e2e.calls]) {

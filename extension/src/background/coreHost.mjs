@@ -18,7 +18,7 @@
 // passes in as `ops`: the session's ops (session.mjs), which hold the account
 // session over the same client, the sync's ops (sync.mjs, with the offer ops
 // over offerWrite.mjs), the matching's ops (match.mjs) and the item ops of the
-// popup (fillFlow.mjs) and the generator's (generator.mjs). The only other
+// popup (fillFlow.mjs), the edit form's (editFlow.mjs) and the generator's (generator.mjs). The only other
 // code that passes ops in is the test build's hooks (the test build only),
 // which a release does not contain.
 //
@@ -49,6 +49,9 @@ export const LOCK_REASONS = Object.freeze(["timeout", "idle", "manual", "sign_ou
  * (`passkey_candidates`, `passkey_choose`, `passkey_verify`, passkeyGet.mjs), and the popup's for a tab (`passkey_tab`,
  * `passkey_tab_open`: passkeyRequests.mjs; `passkey_tab_list`, `passkey_tab_choose`, `passkey_tab_verify`: passkeyGet.mjs).
  * `passkey_reconcile` is the test build's only (its hooks).
+ * The edit form's (`item_edit_open`, `item_save`, `item_new_prefill`, `item_delete`, `item_undo`, `totp_preview`)
+ * belong to the `edit` feature (editFlow.mjs); a build without the feature does not have them, and its handler refuses
+ * their messages with `not_available`.
  */
 export const CORE_OPS = Object.freeze([
   "ping",
@@ -129,6 +132,12 @@ export const CORE_OPS = Object.freeze([
   "passkey_tab_open",
   "passkey_tab_choose",
   "passkey_tab_verify",
+  "item_edit_open",
+  "item_save",
+  "item_new_prefill",
+  "item_delete",
+  "item_undo",
+  "totp_preview",
 ]);
 
 /**
