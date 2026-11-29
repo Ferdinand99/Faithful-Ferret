@@ -6,6 +6,12 @@
 //! * [`lookup`]: `POST /api/sharing/lookup`, an account by its exact e-mail.
 //! * [`contacts`]: `GET` and `PUT /api/sharing/contacts`, the sealed contact
 //!   book.
+//! * [`shares`]: `POST /api/sharing/shares` (a new share), `GET
+//!   /api/sharing/outgoing` (the sharer's list) and `PUT
+//!   /api/sharing/row-sig` (the signature of a new revision).
+//! * [`inbox`]: `GET /api/sharing/inbox` and `GET /api/sharing/rows/{share_id}`,
+//!   the recipient's feed.
+//! * [`stop`]: `POST /api/sharing/stop`, a stop or a re-key.
 //! * [`store`]: the SQL of all of them.
 //!
 //! Every route takes a full session of the web vault or a device's token
@@ -33,15 +39,20 @@
 #![deny(clippy::arithmetic_side_effects)]
 
 pub mod contacts;
+pub mod inbox;
 pub mod keys;
 pub mod lookup;
+pub mod shares;
+pub mod stop;
 pub mod store;
 
 use std::sync::Arc;
 
 use axum::Router;
+use axum::body::Bytes;
+use axum::extract::rejection::BytesRejection;
 use axum::extract::{FromRef, Request};
-use axum::http::{HeaderMap, HeaderName, HeaderValue, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::middleware::{Next, from_fn, map_response};
 use axum::response::{IntoResponse as _, Response};
 use ferret_server_auth::Clock;
@@ -51,13 +62,17 @@ use crate::error::ApiError;
 use crate::http::extract::SessionAuth;
 use crate::http::origin_guard::{PROTOCOL_HEADER, PROTOCOL_VERSION};
 use crate::state::{Proofs, VaultDb};
+use crate::vault::notify::SyncEvents;
+use crate::vault::rate::{SyncLimits, WriteGate};
+use crate::wire::refusal_code;
 
 /// The sharing routes of the vault listener.
 ///
 /// The state needs the database handle, the session handle that the
 /// `VaultCaller` extractor reads (`SessionAuth: FromRef<S>` is the bound a
 /// route needs to take one; nothing here calls it), the proof checks of
-/// signed requests, the clock and the limit of the lookup.
+/// signed requests, the clock, the limit of the lookup, the write gate and
+/// the rate limits of the sync writes, and the channel of the event streams.
 pub fn routes<S>() -> Router<S>
 where
     S: Clone + Send + Sync + 'static,
@@ -66,13 +81,48 @@ where
     Proofs: FromRef<S>,
     Arc<LookupLimit>: FromRef<S>,
     Arc<dyn Clock>: FromRef<S>,
+    WriteGate: FromRef<S>,
+    SyncEvents: FromRef<S>,
+    Arc<SyncLimits>: FromRef<S>,
 {
     Router::new()
         .merge(keys::routes())
         .merge(lookup::routes())
         .merge(contacts::routes())
+        .merge(shares::routes())
+        .merge(inbox::routes())
+        .merge(stop::routes())
         .layer(from_fn(require_protocol))
         .layer(map_response(no_store))
+}
+
+/// The raw body of a request under the route's cap: a body over it is `413
+/// too_large`, one that could not be read `400 bad_request`.
+pub(crate) fn read_body(body: Result<Bytes, BytesRejection>) -> Result<Bytes, ApiError> {
+    body.map_err(|rejection| {
+        if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            ApiError::coded("too_large")
+        } else {
+            ApiError::coded("bad_request")
+        }
+    })
+}
+
+/// The JSON of a body, strictly: an unknown, repeated or mistyped field is
+/// refused with the code the wire shape gives it (`bad_request` unless the
+/// shape says otherwise).
+pub(crate) fn parse_json<T: serde::de::DeserializeOwned>(raw: &[u8]) -> Result<T, ApiError> {
+    serde_json::from_slice(raw).map_err(|e| ApiError::coded(refusal_code(&e.to_string())))
+}
+
+/// The clock's time as SQLite stores it; a clock that failed writes nothing.
+pub(crate) fn now_of(clock: &dyn Clock) -> Result<i64, ApiError> {
+    let now = clock.now_unix();
+    if now == u64::MAX {
+        tracing::error!("the clock failed; nothing is stored");
+        return Err(ApiError::internal());
+    }
+    i64::try_from(now).map_err(|_| ApiError::internal())
 }
 
 /// Marks every answer of the sharing routes `Cache-Control: no-store`: keys,

@@ -1292,3 +1292,94 @@ async fn a_cookie_stream_with_a_token_header_is_400() {
     }
     assert_eq!(live_streams(&w.app).await, 0);
 }
+
+// ------------------------------------------------------------------ sharing
+
+/// The stream of `who`'s device, by its token, after its hello.
+async fn device_stream(app: &TestApp, who: &support::sharing::Party) -> Stream {
+    let req = who
+        .m
+        .device
+        .token_req(app, axum::http::Method::GET, "/api/sync/events");
+    let mut stream = app.open_stream(req.build()).await;
+    assert_eq!(stream.status, StatusCode::OK);
+    stream.event("hello", SECOND).await;
+    stream.quiet(Duration::from_millis(50)).await;
+    stream
+}
+
+#[tokio::test]
+async fn an_edit_by_the_sharer_wakes_the_recipients_streams_with_shared() {
+    use ferret_core::sharing::sign_shared_row;
+    use support::sharing::{By, ROW_SIG, party, row_of, row_sig_body, send, share, write};
+    use support::sync::item;
+
+    let app = support::device::device_app().await;
+    let alice = party(&app, 1).await;
+    let bob = party(&app, 2).await;
+    let one = item(1);
+    let first = write(&app, &alice, one, None, "one").await;
+    let mut bobs = device_stream(&app, &bob).await;
+    let mut alices = device_stream(&app, &alice).await;
+
+    // The share itself is news for Bob: `shared`, with no data.
+    share(&app, &alice, By::Session, one, &first, &bob, [0x42; 16]).await;
+    match bobs.next(SECOND).await {
+        Next::Frame(frame) => {
+            assert!(frame.is_event("shared"), "{frame:?}");
+            assert_eq!(frame.data(), json!({}));
+        }
+        other => panic!("expected shared, got {other:?}"),
+    }
+    bobs.quiet(SHORT).await;
+    alices.quiet(SHORT).await;
+
+    // An edit that is not signed yet tells Bob nothing; Alice's own streams
+    // get `sync` as before.
+    let second = write(&app, &alice, one, Some(&first), "edited").await;
+    bobs.quiet(SHORT).await;
+    assert!(alices.event("sync", SECOND).await["seq"].is_u64());
+
+    // Its signature is: `shared` for Bob, nothing new for Alice.
+    let signed = sign_shared_row(
+        &alice.m.client.vault,
+        &alice.sharer_keys(),
+        &row_of(one, &second),
+    )
+    .expect("a signature");
+    let res = send(
+        &app,
+        &alice.m,
+        By::Session,
+        axum::http::Method::PUT,
+        ROW_SIG,
+        Some(&row_sig_body(one, &signed)),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    assert_eq!(bobs.event("shared", SECOND).await, json!({}));
+    bobs.quiet(SHORT).await;
+    alices.quiet(SHORT).await;
+}
+
+#[tokio::test]
+async fn an_unshared_write_wakes_no_other_vault() {
+    use support::sharing::{By, party, share, write};
+    use support::sync::item;
+
+    let app = support::device::device_app().await;
+    let alice = party(&app, 1).await;
+    let bob = party(&app, 2).await;
+    let (shared, own) = (item(1), item(2));
+    let first = write(&app, &alice, shared, None, "shared").await;
+    share(&app, &alice, By::Session, shared, &first, &bob, [0x43; 16]).await;
+    let mut bobs = device_stream(&app, &bob).await;
+    let mut alices = device_stream(&app, &alice).await;
+
+    // A write of an item that is not shared, and a new one: `sync` for Alice,
+    // nothing for Bob.
+    write(&app, &alice, own, None, "own").await;
+    assert!(alices.event("sync", SECOND).await["seq"].is_u64());
+    alices.quiet(SHORT).await;
+    bobs.quiet(SHORT).await;
+}

@@ -6,12 +6,23 @@
 //! Every request goes to the vault listener of an app that trusts the test
 //! peer as a proxy ([`super::device::device_app`]), over `https`.
 
+use std::sync::atomic::{AtomicU32, Ordering};
+
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
-use ferret_core::sharing::{SealedUserKeys, new_user_keys};
-use ferret_core::{AuthOp, auth_sign};
-use ferret_server::wire::{UserKeysPutReq, b64url};
+use ferret_core::sharing::{
+    ContactBook, ItemRow, RemainingShare, SealedUserKeys, ShareGrant, ShareRekey, SharerKeys,
+    SharingRecord, SignedRow, UserKeys, UserKeysPublic, new_user_keys, rekey_shared_item,
+    seal_share, sign_shared_row,
+};
+use ferret_core::{
+    AccountId, AuthOp, ItemBody, ItemId, ItemType, OsRng, SealedItem, ShareId, VaultId, auth_sign,
+    encrypt_item, make_tombstone,
+};
+use ferret_server::wire::{UserKeysPutReq, b64url, hex16};
 use ferret_server_auth::SessionScope;
+use rusqlite::OptionalExtension as _;
+use serde_json::{Value, json};
 
 use super::accounts::{CLIENT_PASSWORD, Client, client_account, client_session};
 use super::device::DeviceClient;
@@ -188,4 +199,429 @@ pub async fn set_active(app: &TestApp, client: &Client, active: bool) {
         })
         .await
         .expect("an update");
+}
+
+// ------------------------------------------------- shares, inbox, rows, stop
+
+/// The path of a new share.
+pub const SHARES: &str = "/api/sharing/shares";
+/// The path of the sharer's list.
+pub const OUTGOING: &str = "/api/sharing/outgoing";
+/// The path of the recipient's list.
+pub const INBOX: &str = "/api/sharing/inbox";
+/// The path of a stop or a re-key.
+pub const STOP: &str = "/api/sharing/stop";
+/// The path of a row signature.
+pub const ROW_SIG: &str = "/api/sharing/row-sig";
+
+/// The path of the row of `share`.
+pub fn rows_path(share: &[u8; 16]) -> String {
+    format!("/api/sharing/rows/{}", hex16::encode(share))
+}
+
+/// The path of the write of one item.
+pub fn item_path(id: ItemId) -> String {
+    format!("/api/sync/items/{}", hex16::encode(id.as_bytes()))
+}
+
+/// How a request is sent: with the cookies of the web vault's session, or
+/// with the device's token.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum By {
+    Session,
+    Device,
+}
+
+/// A request of `member` by `by`, with a JSON body when there is one.
+pub async fn send(
+    app: &TestApp,
+    member: &Member,
+    by: By,
+    method: Method,
+    path: &str,
+    body: Option<&Value>,
+) -> Res {
+    let req = match by {
+        By::Session => cookie_req(&member.session, method, path),
+        By::Device => member.device.token_req(app, method, path),
+    };
+    let req = match body {
+        Some(body) => req.json(body),
+        None => req,
+    };
+    app.call_raw(Which::Vault, req.build()).await
+}
+
+/// An account with its user keys published (generation 1), as its client
+/// holds them.
+pub struct Party {
+    pub n: u8,
+    pub m: Member,
+    pub keys: UserKeys,
+    pub public: UserKeysPublic,
+}
+
+impl Party {
+    /// The account.
+    pub fn account(&self) -> AccountId {
+        self.m.client.ids.account_id
+    }
+
+    /// The account's vault.
+    pub fn vault_id(&self) -> VaultId {
+        self.m.client.ids.vault_id
+    }
+
+    /// The keys that sign the party's grants and rows.
+    pub fn sharer_keys(&self) -> SharerKeys<'_> {
+        SharerKeys {
+            keys: &self.keys,
+            public: &self.public,
+        }
+    }
+
+    /// Publishes new keys at `generation` (a rotation), and keeps them.
+    pub async fn rotate(&mut self, app: &TestApp, generation: u64) {
+        let (keys, sealed) =
+            new_user_keys(&mut self.m.client.rng, &self.m.client.vault, generation)
+                .expect("user keys");
+        let res = put_keys_by_session(app, &self.m, bytes_of(&keys_req(&sealed))).await;
+        assert!(res.status.is_success(), "{}", res.text());
+        self.keys = keys;
+        self.public = sealed.public;
+    }
+}
+
+/// Client account `n` with its first user keys published.
+pub async fn party(app: &TestApp, n: u8) -> Party {
+    let mut m = member(app, n).await;
+    let (keys, sealed) = new_user_keys(&mut m.client.rng, &m.client.vault, 1).expect("user keys");
+    let res = put_keys_by_session(app, &m, bytes_of(&keys_req(&sealed))).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
+    Party {
+        n,
+        m,
+        keys,
+        public: sealed.public,
+    }
+}
+
+/// A contact book in which every one of `contacts` is confirmed.
+pub fn book_of(contacts: &[&Party]) -> ContactBook {
+    let mut book = ContactBook::empty();
+    for contact in contacts {
+        book.confirm(&email(contact.n), contact.public.clone(), 0)
+            .expect("a contact");
+    }
+    book
+}
+
+static IDEM: AtomicU32 = AtomicU32::new(1);
+
+/// An `idem` no other write of the test process uses.
+pub fn fresh_idem() -> [u8; 16] {
+    let mut bytes = [0xab; 16];
+    bytes[12..].copy_from_slice(&IDEM.fetch_add(1, Ordering::Relaxed).to_be_bytes());
+    bytes
+}
+
+/// Seals the item `id` of `party` at `rev` (the edit of `existing` keeps its
+/// item key).
+pub fn seal(
+    party: &Party,
+    id: ItemId,
+    rev: u64,
+    name: &str,
+    existing: Option<&[u8]>,
+) -> SealedItem {
+    let mut body = ItemBody::new(ItemType::Login, name, 1);
+    body.notes = Some(format!("notes of {name}"));
+    encrypt_item(&mut OsRng, &party.m.client.vault, id, rev, &body, existing)
+        .expect("a sealed item")
+}
+
+/// The body of a live write of `sealed` on top of `base_rev`.
+pub fn live_write(sealed: &SealedItem, base_rev: u64) -> Value {
+    json!({
+        "base_rev": base_rev,
+        "blob": b64url::encode(&sealed.envelope),
+        "tag": b64url::encode(&sealed.tag),
+        "idem": hex16::encode(&fresh_idem()),
+    })
+}
+
+/// The body of a deletion of `id` of `party` on top of `base_rev`.
+pub fn tomb_write(party: &Party, id: ItemId, base_rev: u64) -> Value {
+    let tomb =
+        make_tombstone(&mut OsRng, &party.m.client.vault, id, base_rev + 1).expect("a tombstone");
+    json!({
+        "base_rev": base_rev,
+        "deleted": true,
+        "tomb": b64url::encode(&tomb.tomb),
+        "idem": hex16::encode(&fresh_idem()),
+    })
+}
+
+/// Writes item `id` of `party` (new at `rev` 1, or an edit of `existing`
+/// that keeps its key) with the session, and gives the sealed row.
+pub async fn write(
+    app: &TestApp,
+    party: &Party,
+    id: ItemId,
+    existing: Option<&SealedItem>,
+    name: &str,
+) -> SealedItem {
+    let base_rev = existing.map_or(0, |e| e.rev);
+    let sealed = seal(
+        party,
+        id,
+        base_rev + 1,
+        name,
+        existing.map(|e| e.envelope.as_slice()),
+    );
+    let res = send(
+        app,
+        &party.m,
+        By::Session,
+        Method::PUT,
+        &item_path(id),
+        Some(&live_write(&sealed, base_rev)),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    sealed
+}
+
+/// The row of a sealed item, for the core.
+pub fn row_of(id: ItemId, sealed: &SealedItem) -> ItemRow<'_> {
+    ItemRow {
+        item_id: id,
+        rev: sealed.rev,
+        envelope: &sealed.envelope,
+        tag: &sealed.tag,
+    }
+}
+
+/// A share of item `id` (at `sealed`) of `sharer` to `recipient`, sealed and
+/// signed by the sharer's core: the grant and the row signature.
+pub fn make_share(
+    sharer: &Party,
+    id: ItemId,
+    sealed: &SealedItem,
+    recipient: &Party,
+    share_id: [u8; 16],
+) -> (ShareGrant, SignedRow) {
+    let book = book_of(&[recipient]);
+    let row = row_of(id, sealed);
+    let grant = seal_share(
+        &mut OsRng,
+        &sharer.m.client.vault,
+        &sharer.keys,
+        &book,
+        &SharingRecord::empty(),
+        &row,
+        &recipient.public,
+        ShareId::from_bytes(share_id),
+    )
+    .expect("a grant");
+    let signed = sign_shared_row(&sharer.m.client.vault, &sharer.sharer_keys(), &row)
+        .expect("a row signature");
+    (grant, signed)
+}
+
+/// The body of `POST /api/sharing/shares` for `grant` and `signed`.
+pub fn share_body(grant: &ShareGrant, signed: &SignedRow) -> Value {
+    json!({
+        "share_id": hex16::encode(grant.share_id.as_bytes()),
+        "item_id": hex16::encode(grant.item_id.as_bytes()),
+        "recipient_id": hex16::encode(grant.recipient.as_bytes()),
+        "key_generation": grant.key_generation,
+        "ik_seal": b64url::encode(&grant.ik_seal),
+        "grant_sig": b64url::encode(&grant.grant_sig),
+        "rev": signed.rev,
+        "ik_commit": b64url::encode(&signed.ik_commit),
+        "row_sig": b64url::encode(&signed.row_sig),
+    })
+}
+
+/// Shares item `id` (at `sealed`) of `sharer` with `recipient` as share
+/// `share_id`, by `by`; the share must be made.
+pub async fn share(
+    app: &TestApp,
+    sharer: &Party,
+    by: By,
+    id: ItemId,
+    sealed: &SealedItem,
+    recipient: &Party,
+    share_id: [u8; 16],
+) -> ShareGrant {
+    let (grant, signed) = make_share(sharer, id, sealed, recipient, share_id);
+    let res = send(
+        app,
+        &sharer.m,
+        by,
+        Method::POST,
+        SHARES,
+        Some(&share_body(&grant, &signed)),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
+    assert_eq!(res.json(), json!({ "share_id": hex16::encode(&share_id) }));
+    grant
+}
+
+/// The body of `PUT /api/sharing/row-sig` for `signed` of item `id`.
+pub fn row_sig_body(id: ItemId, signed: &SignedRow) -> Value {
+    json!({
+        "item_id": hex16::encode(id.as_bytes()),
+        "rev": signed.rev,
+        "ik_commit": b64url::encode(&signed.ik_commit),
+        "row_sig": b64url::encode(&signed.row_sig),
+    })
+}
+
+/// A re-key of item `id` (at `sealed`) of `sharer`: the new row and the new
+/// grants of `remaining` (each confirmed).
+pub fn make_rekey(
+    sharer: &Party,
+    id: ItemId,
+    sealed: &SealedItem,
+    remaining: &[(&Party, [u8; 16])],
+) -> ShareRekey {
+    let parties: Vec<&Party> = remaining.iter().map(|(p, _)| *p).collect();
+    let book = book_of(&parties);
+    let remaining: Vec<RemainingShare<'_>> = remaining
+        .iter()
+        .map(|(p, share)| RemainingShare {
+            share_id: ShareId::from_bytes(*share),
+            recipient: &p.public,
+        })
+        .collect();
+    rekey_shared_item(
+        &mut OsRng,
+        &sharer.m.client.vault,
+        &sharer.sharer_keys(),
+        &book,
+        &SharingRecord::empty(),
+        &row_of(id, sealed),
+        &remaining,
+    )
+    .expect("a re-key")
+}
+
+/// The body of `POST /api/sharing/stop` that ends `stop` and carries
+/// `rekey`, on top of `base_rev`, with `idem`.
+pub fn stop_body(
+    id: ItemId,
+    stop: &[[u8; 16]],
+    rekey: &ShareRekey,
+    base_rev: u64,
+    idem: [u8; 16],
+) -> Value {
+    let reseal: Vec<Value> = rekey
+        .reseal
+        .iter()
+        .map(|g| {
+            json!({
+                "share_id": hex16::encode(g.share_id.as_bytes()),
+                "key_generation": g.key_generation,
+                "ik_seal": b64url::encode(&g.ik_seal),
+                "grant_sig": b64url::encode(&g.grant_sig),
+            })
+        })
+        .collect();
+    json!({
+        "item_id": hex16::encode(id.as_bytes()),
+        "stop": stop.iter().map(hex16::encode).collect::<Vec<_>>(),
+        "write": {
+            "base_rev": base_rev,
+            "blob": b64url::encode(&rekey.item.envelope),
+            "tag": b64url::encode(&rekey.item.tag),
+            "idem": hex16::encode(&idem),
+        },
+        "ik_commit": b64url::encode(&rekey.row.ik_commit),
+        "row_sig": b64url::encode(&rekey.row.row_sig),
+        "reseal": reseal,
+    })
+}
+
+/// One stored item row: its revision, whether it is a tombstone, and its
+/// envelope.
+pub async fn item_row(
+    app: &TestApp,
+    vault: VaultId,
+    id: ItemId,
+) -> Option<(i64, bool, Option<Vec<u8>>)> {
+    app.state
+        .vault_db
+        .with_conn(move |conn| {
+            Ok(conn
+                .query_row(
+                    "SELECT rev, deleted, blob FROM ferret_items \
+                     WHERE vault_id = ?1 AND item_id = ?2",
+                    rusqlite::params![vault.as_bytes().as_slice(), id.as_bytes().as_slice()],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?)
+        })
+        .await
+        .expect("a read")
+}
+
+/// Every row of a table, each as its columns in text, sorted: what a test
+/// compares to say "nothing changed".
+pub async fn dump_table(app: &TestApp, table: &'static str) -> Vec<String> {
+    app.state
+        .vault_db
+        .with_conn(move |conn| {
+            let mut stmt = conn.prepare(&format!("SELECT * FROM {table}"))?;
+            let columns = stmt.column_count();
+            let mut rows: Vec<String> = stmt
+                .query_map([], |r| {
+                    let mut parts = Vec::with_capacity(columns);
+                    for i in 0..columns {
+                        let value: rusqlite::types::Value = r.get(i)?;
+                        parts.push(format!("{value:?}"));
+                    }
+                    Ok(parts.join("|"))
+                })?
+                .collect::<Result<_, _>>()?;
+            rows.sort();
+            Ok(rows)
+        })
+        .await
+        .expect("a dump")
+}
+
+/// Runs one statement on the app's database.
+pub async fn exec(app: &TestApp, sql: &'static str, args: Vec<rusqlite::types::Value>) {
+    app.state
+        .vault_db
+        .with_conn(move |conn| {
+            conn.execute(sql, rusqlite::params_from_iter(args))?;
+            Ok(())
+        })
+        .await
+        .expect("a statement");
+}
+
+/// One integer the app's database answers to `sql`.
+pub async fn count(app: &TestApp, sql: &'static str, args: Vec<rusqlite::types::Value>) -> i64 {
+    app.state
+        .vault_db
+        .with_conn(move |conn| {
+            Ok(conn.query_row(sql, rusqlite::params_from_iter(args), |r| r.get(0))?)
+        })
+        .await
+        .expect("a count")
+}
+
+/// A blob value for [`exec`].
+pub fn blob(bytes: &[u8]) -> rusqlite::types::Value {
+    rusqlite::types::Value::Blob(bytes.to_vec())
+}
+
+/// An integer value for [`exec`].
+pub fn int(n: i64) -> rusqlite::types::Value {
+    rusqlite::types::Value::Integer(n)
 }

@@ -1,4 +1,5 @@
-//! Wake-ups for the event streams: "something changed in this vault", and
+//! Wake-ups for the event streams: "something changed in this vault",
+//! "something shared with this vault's account has news", and
 //! "this session was revoked" or "this device was revoked". Spec: Fase 1
 //! § 8.2, § 7.6.
 //!
@@ -17,13 +18,28 @@ use crate::ids::{DeviceId, SidHash, VaultId};
 /// How many notifications of each kind wait for a slow subscriber.
 pub const CAPACITY: usize = 1024;
 
-/// A vault whose sequence number moved.
+/// What a notification tells the streams of a vault.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Hint {
+    /// The vault's own sequence number moved: the stream says `sync`.
+    Sync,
+    /// Something shared with the vault's account has something new to read
+    /// (a share was made or ended, or a new revision was signed): the stream
+    /// says `shared`. The account's own feed did not change.
+    Shared,
+}
+
+/// A vault whose sequence number moved, or that has something new shared
+/// with it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VaultChange {
     /// The vault that changed.
     pub vault: VaultId,
-    /// Its sequence number after the change.
+    /// Its sequence number after the change; 0 for [`Hint::Shared`], which
+    /// names no change of the vault itself.
     pub seq: u64,
+    /// Which event the streams send for it.
+    pub hint: Hint,
 }
 
 /// What ended, so the streams that belong to it close at once: one session
@@ -62,7 +78,27 @@ impl SyncEvents {
     /// Tells the streams that `vault` is now at `seq`. Never fails: with no
     /// stream open, nobody hears it.
     pub fn notify(&self, vault: VaultId, seq: u64) {
-        let _ = self.changes.send(VaultChange { vault, seq });
+        let _ = self.changes.send(VaultChange {
+            vault,
+            seq,
+            hint: Hint::Sync,
+        });
+    }
+
+    /// Tells the streams of `recipient_vault` that something shared with its
+    /// account has something new to read: a share was made, stopped or
+    /// resealed, or the signature of a new revision was stored. It goes
+    /// through the same channel, and so the same queue and limits, as
+    /// [`SyncEvents::notify`], and it is a hint as well: the client reads its
+    /// inbox. Call it after the commit. Never fails.
+    ///
+    /// Spec: Fase 1 § 8.9 ("The event `shared`").
+    pub fn notify_shared(&self, recipient_vault: VaultId) {
+        let _ = self.changes.send(VaultChange {
+            vault: recipient_vault,
+            seq: 0,
+            hint: Hint::Shared,
+        });
     }
 
     /// A receiver of the changes sent from now on.

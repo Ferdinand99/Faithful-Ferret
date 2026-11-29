@@ -1,18 +1,32 @@
 //! The rows of sharing (`0011_sharing.sql`): the user keys of an account, the
-//! lookup of an account by e-mail, and the contact book.
+//! lookup of an account by e-mail, the contact book, the shares, and the one
+//! row signature per shared item.
 //!
 //! The server cannot open anything here: the public keys and the
 //! self-signature are checked by the route before they are stored, the sealed
 //! seeds and the contact book are ciphertext for the account's own clients.
+//! A share and a row signature are stored only after their signatures verify
+//! under the sharer's stored `pk_s` (here, in the transaction that stores
+//! them); the seal itself is for the recipient's client.
 //!
-//! Spec: Fase 1 § 4.5 ("Where they live", the contact book), § 8.9 (the
-//! routes), § 11 ("Sharing", the tables).
+//! Spec: Fase 1 § 4.4 (sharing IK, the row signature, the re-key), § 4.5
+//! ("Where they live", the contact book), § 8.9 (the routes), § 11
+//! ("Sharing", the tables and the limits).
 
-use rusqlite::{Connection, OptionalExtension as _, TransactionBehavior, params};
+use ferret_core::sharing::{PinnedKeys, ShareGrant, SharedRow, verify_grant, verify_shared_row};
+use ferret_core::{ItemId, ShareId};
+use rusqlite::{Connection, OptionalExtension as _, Transaction, TransactionBehavior, params};
 
 use crate::error::StoreError;
-use crate::ids::AccountId;
-use crate::wire::{KEYS_WRAP_LEN, MAX_CONTACTS_BLOB, MAX_JSON_INT, MAX_KEY_GENERATION};
+use crate::ids::{AccountId, DeviceId, MANIFEST_ITEM_ID, VaultId};
+use crate::vault::idem::{self, Lookup as IdemLookup};
+use crate::vault::quota::Limits;
+use crate::vault::store::{self as vault_store, Conflict, PutBody, PutOutcome, PutRequest};
+use crate::wire::{
+    InboxShareJson, KEYS_WRAP_LEN, MAX_CONTACTS_BLOB, MAX_JSON_INT, MAX_KEY_GENERATION,
+    MAX_OUTGOING_ITEMS, MAX_RECIPIENTS_PER_ITEM, MAX_SHARES_IN, MAX_SHARES_OUT, OutgoingItemJson,
+    OutgoingRes, OutgoingShareJson, RowSigReq, ShareCreateReq, SharedRowRes, StopReq, UserKeysJson,
+};
 
 /// The stored user keys of one account: the public part, the seeds sealed
 /// under the vault key and the `vk_epoch` they are sealed under.
@@ -367,4 +381,1043 @@ pub fn put_contacts(
     )?;
     tx.commit()?;
     Ok(PutContacts::Stored { rev })
+}
+
+// ------------------------------------------------------------------- shares
+
+/// Why a share was not made. Nothing is written for any of them.
+#[derive(Debug)]
+pub enum ShareRefusal {
+    /// The item is not a live item of the sharer's vault (the manifest, a
+    /// tombstone, an unknown id, another vault's item), or the recipient is
+    /// not an active account other than the sharer: `404 not_found`.
+    NotFound,
+    /// The item is shared with that recipient already, or the share id is
+    /// taken: `409 conflict`.
+    Conflict,
+    /// The recipient's user keys are not of the generation the item key was
+    /// sealed to: `409 key_changed`.
+    KeyChanged,
+    /// The row signature is for another revision than the item's current
+    /// one: `409 {current_rev}`.
+    CurrentRev(u64),
+    /// 10 recipients of the item, 1 000 shares of the sharer or 1 000 to the
+    /// recipient: `413 quota_exceeded`.
+    Quota,
+    /// `grant_sig` does not verify under the sharer's stored `pk_s` (or she
+    /// has none): `422 grant_invalid`.
+    GrantInvalid,
+    /// `row_sig` does not verify for the item's current row: `422
+    /// row_sig_invalid`.
+    RowSigInvalid,
+    /// The database failed.
+    Store(StoreError),
+}
+
+impl From<StoreError> for ShareRefusal {
+    fn from(e: StoreError) -> Self {
+        ShareRefusal::Store(e)
+    }
+}
+
+impl From<rusqlite::Error> for ShareRefusal {
+    fn from(e: rusqlite::Error) -> Self {
+        ShareRefusal::Store(StoreError::from(e))
+    }
+}
+
+/// The most of each limit, as SQLite counts.
+fn limit_of(limit: usize) -> i64 {
+    i64::try_from(limit).unwrap_or(i64::MAX)
+}
+
+/// 16 stored bytes as an id; another length is a row this server did not
+/// write.
+fn id16(bytes: Vec<u8>, what: &'static str) -> Result<[u8; 16], StoreError> {
+    bytes.try_into().map_err(|_| corrupt(what))
+}
+
+/// [`id16`] inside a function of the row writer, which speaks
+/// `rusqlite::Result`.
+fn sql_id16(bytes: Vec<u8>) -> rusqlite::Result<[u8; 16]> {
+    bytes.try_into().map_err(|bytes: Vec<u8>| {
+        rusqlite::Error::FromSqlConversionFailure(
+            bytes.len(),
+            rusqlite::types::Type::Blob,
+            "an id of 16 bytes".into(),
+        )
+    })
+}
+
+/// A stored count, time or revision that cannot be negative.
+fn unsigned(value: i64, what: &'static str) -> Result<u64, StoreError> {
+    u64::try_from(value).map_err(|_| corrupt(what))
+}
+
+/// The vault of `account`, or `None` when it has none.
+fn vault_of(conn: &Connection, account: &AccountId) -> Result<Option<VaultId>, StoreError> {
+    let vault: Option<Vec<u8>> = conn
+        .query_row(
+            "SELECT vault_id FROM ferret_vaults WHERE account_id = ?1",
+            params![account.as_bytes().as_slice()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    vault
+        .map(|v| id16(v, "vault_id").map(VaultId::from_bytes))
+        .transpose()
+}
+
+/// A live row of a vault: its revision, envelope and tag.
+struct LiveRow {
+    rev: u64,
+    blob: Vec<u8>,
+    tag: [u8; 32],
+}
+
+/// The live row of `item` in `vault`: `None` for the manifest, a tombstone
+/// and an id the vault does not have.
+fn live_row(
+    conn: &Connection,
+    vault: &VaultId,
+    item: &ItemId,
+) -> Result<Option<LiveRow>, StoreError> {
+    if *item == MANIFEST_ITEM_ID {
+        return Ok(None);
+    }
+    let row: Option<(i64, Vec<u8>, Vec<u8>)> = conn
+        .query_row(
+            "SELECT rev, blob, tag FROM ferret_items
+             WHERE vault_id = ?1 AND item_id = ?2 AND deleted = 0",
+            params![vault.as_bytes().as_slice(), item.as_bytes().as_slice()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    row.map(|(rev, blob, tag)| {
+        Ok(LiveRow {
+            rev: unsigned(rev, "rev")?,
+            blob,
+            tag: tag.try_into().map_err(|_| corrupt("tag"))?,
+        })
+    })
+    .transpose()
+}
+
+/// The sharer's stored keys as a signature is checked against them, or
+/// `None` when she has none.
+fn signing_keys(conn: &Connection, account: &AccountId) -> Result<Option<PinnedKeys>, StoreError> {
+    Ok(user_keys_of(conn, account)?.map(|row| PinnedKeys {
+        account_id: *account,
+        key_generation: row.key_generation,
+        sign_public: row.sign_public,
+        seal_public: row.seal_public,
+    }))
+}
+
+/// A row signature as the server checks and stores it.
+struct RowSignature<'a> {
+    rev: u64,
+    ik_commit: &'a [u8; 32],
+    row_sig: &'a [u8; 64],
+}
+
+/// Whether `sig` is the sharer's signature (under `keys`) of the row of
+/// `item` in `vault` at `sig.rev` with this envelope and tag.
+fn row_signature_verifies(
+    keys: &PinnedKeys,
+    vault: &VaultId,
+    item: ItemId,
+    blob: &[u8],
+    tag: &[u8; 32],
+    sig: &RowSignature<'_>,
+) -> bool {
+    verify_shared_row(
+        keys,
+        vault,
+        item,
+        &SharedRow {
+            rev: sig.rev,
+            envelope: blob,
+            tag,
+            ik_commit: sig.ik_commit,
+            row_sig: Some(sig.row_sig),
+        },
+    )
+    .is_ok()
+}
+
+/// Stores `sig` as the newest signed revision of the sharer's `item`, made
+/// under the sharer's `key_generation`. An older revision than the stored one
+/// never replaces it. `clear_due` clears `rekey_due` (a stop or a re-key);
+/// otherwise it stays as it is.
+fn store_signature(
+    tx: &Transaction<'_>,
+    sharer: &AccountId,
+    item: &ItemId,
+    key_generation: u64,
+    sig: &RowSignature<'_>,
+    clear_due: bool,
+) -> Result<(), StoreError> {
+    tx.execute(
+        "INSERT INTO ferret_shared_rows
+           (sharer_id, item_id, rev, key_generation, ik_commit, row_sig, rekey_due)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)
+         ON CONFLICT (sharer_id, item_id) DO UPDATE
+         SET rev = excluded.rev, key_generation = excluded.key_generation,
+             ik_commit = excluded.ik_commit, row_sig = excluded.row_sig,
+             rekey_due = CASE WHEN ?7 THEN 0 ELSE ferret_shared_rows.rekey_due END
+         WHERE excluded.rev >= ferret_shared_rows.rev",
+        params![
+            sharer.as_bytes().as_slice(),
+            item.as_bytes().as_slice(),
+            to_sql_int(sig.rev, "rev")?,
+            to_sql_int(key_generation, "key_generation")?,
+            sig.ik_commit.as_slice(),
+            sig.row_sig.as_slice(),
+            clear_due,
+        ],
+    )?;
+    Ok(())
+}
+
+/// One active share of an item: its id, its recipient and her vault.
+struct ActiveShare {
+    share_id: [u8; 16],
+    recipient: AccountId,
+    vault: VaultId,
+}
+
+/// The active shares of the sharer's `item` (not the paused ones), with the
+/// vaults of their recipients.
+fn active_shares(
+    conn: &Connection,
+    sharer: &[u8],
+    item: &[u8],
+) -> rusqlite::Result<Vec<ActiveShare>> {
+    let mut stmt = conn.prepare(
+        "SELECT s.share_id, s.recipient_id, v.vault_id
+         FROM ferret_shares s JOIN ferret_vaults v ON v.account_id = s.recipient_id
+         WHERE s.sharer_id = ?1 AND s.item_id = ?2 AND s.paused_at IS NULL
+         ORDER BY s.share_id",
+    )?;
+    let rows = stmt.query_map(params![sharer, item], |r| {
+        Ok(ActiveShare {
+            share_id: sql_id16(r.get(0)?)?,
+            recipient: AccountId::from_bytes(sql_id16(r.get(1)?)?),
+            vault: VaultId::from_bytes(sql_id16(r.get(2)?)?),
+        })
+    })?;
+    rows.collect()
+}
+
+/// Whether this database has the sharing tables. A database written by a
+/// build before `0011_sharing.sql` has none, and so no share to end: the
+/// upgrade fixtures of 0.12 and 0.13 write their rows with the row writer of
+/// this build.
+fn has_sharing_tables(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master
+                       WHERE type = 'table' AND name = 'ferret_shares')",
+        [],
+        |r| r.get(0),
+    )
+}
+
+/// The hook of the row writer, called inside the transaction of every row
+/// write (`PUT`, batch and import, and the write of a stop): a tombstone of a
+/// shared item deletes every share of it, paused ones included, and clears
+/// its `rekey_due`. Its signatures row stays until the tombstone is purged
+/// ([`drop_signatures_of_purged`]). The answer is the vaults of the
+/// recipients whose active share ended, to be told (`shared`) after the
+/// commit. A live write changes nothing here: a new revision is announced
+/// only once its signature is stored.
+///
+/// Spec: Fase 1 § 8.9 ("Writes of the sharer"), § 11.
+pub(crate) fn on_item_written(
+    tx: &Transaction<'_>,
+    vault: &VaultId,
+    item_id: &[u8; 16],
+    deleted: bool,
+) -> rusqlite::Result<Vec<VaultId>> {
+    if !deleted || !has_sharing_tables(tx)? {
+        return Ok(Vec::new());
+    }
+    let sharer: Option<Vec<u8>> = tx
+        .query_row(
+            "SELECT account_id FROM ferret_vaults WHERE vault_id = ?1",
+            params![vault.as_bytes().as_slice()],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let Some(sharer) = sharer else {
+        return Ok(Vec::new());
+    };
+    let wake = active_shares(tx, &sharer, item_id)?
+        .into_iter()
+        .map(|share| share.vault)
+        .collect();
+    let ended = tx.execute(
+        "DELETE FROM ferret_shares WHERE sharer_id = ?1 AND item_id = ?2",
+        params![sharer, item_id.as_slice()],
+    )?;
+    tx.execute(
+        "UPDATE ferret_shared_rows SET rekey_due = 0 WHERE sharer_id = ?1 AND item_id = ?2",
+        params![sharer, item_id.as_slice()],
+    )?;
+    if ended > 0 {
+        tracing::info!(ended, "a tombstone ended the shares of its item");
+    }
+    Ok(wake)
+}
+
+/// The part of the purge of tombstones (`vault::store::purge_tombstones`)
+/// that belongs to sharing: the signatures rows of the tombstones it removes
+/// (those of `vault` written before `before` with `seq <= max_seq`) go with
+/// them. Run it in the purge's transaction, before the rows are deleted.
+///
+/// Spec: Fase 1 § 8.9 ("Writes of the sharer"), § 11.
+pub(crate) fn drop_signatures_of_purged(
+    tx: &Transaction<'_>,
+    vault: &VaultId,
+    before: i64,
+    max_seq: i64,
+) -> rusqlite::Result<usize> {
+    if !has_sharing_tables(tx)? {
+        return Ok(0);
+    }
+    tx.execute(
+        "DELETE FROM ferret_shared_rows
+         WHERE sharer_id = (SELECT account_id FROM ferret_vaults WHERE vault_id = ?1)
+           AND item_id IN (SELECT item_id FROM ferret_items
+                           WHERE vault_id = ?1 AND deleted = 1
+                             AND changed_at < ?2 AND seq <= ?3)",
+        params![vault.as_bytes().as_slice(), before, max_seq],
+    )
+}
+
+/// Makes the share `req` of the sharer's item, with the signature of the
+/// item's current row, in one `BEGIN IMMEDIATE` transaction, checked in the
+/// order of the design:
+///
+/// 1. the item is live in the sharer's vault (not the manifest, not a
+///    tombstone, not another vault's item): [`ShareRefusal::NotFound`];
+/// 2. the recipient is an active account with a vault, not the sharer
+///    (`NotFound`), whose user keys are of exactly `key_generation`
+///    ([`ShareRefusal::KeyChanged`]);
+/// 3. `grant_sig` under the sharer's stored `pk_s`, over the sharer, her
+///    vault, the item, the recipient, the share id, the generation and the
+///    seal ([`ShareRefusal::GrantInvalid`]);
+/// 4. `row_sig` for the item's current revision
+///    ([`ShareRefusal::CurrentRev`] for another one,
+///    [`ShareRefusal::RowSigInvalid`]);
+/// 5. the limits: 10 recipients per item, 1 000 shares out and 1 000 in
+///    ([`ShareRefusal::Quota`]);
+/// 6. the item is not shared with that recipient already, and the share id
+///    is new ([`ShareRefusal::Conflict`]).
+///
+/// Then the share is stored and the row signature becomes the item's newest
+/// signed revision (its `rekey_due` is left as it is). The answer is the
+/// recipient's vault, to be told (`shared`) after the commit.
+///
+/// Spec: Fase 1 § 4.4, § 8.9 ("Making a share"), § 11 ("Limits").
+pub fn create_share(
+    conn: &mut Connection,
+    sharer: &AccountId,
+    req: &ShareCreateReq,
+    now: i64,
+) -> Result<Vec<VaultId>, ShareRefusal> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let item = ItemId::from_bytes(req.item_id);
+    let vault = vault_of(&tx, sharer)?.ok_or(ShareRefusal::NotFound)?;
+    let row = live_row(&tx, &vault, &item)?.ok_or(ShareRefusal::NotFound)?;
+
+    let recipient = AccountId::from_bytes(req.recipient_id);
+    if recipient == *sharer {
+        return Err(ShareRefusal::NotFound);
+    }
+    let found: Option<(bool, Vec<u8>, Option<i64>)> = tx
+        .query_row(
+            "SELECT u.active, v.vault_id, k.key_generation
+             FROM ferret_accounts a
+             JOIN users u ON u.id = a.user_id
+             JOIN ferret_vaults v ON v.account_id = a.account_id
+             LEFT JOIN ferret_user_keys k ON k.account_id = a.account_id
+             WHERE a.account_id = ?1",
+            params![recipient.as_bytes().as_slice()],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()?;
+    let Some((active, recipient_vault, generation)) = found else {
+        return Err(ShareRefusal::NotFound);
+    };
+    if !active {
+        return Err(ShareRefusal::NotFound);
+    }
+    let recipient_vault = VaultId::from_bytes(id16(recipient_vault, "vault_id")?);
+    if generation != Some(to_sql_int(req.key_generation, "key_generation")?) {
+        return Err(ShareRefusal::KeyChanged);
+    }
+
+    let keys = signing_keys(&tx, sharer)?.ok_or(ShareRefusal::GrantInvalid)?;
+    let grant = ShareGrant {
+        share_id: ShareId::from_bytes(req.share_id),
+        sharer: *sharer,
+        sharer_vault: vault,
+        item_id: item,
+        recipient,
+        key_generation: req.key_generation,
+        ik_seal: req.ik_seal,
+        grant_sig: req.grant_sig,
+    };
+    if verify_grant(&grant, &keys.sign_public).is_err() {
+        return Err(ShareRefusal::GrantInvalid);
+    }
+    if req.rev != row.rev {
+        return Err(ShareRefusal::CurrentRev(row.rev));
+    }
+    let sig = RowSignature {
+        rev: req.rev,
+        ik_commit: &req.ik_commit,
+        row_sig: &req.row_sig,
+    };
+    if !row_signature_verifies(&keys, &vault, item, &row.blob, &row.tag, &sig) {
+        return Err(ShareRefusal::RowSigInvalid);
+    }
+
+    let (of_item, out, into): (i64, i64, i64) = tx.query_row(
+        "SELECT
+           (SELECT COUNT(*) FROM ferret_shares WHERE sharer_id = ?1 AND item_id = ?2),
+           (SELECT COUNT(*) FROM ferret_shares WHERE sharer_id = ?1),
+           (SELECT COUNT(*) FROM ferret_shares WHERE recipient_id = ?3)",
+        params![
+            sharer.as_bytes().as_slice(),
+            item.as_bytes().as_slice(),
+            recipient.as_bytes().as_slice()
+        ],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )?;
+    if of_item >= limit_of(MAX_RECIPIENTS_PER_ITEM)
+        || out >= limit_of(MAX_SHARES_OUT)
+        || into >= limit_of(MAX_SHARES_IN)
+    {
+        return Err(ShareRefusal::Quota);
+    }
+    let taken: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM ferret_shares
+                       WHERE share_id = ?1
+                          OR (sharer_id = ?2 AND item_id = ?3 AND recipient_id = ?4))",
+        params![
+            req.share_id.as_slice(),
+            sharer.as_bytes().as_slice(),
+            item.as_bytes().as_slice(),
+            recipient.as_bytes().as_slice()
+        ],
+        |r| r.get(0),
+    )?;
+    if taken {
+        return Err(ShareRefusal::Conflict);
+    }
+
+    tx.execute(
+        "INSERT INTO ferret_shares
+           (share_id, sharer_id, item_id, recipient_id, key_generation, ik_seal, grant_sig,
+            created_at, paused_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, NULL)",
+        params![
+            req.share_id.as_slice(),
+            sharer.as_bytes().as_slice(),
+            item.as_bytes().as_slice(),
+            recipient.as_bytes().as_slice(),
+            to_sql_int(req.key_generation, "key_generation")?,
+            req.ik_seal.as_slice(),
+            req.grant_sig.as_slice(),
+            now,
+        ],
+    )?;
+    store_signature(&tx, sharer, &item, keys.key_generation, &sig, false)?;
+    tx.commit()?;
+    Ok(vec![recipient_vault])
+}
+
+/// The public part of a user keys row, as the columns
+/// `key_generation, sign_public, seal_public, self_sig` give it.
+fn public_keys(
+    generation: i64,
+    sign_public: Vec<u8>,
+    seal_public: Vec<u8>,
+    self_sig: Vec<u8>,
+) -> Result<UserKeysJson, StoreError> {
+    Ok(UserKeysJson {
+        key_generation: u64::try_from(generation)
+            .ok()
+            .filter(|g| (1..=MAX_KEY_GENERATION).contains(g))
+            .ok_or_else(|| corrupt("key_generation"))?,
+        sign_public: sign_public.try_into().map_err(|_| corrupt("sign_public"))?,
+        seal_public: seal_public.try_into().map_err(|_| corrupt("seal_public"))?,
+        self_sig: self_sig.try_into().map_err(|_| corrupt("self_sig"))?,
+    })
+}
+
+/// The columns of one share of the outgoing list, as SQLite gives them.
+type OutgoingColumns = (
+    Vec<u8>,
+    Vec<u8>,
+    Vec<u8>,
+    String,
+    i64,
+    Option<(i64, Vec<u8>, Vec<u8>, Vec<u8>)>,
+    bool,
+    i64,
+);
+
+/// The sharer's list: every share she made (the paused ones marked), each
+/// with the recipient's e-mail and current public keys, at most
+/// [`MAX_SHARES_OUT`]; and every **live** item of hers that has a signatures
+/// row (it is or was shared), with its newest signed revision, its
+/// `ik_commit` and `rekey_due`, at most [`MAX_OUTGOING_ITEMS`]. Live items
+/// are at most the item quota of a vault, so the bound holds; a tombstoned
+/// item is not listed, since it is never re-keyed.
+///
+/// Spec: Fase 1 § 8.9 (the table, "Writes of the sharer").
+pub fn outgoing(conn: &Connection, sharer: &AccountId) -> Result<OutgoingRes, StoreError> {
+    let me = sharer.as_bytes().as_slice();
+    let mut stmt = conn.prepare(
+        "SELECT s.share_id, s.item_id, s.recipient_id, u.username, s.key_generation,
+                k.key_generation, k.sign_public, k.seal_public, k.self_sig,
+                s.paused_at IS NOT NULL, s.created_at
+         FROM ferret_shares s
+         JOIN ferret_accounts a ON a.account_id = s.recipient_id
+         JOIN users u ON u.id = a.user_id
+         LEFT JOIN ferret_user_keys k ON k.account_id = s.recipient_id
+         WHERE s.sharer_id = ?1
+         ORDER BY s.created_at, s.share_id
+         LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![me, limit_of(MAX_SHARES_OUT)], |r| {
+        let generation: Option<i64> = r.get(5)?;
+        let keys = match generation {
+            Some(generation) => Some((generation, r.get(6)?, r.get(7)?, r.get(8)?)),
+            None => None,
+        };
+        Ok((
+            r.get(0)?,
+            r.get(1)?,
+            r.get(2)?,
+            r.get(3)?,
+            r.get(4)?,
+            keys,
+            r.get(9)?,
+            r.get(10)?,
+        ))
+    })?;
+    let mut shares = Vec::new();
+    for row in rows {
+        let (share_id, item_id, recipient_id, email, generation, keys, paused, created_at): OutgoingColumns =
+            row?;
+        // A share always has a recipient with keys: the keys are made before
+        // a share can be sealed to them, and they go only with the account,
+        // which takes its shares with it.
+        let (g, s, x, sig) = keys.ok_or_else(|| corrupt("recipient_keys"))?;
+        shares.push(OutgoingShareJson {
+            share_id: id16(share_id, "share_id")?,
+            item_id: id16(item_id, "item_id")?,
+            recipient_id: id16(recipient_id, "recipient_id")?,
+            recipient_email: email,
+            key_generation: unsigned(generation, "key_generation")?,
+            recipient_keys: public_keys(g, s, x, sig)?,
+            paused,
+            created_at: unsigned(created_at, "created_at")?,
+        });
+    }
+
+    let mut stmt = conn.prepare(
+        "SELECT r.item_id, r.rev, r.ik_commit, r.rekey_due
+         FROM ferret_shared_rows r
+         JOIN ferret_vaults v ON v.account_id = r.sharer_id
+         JOIN ferret_items i ON i.vault_id = v.vault_id AND i.item_id = r.item_id
+                            AND i.deleted = 0
+         WHERE r.sharer_id = ?1
+         ORDER BY r.item_id
+         LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![me, limit_of(MAX_OUTGOING_ITEMS)], |r| {
+        Ok((
+            r.get::<_, Vec<u8>>(0)?,
+            r.get::<_, i64>(1)?,
+            r.get::<_, Vec<u8>>(2)?,
+            r.get::<_, bool>(3)?,
+        ))
+    })?;
+    let mut items = Vec::new();
+    for row in rows {
+        let (item_id, rev, ik_commit, rekey_due) = row?;
+        items.push(OutgoingItemJson {
+            item_id: id16(item_id, "item_id")?,
+            signed_rev: unsigned(rev, "rev")?,
+            ik_commit: ik_commit.try_into().map_err(|_| corrupt("ik_commit"))?,
+            rekey_due,
+        });
+    }
+    Ok(OutgoingRes { shares, items })
+}
+
+/// The columns of one share of the inbox, as SQLite gives them.
+type InboxColumns = (
+    (Vec<u8>, Vec<u8>, Vec<u8>, String),
+    (i64, Vec<u8>, Vec<u8>, Vec<u8>),
+    (Vec<u8>, i64, i64, Vec<u8>, Vec<u8>, i64),
+);
+
+/// The recipient's feed: every **active** share to her (not paused) whose
+/// item is live in the sharer's vault and has a signed revision, each with
+/// that newest signed revision and the sharer's current public keys, at most
+/// [`MAX_SHARES_IN`]. A share of a disabled sharer stays, at its last version.
+///
+/// Spec: Fase 1 § 8.9 ("The recipient's feed"), § 11 ("Disable").
+pub fn inbox(conn: &Connection, recipient: &AccountId) -> Result<Vec<InboxShareJson>, StoreError> {
+    let mut stmt = conn.prepare(
+        "SELECT s.share_id, s.sharer_id, v.vault_id, u.username,
+                k.key_generation, k.sign_public, k.seal_public, k.self_sig,
+                s.item_id, r.rev, s.key_generation, s.ik_seal, s.grant_sig, s.created_at
+         FROM ferret_shares s
+         JOIN ferret_vaults v ON v.account_id = s.sharer_id
+         JOIN ferret_items i ON i.vault_id = v.vault_id AND i.item_id = s.item_id
+                            AND i.deleted = 0
+         JOIN ferret_shared_rows r ON r.sharer_id = s.sharer_id AND r.item_id = s.item_id
+         JOIN ferret_accounts a ON a.account_id = s.sharer_id
+         JOIN users u ON u.id = a.user_id
+         JOIN ferret_user_keys k ON k.account_id = s.sharer_id
+         WHERE s.recipient_id = ?1 AND s.paused_at IS NULL
+         ORDER BY s.created_at, s.share_id
+         LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(
+        params![recipient.as_bytes().as_slice(), limit_of(MAX_SHARES_IN)],
+        |r| {
+            Ok((
+                (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?),
+                (r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?),
+                (
+                    r.get(8)?,
+                    r.get(9)?,
+                    r.get(10)?,
+                    r.get(11)?,
+                    r.get(12)?,
+                    r.get(13)?,
+                ),
+            ))
+        },
+    )?;
+    let mut shares = Vec::new();
+    for row in rows {
+        let (who, keys, share): InboxColumns = row?;
+        let (share_id, sharer_id, vault_id, email) = who;
+        let (g, s, x, sig) = keys;
+        let (item_id, rev, generation, ik_seal, grant_sig, created_at) = share;
+        shares.push(InboxShareJson {
+            share_id: id16(share_id, "share_id")?,
+            sharer_id: id16(sharer_id, "sharer_id")?,
+            sharer_vault_id: id16(vault_id, "vault_id")?,
+            sharer_email: email,
+            sharer_keys: public_keys(g, s, x, sig)?,
+            item_id: id16(item_id, "item_id")?,
+            rev: unsigned(rev, "rev")?,
+            key_generation: unsigned(generation, "key_generation")?,
+            ik_seal: ik_seal.try_into().map_err(|_| corrupt("ik_seal"))?,
+            grant_sig: grant_sig.try_into().map_err(|_| corrupt("grant_sig"))?,
+            created_at: unsigned(created_at, "created_at")?,
+        });
+    }
+    Ok(shares)
+}
+
+/// The answer of [`shared_row`] for a share the caller may read.
+pub enum SharedRowAnswer {
+    /// The item's current row is its newest signed revision: the row with
+    /// the sharer's signature.
+    Row(Box<SharedRowRes>),
+    /// A newer write waits for the sharer's signature: the newest signed
+    /// revision (`409 row_unsigned`, "keep what you have").
+    Unsigned(u64),
+}
+
+impl std::fmt::Debug for SharedRowAnswer {
+    /// Which answer, never the envelope.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SharedRowAnswer::Row(row) => write!(f, "SharedRowAnswer::Row(rev {})", row.rev),
+            SharedRowAnswer::Unsigned(rev) => write!(f, "SharedRowAnswer::Unsigned({rev})"),
+        }
+    }
+}
+
+/// The row of `share` for its recipient: `None` (one `404` for all) for a
+/// share that is not the caller's, is paused or unknown, or whose item is a
+/// tombstone or has no signed revision.
+///
+/// Spec: Fase 1 § 8.9 (the table, "The recipient's feed").
+pub fn shared_row(
+    conn: &Connection,
+    recipient: &AccountId,
+    share: &ShareId,
+) -> Result<Option<SharedRowAnswer>, StoreError> {
+    type Columns = (Vec<u8>, i64, Vec<u8>, Vec<u8>, i64, Vec<u8>, Vec<u8>);
+    let row: Option<Columns> = conn
+        .query_row(
+            "SELECT s.item_id, i.rev, i.blob, i.tag, r.rev, r.ik_commit, r.row_sig
+             FROM ferret_shares s
+             JOIN ferret_vaults v ON v.account_id = s.sharer_id
+             JOIN ferret_items i ON i.vault_id = v.vault_id AND i.item_id = s.item_id
+                                AND i.deleted = 0
+             JOIN ferret_shared_rows r ON r.sharer_id = s.sharer_id AND r.item_id = s.item_id
+             WHERE s.share_id = ?1 AND s.recipient_id = ?2 AND s.paused_at IS NULL",
+            params![share.as_bytes().as_slice(), recipient.as_bytes().as_slice()],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                    r.get(6)?,
+                ))
+            },
+        )
+        .optional()?;
+    let Some((item_id, rev, blob, tag, signed_rev, ik_commit, row_sig)) = row else {
+        return Ok(None);
+    };
+    let rev = unsigned(rev, "rev")?;
+    let signed_rev = unsigned(signed_rev, "rev")?;
+    if rev != signed_rev {
+        return Ok(Some(SharedRowAnswer::Unsigned(signed_rev)));
+    }
+    Ok(Some(SharedRowAnswer::Row(Box::new(SharedRowRes {
+        share_id: *share.as_bytes(),
+        item_id: id16(item_id, "item_id")?,
+        rev,
+        blob,
+        tag: tag.try_into().map_err(|_| corrupt("tag"))?,
+        ik_commit: ik_commit.try_into().map_err(|_| corrupt("ik_commit"))?,
+        row_sig: row_sig.try_into().map_err(|_| corrupt("row_sig"))?,
+    }))))
+}
+
+/// What [`put_row_sig`] did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RowSigOutcome {
+    /// The signature is the item's newest signed revision now; the vaults of
+    /// the active recipients, to be told (`shared`) after the commit.
+    Stored {
+        /// The vaults to wake.
+        wake: Vec<VaultId>,
+    },
+    /// Not a live item of the caller's that is or was shared: `404`.
+    NotFound,
+    /// Not the item's current revision: `409 {current_rev}`.
+    CurrentRev(u64),
+    /// The signature does not verify under the stored key: `422
+    /// row_sig_invalid`.
+    Invalid,
+}
+
+/// Stores the sharer's signature of the current revision of her shared item
+/// (`PUT /api/sharing/row-sig`), in one `BEGIN IMMEDIATE` transaction: the
+/// item must be live in her vault and have a signatures row (it is or was
+/// shared), `req.rev` must be its current revision, and the signature must
+/// verify under her stored `pk_s` over that row. It then replaces the stored
+/// signature; `rekey_due` stays as it is.
+///
+/// Spec: Fase 1 § 4.4 ("Signed in one step", "The newest signed revision
+/// counts"), § 8.9.
+pub fn put_row_sig(
+    conn: &mut Connection,
+    sharer: &AccountId,
+    req: &RowSigReq,
+) -> Result<RowSigOutcome, StoreError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let item = ItemId::from_bytes(req.item_id);
+    let Some(vault) = vault_of(&tx, sharer)? else {
+        return Ok(RowSigOutcome::NotFound);
+    };
+    let Some(row) = live_row(&tx, &vault, &item)? else {
+        return Ok(RowSigOutcome::NotFound);
+    };
+    let shared: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM ferret_shared_rows WHERE sharer_id = ?1 AND item_id = ?2)",
+        params![sharer.as_bytes().as_slice(), item.as_bytes().as_slice()],
+        |r| r.get(0),
+    )?;
+    if !shared {
+        return Ok(RowSigOutcome::NotFound);
+    }
+    if req.rev != row.rev {
+        return Ok(RowSigOutcome::CurrentRev(row.rev));
+    }
+    let Some(keys) = signing_keys(&tx, sharer)? else {
+        return Ok(RowSigOutcome::Invalid);
+    };
+    let sig = RowSignature {
+        rev: req.rev,
+        ik_commit: &req.ik_commit,
+        row_sig: &req.row_sig,
+    };
+    if !row_signature_verifies(&keys, &vault, item, &row.blob, &row.tag, &sig) {
+        return Ok(RowSigOutcome::Invalid);
+    }
+    store_signature(&tx, sharer, &item, keys.key_generation, &sig, false)?;
+    let wake = active_shares(&tx, sharer.as_bytes(), item.as_bytes())?
+        .into_iter()
+        .map(|share| share.vault)
+        .collect();
+    tx.commit()?;
+    Ok(RowSigOutcome::Stored { wake })
+}
+
+/// How [`stop`] ended.
+#[derive(Debug, PartialEq, Eq)]
+pub enum StopOutcome {
+    /// The stop or re-key is in: the item's new revision and `seq`, whether
+    /// this is the answer of an earlier identical request, and the vaults of
+    /// the recipients whose share ended or got a new seal, to be told
+    /// (`shared`) after the commit.
+    Stored {
+        /// The new revision of the item.
+        rev: u64,
+        /// The vault sequence number of the write.
+        seq: u64,
+        /// Whether this answers an earlier request with the same `idem`.
+        replayed: bool,
+        /// The vaults to wake.
+        wake: Vec<VaultId>,
+    },
+    /// `base_rev` is not the item's revision: the ordinary `409`.
+    Conflict(Conflict),
+    /// `stop` and `reseal` are not exactly the item's active shares: `409
+    /// shares_changed`.
+    SharesChanged,
+    /// The `idem` was used with another body: `422 idem_reuse`.
+    IdemMismatch,
+    /// Not a live item of the caller's that is or was shared: `404`.
+    NotFound,
+    /// The new row's signature does not verify: `422 row_sig_invalid`.
+    RowSigInvalid,
+    /// A new grant does not verify: `422 grant_invalid`.
+    GrantInvalid,
+    /// A new grant is for another generation than its recipient's keys:
+    /// `409 key_changed`.
+    KeyChanged,
+    /// The new envelope does not fit the vault: `413 quota_exceeded`.
+    QuotaExceeded,
+}
+
+/// Stops shares of the sharer's item, or re-keys it (an empty `req.stop`), in
+/// one `BEGIN IMMEDIATE` transaction that writes everything or nothing:
+///
+/// 1. the idempotency record of `req.write.idem` with `request_hash`: a
+///    replay answers as it was ([`StopOutcome::Stored`] with `replayed`),
+///    another body is [`StopOutcome::IdemMismatch`];
+/// 2. the item must be live in the sharer's vault and be or have been shared
+///    (a share or a signatures row): [`StopOutcome::NotFound`], also for a
+///    tombstone, which is never re-keyed;
+/// 3. `write.base_rev` must be its revision ([`StopOutcome::Conflict`]);
+/// 4. `stop` must be active shares of the item and `reseal` exactly its
+///    other active shares; a paused share is in neither
+///    ([`StopOutcome::SharesChanged`]);
+/// 5. `row_sig` must verify for the new row (`base_rev + 1`, the new
+///    envelope and tag, `ik_commit`) under the sharer's stored `pk_s`
+///    ([`StopOutcome::RowSigInvalid`]); each new grant must be for its
+///    recipient's current generation ([`StopOutcome::KeyChanged`]) and verify
+///    ([`StopOutcome::GrantInvalid`]);
+/// 6. the item is written as an ordinary live write with its `idem` (the
+///    vault's quota and `seq`, [`StopOutcome::QuotaExceeded`]);
+/// 7. the shares in `stop` are deleted, those in `reseal` get the new seal,
+///    grant and generation, and the signature becomes the newest signed
+///    revision with `rekey_due` cleared; when the item has no share left at
+///    all (also no paused one), its signatures row goes instead.
+///
+/// Spec: Fase 1 § 4.4 ("Re-key"), § 8.9 ("Stopping a share, and
+/// re-keying"), § 11.
+pub fn stop(
+    conn: &mut Connection,
+    sharer: &AccountId,
+    device: &DeviceId,
+    req: &StopReq,
+    request_hash: &[u8; 32],
+    limits: &Limits,
+    now: i64,
+) -> Result<StopOutcome, StoreError> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let item = ItemId::from_bytes(req.item_id);
+    let Some(vault) = vault_of(&tx, sharer)? else {
+        return Ok(StopOutcome::NotFound);
+    };
+    match idem::lookup(&tx, &vault, device, &req.write.idem, request_hash)? {
+        IdemLookup::Replay { rev, seq } => {
+            return Ok(StopOutcome::Stored {
+                rev,
+                seq,
+                replayed: true,
+                wake: Vec::new(),
+            });
+        }
+        IdemLookup::Mismatch => return Ok(StopOutcome::IdemMismatch),
+        IdemLookup::Fresh => {}
+    }
+
+    let Some(row) = live_row(&tx, &vault, &item)? else {
+        return Ok(StopOutcome::NotFound);
+    };
+    let me = sharer.as_bytes().as_slice();
+    let shared: bool = tx.query_row(
+        "SELECT EXISTS(SELECT 1 FROM ferret_shares WHERE sharer_id = ?1 AND item_id = ?2)
+             OR EXISTS(SELECT 1 FROM ferret_shared_rows WHERE sharer_id = ?1 AND item_id = ?2)",
+        params![me, item.as_bytes().as_slice()],
+        |r| r.get(0),
+    )?;
+    if !shared {
+        return Ok(StopOutcome::NotFound);
+    }
+    if req.write.base_rev != row.rev {
+        return Ok(StopOutcome::Conflict(Conflict {
+            current_rev: row.rev,
+            blob: Some(row.blob),
+            tag: Some(row.tag),
+            deleted: false,
+        }));
+    }
+
+    // The lists must be exactly the active shares: every one named once,
+    // in `stop` or in `reseal`, and nothing else.
+    let active = active_shares(&tx, me, item.as_bytes())?;
+    let mut named: Vec<&[u8; 16]> = req
+        .stop
+        .iter()
+        .chain(req.reseal.iter().map(|r| &r.share_id))
+        .collect();
+    named.sort_unstable();
+    let mut wanted: Vec<&[u8; 16]> = active.iter().map(|s| &s.share_id).collect();
+    wanted.sort_unstable();
+    if named != wanted {
+        return Ok(StopOutcome::SharesChanged);
+    }
+
+    let Some(keys) = signing_keys(&tx, sharer)? else {
+        return Ok(StopOutcome::RowSigInvalid);
+    };
+    let new_rev = row.rev.checked_add(1).ok_or(StoreError::Invalid("rev"))?;
+    let sig = RowSignature {
+        rev: new_rev,
+        ik_commit: &req.ik_commit,
+        row_sig: &req.row_sig,
+    };
+    if !row_signature_verifies(&keys, &vault, item, &req.write.blob, &req.write.tag, &sig) {
+        return Ok(StopOutcome::RowSigInvalid);
+    }
+    for reseal in &req.reseal {
+        let Some(share) = active.iter().find(|s| s.share_id == reseal.share_id) else {
+            return Ok(StopOutcome::SharesChanged);
+        };
+        let generation = user_keys_of(&tx, &share.recipient)?.map(|k| k.key_generation);
+        if generation != Some(reseal.key_generation) {
+            return Ok(StopOutcome::KeyChanged);
+        }
+        let grant = ShareGrant {
+            share_id: ShareId::from_bytes(reseal.share_id),
+            sharer: *sharer,
+            sharer_vault: vault,
+            item_id: item,
+            recipient: share.recipient,
+            key_generation: reseal.key_generation,
+            ik_seal: reseal.ik_seal,
+            grant_sig: reseal.grant_sig,
+        };
+        if verify_grant(&grant, &keys.sign_public).is_err() {
+            return Ok(StopOutcome::GrantInvalid);
+        }
+    }
+
+    let put = PutRequest {
+        item_id: item,
+        base_rev: req.write.base_rev,
+        body: PutBody::Live {
+            blob: &req.write.blob,
+            tag: req.write.tag,
+        },
+        idem: req.write.idem,
+        request_hash: *request_hash,
+        resurrect: false,
+        restore_epoch: None,
+    };
+    let (rev, seq) = match vault_store::write_item(&tx, &vault, device, &put, limits, now)?.0 {
+        PutOutcome::Stored {
+            rev,
+            seq,
+            replayed: false,
+        } => (rev, seq),
+        PutOutcome::Conflict(conflict) => return Ok(StopOutcome::Conflict(conflict)),
+        PutOutcome::QuotaExceeded => return Ok(StopOutcome::QuotaExceeded),
+        PutOutcome::IdemMismatch => return Ok(StopOutcome::IdemMismatch),
+        // The replay, the manifest and the restore epoch were ruled out
+        // above.
+        PutOutcome::Stored { replayed: true, .. }
+        | PutOutcome::ManifestNotWritable
+        | PutOutcome::RestoreEpochChanged { .. } => {
+            return Err(StoreError::Invalid("a stop write that cannot be"));
+        }
+    };
+
+    for share in &req.stop {
+        tx.execute(
+            "DELETE FROM ferret_shares WHERE share_id = ?1 AND sharer_id = ?2",
+            params![share.as_slice(), me],
+        )?;
+    }
+    for reseal in &req.reseal {
+        let changed = tx.execute(
+            "UPDATE ferret_shares SET key_generation = ?3, ik_seal = ?4, grant_sig = ?5
+             WHERE share_id = ?1 AND sharer_id = ?2 AND paused_at IS NULL",
+            params![
+                reseal.share_id.as_slice(),
+                me,
+                to_sql_int(reseal.key_generation, "key_generation")?,
+                reseal.ik_seal.as_slice(),
+                reseal.grant_sig.as_slice(),
+            ],
+        )?;
+        if changed != 1 {
+            // The transaction is IMMEDIATE and the share was read above.
+            return Err(StoreError::Invalid("a resealed share changed"));
+        }
+    }
+    let left: i64 = tx.query_row(
+        "SELECT COUNT(*) FROM ferret_shares WHERE sharer_id = ?1 AND item_id = ?2",
+        params![me, item.as_bytes().as_slice()],
+        |r| r.get(0),
+    )?;
+    if left == 0 {
+        tx.execute(
+            "DELETE FROM ferret_shared_rows WHERE sharer_id = ?1 AND item_id = ?2",
+            params![me, item.as_bytes().as_slice()],
+        )?;
+    } else {
+        store_signature(&tx, sharer, &item, keys.key_generation, &sig, true)?;
+    }
+    tx.commit()?;
+    let mut wake: Vec<VaultId> = active.into_iter().map(|s| s.vault).collect();
+    wake.sort_unstable_by_key(|v| *v.as_bytes());
+    wake.dedup();
+    tracing::info!(
+        stopped = req.stop.len(),
+        resealed = req.reseal.len(),
+        left,
+        "item re-keyed"
+    );
+    Ok(StopOutcome::Stored {
+        rev,
+        seq,
+        replayed: false,
+        wake,
+    })
 }

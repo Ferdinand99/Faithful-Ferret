@@ -23,7 +23,9 @@
 //!    the idempotency record, then the `restore_epoch` the request names (if
 //!    any; another one than the vault's is `409 restore_epoch_changed`), then
 //!    `base_rev`. A write that is stored (not a replay) tells the event
-//!    streams the new `seq`.
+//!    streams the new `seq`. A tombstone of a shared item ends every share of
+//!    it in the same transaction, and the streams of those recipients hear
+//!    `shared` (Spec: Fase 1 § 8.9).
 //!
 //! Steps 6 and 7 come after the content checks, so a request that is wrong in
 //! itself costs the device nothing from its bucket and takes no turn.
@@ -177,6 +179,7 @@ async fn put_item(
             "item write refused"
         );
     })?;
+    let recipients = events.clone();
     let outcome = db
         .with_conn(move |conn| {
             // The turn moves into the closure: it is held until the write has
@@ -202,7 +205,14 @@ async fn put_item(
                 resurrect,
                 restore_epoch: request.restore_epoch,
             };
-            store::put_item(conn, &vault, &device, &put, &Limits::DEFAULT, now)
+            let (outcome, wake) =
+                store::put_item_waking(conn, &vault, &device, &put, &Limits::DEFAULT, now)?;
+            // A tombstone of a shared item ended its shares: their recipients
+            // hear `shared`, after the commit and with the turn.
+            for recipient in wake {
+                recipients.notify_shared(recipient);
+            }
+            Ok(outcome)
         })
         .await
         .map_err(ApiError::from)

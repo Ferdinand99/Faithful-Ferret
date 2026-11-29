@@ -19,8 +19,8 @@ use support::device::device_app;
 use support::session::{issue, set_reauth_at};
 use support::sharing::{
     CHALLENGE, CONTACTS, KEYS, LOOKUP, Member, bytes_of, cookie_req, device_nonce, keys_req,
-    member, new_keys, proof, publish, put_keys_by_device, put_keys_by_session, session_nonce,
-    signed, status_code,
+    member, new_keys, proof, put_keys_by_device, put_keys_by_session, session_nonce, signed,
+    status_code,
 };
 use support::{Req, Res, TestApp, Which};
 
@@ -300,7 +300,92 @@ async fn put_keys_needs_an_sk_a_proof_and_a_full_session() {
     let res = put_keys_by_session(&app, &alice, body).await;
     assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
     // And a device that has only its token publishes too.
-    publish(&app, &mut bob, 1).await;
+    let bobs = new_keys(&mut bob.client, 1);
+    let res = put_keys_by_device(&app, &bob, bytes_of(&keys_req(&bobs))).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
+}
+
+#[tokio::test]
+async fn the_nonce_survives_a_400_and_a_413_for_a_session_and_a_device() {
+    let app = device_app().await;
+    let mut alice = member(&app, 1).await;
+    for by_device in [false, true] {
+        let keys = new_keys(&mut alice.client, if by_device { 2 } else { 1 });
+        let body = bytes_of(&keys_req(&keys));
+        let nonce = if by_device {
+            device_nonce(&app, &alice.device).await
+        } else {
+            session_nonce(&app, &alice.session).await
+        };
+        let req = |method: Method| {
+            if by_device {
+                alice.device.token_req(&app, method, KEYS)
+            } else {
+                cookie_req(&alice.session, method, KEYS)
+            }
+        };
+        // The nonce without a proof: 400.
+        let res = app
+            .call_raw(
+                Which::Vault,
+                req(Method::PUT)
+                    .header("ferret-nonce", &ferret_server::wire::b64url::encode(&nonce))
+                    .json(&json_of(&keys_req(&keys)))
+                    .build(),
+            )
+            .await;
+        assert_eq!(status_code(&res), (400, "malformed_proof".into()));
+        // A body over the cap with a good proof of it: 413.
+        let padded = format!(
+            "{}{}",
+            " ".repeat(BODY_LIMIT),
+            String::from_utf8(body.clone()).expect("UTF-8")
+        )
+        .into_bytes();
+        let res = app
+            .call_raw(
+                Which::Vault,
+                signed(
+                    req(Method::PUT),
+                    &nonce,
+                    &proof(&alice.client, &nonce, &padded),
+                    padded,
+                ),
+            )
+            .await;
+        assert_eq!(status_code(&res), (413, "too_large".into()));
+        // The same nonce with the right proof still counts.
+        let res = app
+            .call_raw(
+                Which::Vault,
+                signed(
+                    req(Method::PUT),
+                    &nonce,
+                    &proof(&alice.client, &nonce, &body),
+                    body.clone(),
+                ),
+            )
+            .await;
+        let wanted = if by_device {
+            StatusCode::OK
+        } else {
+            StatusCode::CREATED
+        };
+        assert_eq!(res.status, wanted, "{}", res.text());
+        // And only once.
+        let res = app
+            .call_raw(
+                Which::Vault,
+                signed(
+                    req(Method::PUT),
+                    &nonce,
+                    &proof(&alice.client, &nonce, &body),
+                    body,
+                ),
+            )
+            .await;
+        assert_eq!(status_code(&res), (401, "denied".into()));
+    }
 }
 
 #[tokio::test]

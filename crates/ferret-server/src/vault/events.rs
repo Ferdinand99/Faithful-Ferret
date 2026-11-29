@@ -10,6 +10,11 @@
 //! * `sync {seq}` after a change in this vault. A burst is merged into one
 //!   event ([`QUIET`]); a stream that fell behind the notifications counts as a
 //!   change, since it may have missed one.
+//! * `shared` with `data: {}` when something shared with the vault's account
+//!   has news for its inbox (Spec: Fase 1 § 8.9): a share was made or ended,
+//!   or the signature of a new revision was stored. It goes through the same
+//!   channel as `sync`, is merged the same way (each kind on its own), and is
+//!   a hint as well. A client of 0.13 ignores it.
 //! * A comment every [`HEARTBEAT`], so proxies keep the connection. At each
 //!   heartbeat the session is read from the database again
 //!   (`auth::session::still_valid`, on a connection taken from the pool for
@@ -48,6 +53,7 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -57,13 +63,13 @@ use axum::extract::{FromRef, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::Response;
 use axum::routing::get;
-use futures_util::stream;
+use futures_util::stream::{self, Stream, StreamExt as _};
 use rusqlite::{OptionalExtension as _, params};
 use tokio::sync::{broadcast, mpsc, watch};
 use tokio::time::{Instant, MissedTickBehavior};
 use vole_kit::http::live::Changes;
 
-use super::notify::{Revoked, SyncEvents, VaultChange};
+use super::notify::{Hint, Revoked, SyncEvents, VaultChange};
 use super::rate::{SyncLimits, WriteGate};
 use crate::error::{ApiError, StoreError};
 use crate::http::extract::{SessionAuth, VaultCaller};
@@ -247,6 +253,11 @@ fn check_request(headers: &HeaderMap, device: bool) -> Result<(), ApiError> {
     }
 }
 
+/// The frame of the event `shared`: no data beyond an empty object.
+///
+/// Spec: Fase 1 § 8.9 ("The event `shared`").
+const SHARED_FRAME: &[u8] = b"event: shared\ndata: {}\n\n";
+
 /// An event as the bytes of one frame: the name and the sequence number.
 fn frame(event: &str, seq: u64) -> Option<Bytes> {
     let data = serde_json::to_string(&SyncEventJson { seq }).ok()?;
@@ -265,6 +276,28 @@ struct Open {
 }
 
 type Wanted = Box<dyn Fn(&VaultChange) -> bool + Send>;
+
+/// The wake-ups of one stream: the hints for its vault, each kind merged over
+/// its own quiet period.
+type Woken = Pin<Box<dyn Stream<Item = Hint> + Send>>;
+
+/// The wake-ups of a stream of `vault` that lives `lifetime`: `sync` and
+/// `shared` each have their own view of the one channel, so a burst of one
+/// kind is merged into one event of that kind and never hides the other. A
+/// view that fell behind counts as a hint of its kind. Listening starts when
+/// this is called.
+fn woken(events: &SyncEvents, vault: VaultId, lifetime: Duration) -> Woken {
+    let view = |hint: Hint| {
+        let wanted: Wanted = Box::new(move |change| change.vault == vault && change.hint == hint);
+        let changes = Changes::new(events.subscribe(), wanted)
+            .quiet(QUIET)
+            .lifetime(lifetime);
+        stream::unfold(changes, move |mut changes| async move {
+            changes.next().await.map(|_| (hint, changes))
+        })
+    };
+    Box::pin(stream::select(view(Hint::Sync), view(Hint::Shared)))
+}
 
 /// How long a stream of `caller` may live: [`LIFETIME`], or less when its
 /// access token expires sooner.
@@ -296,11 +329,7 @@ async fn get_events(
     // Listening starts before the sequence number is read and the caller is
     // checked once more, so neither a change nor a sign-out or a revocation
     // can fall in between.
-    let vault = caller.vault();
-    let wanted: Wanted = Box::new(move |change| change.vault == vault);
-    let changes = Changes::new(events.subscribe(), wanted)
-        .quiet(QUIET)
-        .lifetime(lifetime_of(&caller));
+    let changes = woken(&events, caller.vault(), lifetime_of(&caller));
     let revocations = events.subscribe_revocations();
 
     let (still, seq) = check(&db, &caller).await?;
@@ -410,11 +439,7 @@ impl Open {
 
 /// The task of one stream. It ends when the client is gone, the caller is
 /// over, the lifetime is out or anything fails; the place is freed then.
-async fn run(
-    open: Open,
-    mut changes: Changes<VaultChange, Wanted>,
-    mut revocations: broadcast::Receiver<Revoked>,
-) {
+async fn run(open: Open, mut changes: Woken, mut revocations: broadcast::Receiver<Revoked>) {
     let first = Instant::now()
         .checked_add(HEARTBEAT)
         .unwrap_or_else(Instant::now);
@@ -427,7 +452,7 @@ async fn run(
         // heartbeat.
         let next = changes.next();
         tokio::pin!(next);
-        loop {
+        let hint = loop {
             tokio::select! {
                 biased;
                 () = stopped(&mut stop) => return,
@@ -450,22 +475,25 @@ async fn run(
                         return;
                     }
                 }
-                woke = &mut next => {
-                    if woke.is_none() {
-                        return;
-                    }
-                    break;
-                }
+                woke = &mut next => match woke {
+                    Some(hint) => break hint,
+                    None => return,
+                },
             }
-        }
-        // The hint carries the sequence number of now, read for the event,
-        // never a number a notification brought.
+        };
+        // The caller is checked again for every event. `sync` carries the
+        // sequence number of now, read for the event, never a number a
+        // notification brought; `shared` carries nothing.
         let seq = match check(&open.db, &open.caller).await {
             Ok((true, seq)) => seq,
             _ => return,
         };
-        let Some(event) = frame("sync", seq) else {
-            return;
+        let event = match hint {
+            Hint::Sync => match frame("sync", seq) {
+                Some(event) => event,
+                None => return,
+            },
+            Hint::Shared => Bytes::from_static(SHARED_FRAME),
         };
         if !open.send(event).await {
             return;

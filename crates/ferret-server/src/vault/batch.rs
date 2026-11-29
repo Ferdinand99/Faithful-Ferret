@@ -304,7 +304,9 @@ fn prepare_body(raw: &[u8]) -> Result<Prepared, ApiError> {
 
 /// Runs the operations in order, each in its own transaction, and returns one
 /// result for each. An operation that came in refused gets its code in its
-/// place; nothing in one operation stops the next.
+/// place; nothing in one operation stops the next. Also gives the vaults of the
+/// recipients whose shares a tombstone of the batch ended, to be told
+/// (`shared`) once the batch is done.
 pub(crate) fn run_batch(
     conn: &mut Connection,
     vault: &VaultId,
@@ -312,13 +314,16 @@ pub(crate) fn run_batch(
     ops: &[Result<PreparedOp, &'static str>],
     limits: &Limits,
     now: i64,
-) -> Vec<BatchResultJson> {
-    ops.iter()
+) -> (Vec<BatchResultJson>, Vec<VaultId>) {
+    let mut wake = Vec::new();
+    let results = ops
+        .iter()
         .map(|op| match op {
             Err(code) => BatchResultJson::refused(code),
-            Ok(op) => run_op(conn, vault, device, op, limits, now),
+            Ok(op) => run_op(conn, vault, device, op, limits, now, &mut wake),
         })
-        .collect()
+        .collect();
+    (results, wake)
 }
 
 fn run_op(
@@ -328,6 +333,7 @@ fn run_op(
     op: &PreparedOp,
     limits: &Limits,
     now: i64,
+    wake: &mut Vec<VaultId>,
 ) -> BatchResultJson {
     let body = match &op.form {
         OwnedForm::Live { blob, tag } => PutBody::Live { blob, tag: *tag },
@@ -342,20 +348,23 @@ fn run_op(
         resurrect: op.resurrect,
         restore_epoch: op.restore_epoch,
     };
-    match store::put_item(conn, vault, device, &put, limits, now) {
-        Ok(PutOutcome::Stored { rev, seq, replayed }) => {
+    match store::put_item_waking(conn, vault, device, &put, limits, now) {
+        Ok((PutOutcome::Stored { rev, seq, replayed }, ended)) => {
+            wake.extend(ended);
             BatchResultJson::stored(rev, seq, replayed)
         }
-        Ok(PutOutcome::Conflict(c)) => BatchResultJson::conflict(ConflictRes {
+        Ok((PutOutcome::Conflict(c), _)) => BatchResultJson::conflict(ConflictRes {
             current_rev: c.current_rev,
             blob: c.blob,
             tag: c.tag,
             deleted: c.deleted,
         }),
-        Ok(PutOutcome::IdemMismatch) => BatchResultJson::refused("idem_reuse"),
-        Ok(PutOutcome::QuotaExceeded) => BatchResultJson::refused("quota_exceeded"),
-        Ok(PutOutcome::ManifestNotWritable) => BatchResultJson::refused("manifest_not_writable"),
-        Ok(PutOutcome::RestoreEpochChanged { current }) => {
+        Ok((PutOutcome::IdemMismatch, _)) => BatchResultJson::refused("idem_reuse"),
+        Ok((PutOutcome::QuotaExceeded, _)) => BatchResultJson::refused("quota_exceeded"),
+        Ok((PutOutcome::ManifestNotWritable, _)) => {
+            BatchResultJson::refused("manifest_not_writable")
+        }
+        Ok((PutOutcome::RestoreEpochChanged { current }, _)) => {
             BatchResultJson::restore_epoch_changed(current)
         }
         Err(StoreError::NotFound) => BatchResultJson::refused("not_found"),
@@ -465,7 +474,7 @@ async fn post_batch(
                 }
                 None => None,
             };
-            let results = run_batch(conn, &vault, &device, &ops, &Limits::DEFAULT, now);
+            let (results, ended) = run_batch(conn, &vault, &device, &ops, &Limits::DEFAULT, now);
             // The window pays for what was stored new: not for repeats of an
             // earlier `idem`, conflicts or refusals. Done here, with the turn,
             // so a dropped request cannot lose it.
@@ -485,6 +494,10 @@ async fn post_batch(
                 .max();
             if let Some(seq) = highest {
                 events.notify(vault, seq);
+            }
+            // The recipients of the shares that a tombstone ended.
+            for recipient in ended {
+                events.notify_shared(recipient);
             }
             Ok(Ok(results))
         })

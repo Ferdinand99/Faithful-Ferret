@@ -13,7 +13,10 @@
 //! 1. the caller (`VaultCaller`): `401`;
 //! 2. the body, at most [`BODY_LIMIT`] bytes (`413 too_large`), then its JSON
 //!    (`400`), with a blob of 1 to 65 536 bytes (`413 too_large` above);
-//! 3. in one `BEGIN IMMEDIATE` transaction: `base_rev` must be the stored
+//! 3. a turn at the write gate, as every write of the vault listener takes
+//!    (`503 busy` with `Retry-After` when the queue is full), so a client in
+//!    a loop cannot keep the other writes from the database;
+//! 4. in one `BEGIN IMMEDIATE` transaction: `base_rev` must be the stored
 //!    revision (0 when there is none), else `409 {current_rev}` and nothing is
 //!    written; then the book is stored at exactly `base_rev + 1`, the revision
 //!    the client sealed it for (its AAD binds it), and the answer is
@@ -38,6 +41,7 @@ use super::store::{self, PutContacts};
 use crate::error::ApiError;
 use crate::http::extract::{SessionAuth, VaultCaller};
 use crate::state::VaultDb;
+use crate::vault::rate::{WriteGate, busy};
 use crate::wire::{
     ContactsPutReq, ContactsPutRes, ContactsRes, CurrentRevRes, MAX_JSON_INT, refusal_code,
 };
@@ -57,6 +61,7 @@ where
     VaultDb: FromRef<S>,
     SessionAuth: FromRef<S>,
     Arc<dyn Clock>: FromRef<S>,
+    WriteGate: FromRef<S>,
 {
     Router::new().route(
         PATH,
@@ -83,6 +88,7 @@ async fn put_contacts(
     caller: VaultCaller,
     State(db): State<VaultDb>,
     State(clock): State<Arc<dyn Clock>>,
+    State(gate): State<WriteGate>,
     body: Result<Bytes, BytesRejection>,
 ) -> Result<Response, ApiError> {
     let raw = body.map_err(|rejection| {
@@ -107,8 +113,14 @@ async fn put_contacts(
     let now = i64::try_from(now).map_err(|_| ApiError::internal())?;
     let account = caller.account();
     let base_rev = req.base_rev;
+    let permit = gate.enter().await.map_err(busy)?;
     let outcome = db
-        .with_conn(move |conn| store::put_contacts(conn, &account, base_rev, &req.blob, now))
+        .with_conn(move |conn| {
+            // The turn is held until the write has committed, even if this
+            // handler is dropped while it waits.
+            let _turn = permit;
+            store::put_contacts(conn, &account, base_rev, &req.blob, now)
+        })
         .await?;
     match outcome {
         PutContacts::Stored { rev } => {

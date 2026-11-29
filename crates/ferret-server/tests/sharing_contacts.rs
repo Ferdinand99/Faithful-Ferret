@@ -289,11 +289,57 @@ async fn lookup_is_throttled_at_20_per_minute_per_account() {
     // Another account has a bucket of its own.
     let res = lookup_by_session(&app, &bob, "nobody@example.com").await;
     assert_eq!(res.status, StatusCode::NOT_FOUND);
-    // A refused lookup did not count: a minute after the first ones, the
-    // account looks up again.
-    app.clock.advance(60);
-    let res = lookup_by_device(&app, &alice, "nobody@example.com").await;
-    assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.text());
+}
+
+#[tokio::test]
+async fn a_refused_lookup_is_not_counted() {
+    let app = app().await;
+    let alice = member(&app, 1).await;
+    // Twenty lookups at the start of the window fill the bucket.
+    for _ in 0..20 {
+        let res = lookup_by_session(&app, &alice, "nobody@example.com").await;
+        assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.text());
+    }
+    // Half a minute later, twenty more are refused. Were they counted, the
+    // bucket would stay full until a minute after them.
+    app.clock.advance(30);
+    for i in 0..20 {
+        let res = if i % 2 == 0 {
+            lookup_by_session(&app, &alice, "nobody@example.com").await
+        } else {
+            lookup_by_device(&app, &alice, "nobody@example.com").await
+        };
+        assert_eq!(status_code(&res), (429, "throttled".into()), "lookup {i}");
+    }
+    // A minute after the first ones (and half a minute after the refused
+    // ones), the bucket is empty again: the refusals left nothing in it.
+    app.clock.advance(31);
+    for _ in 0..20 {
+        let res = lookup_by_device(&app, &alice, "nobody@example.com").await;
+        assert_eq!(res.status, StatusCode::NOT_FOUND, "{}", res.text());
+    }
+    let res = lookup_by_session(&app, &alice, "nobody@example.com").await;
+    assert_eq!(status_code(&res), (429, "throttled".into()));
+}
+
+#[tokio::test]
+async fn contacts_put_waits_its_turn_at_the_write_gate() {
+    log();
+    let app = support::device::device_app_builder()
+        .gate(1, 0)
+        .build()
+        .await;
+    let alice = member(&app, 1).await;
+    let permit = app.state.write_gate.enter().await.expect("a free turn");
+    let res = put_contacts_by_session(&app, &alice, &contacts_body(0, &[7; 64])).await;
+    assert_eq!(status_code(&res), (503, "busy".into()));
+    assert_ne!(res.header("retry-after"), "");
+    let res = get_contacts_by_session(&app, &alice).await;
+    assert_eq!(res.json(), json!({ "rev": 0 }), "nothing was stored");
+    drop(permit);
+    let res = put_contacts_by_device(&app, &alice, &contacts_body(0, &[7; 64])).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    assert_eq!(res.json(), json!({ "rev": 1 }));
 }
 
 #[tokio::test]
