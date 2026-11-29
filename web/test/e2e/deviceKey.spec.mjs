@@ -78,8 +78,9 @@ test("device_key_is_not_extractable_and_survives_reopening_the_db", async ({ pag
       refreshToken: loaded.refreshToken === refreshToken,
     };
   }, SERVER);
-  expect(made.version).toBe(3);
+  expect(made.version).toBe(4);
   expect(made.stores).toContain("device_keys");
+  expect(made.stores).toContain("shared");
   expect(made.extractable).toBe(false);
   expect(made.usages).toEqual(["sign"]);
   expect(made.sameJwk).toBe(true);
