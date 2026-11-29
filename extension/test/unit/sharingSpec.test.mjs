@@ -38,6 +38,13 @@ test("the_sharing_constructions_are_in_the_spec", () => {
     "**The floors of the shares live in the book.**",
     "It never confirms a key the user never confirmed, because only a client with VK can seal a book.",
     "The comparison step asks for all 30 digits",
+    // The floors belong to the accepted restore epoch, so a restore does not freeze an item.
+    "**The floors belong to a restore epoch:**",
+    // A rotation cannot be rolled back on a device that has seen it, nor for a contact.
+    "**The own keys are pinned:**",
+    "A **lower** generation than the pinned one is no change but an attack",
+    // The device keeps what it must hold against the server.
+    "- **The device's sharing record.**",
   ]) {
     assert.ok(keys.includes(rule), rule);
   }
@@ -86,6 +93,13 @@ test("the_sharing_constructions_are_in_the_spec", () => {
     "A11",
   );
   assert.equal(spec.includes("Several recipients of one item cannot check each other"), false, "the old limit is gone");
+  // A device token reaches the challenge only for the upload of the user keys.
+  assert.ok(
+    section("### 4.6 Sensitive operations and signed proofs (F-15, F-05, F-07)").includes(
+      "| `POST` | `/api/auth/challenge` | full or reset session, or a device token (for `user-keys.put` only; delivery 2) |",
+    ),
+    "the challenge row",
+  );
   // The core's rekey refuses an account with user keys unless the sharing parts come along.
   assert.ok(
     section("### 4.7 Full rekey (F-03)").includes(
@@ -118,6 +132,8 @@ test("the_extensions_sharing_routes_and_messages_are_in_the_spec", () => {
     "A plain write that is not signed yet sends none.",
     // The IK that a restore brings back is replaced before the item is shared again.
     "**Both re-key the item:**",
+    // Only live items are re-keyed; a tombstone ends its shares.
+    "A tombstone is never re-keyed.",
   ]) {
     assert.ok(shared.includes(rule), rule);
   }
