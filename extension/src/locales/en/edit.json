@@ -59,6 +59,8 @@
   "edit.card.code.hide": "Hide security code",
   "edit.card.unchanged": "Unchanged",
   "edit.card.unchanged_hint": "Leave it empty to keep the stored one.",
+  "edit.masked.hidden": "The text is hidden.",
+  "edit.masked.shown": "The text is shown.",
   "edit.passkey_note": "This item has a passkey for {host}. Ferret keeps it as it is; passkeys are changed in the web vault.",
   "edit.changed": "Changed elsewhere",
   "edit.changed_body": "This item changed on another device or in the web vault. Nothing was saved, and what you typed is gone.",

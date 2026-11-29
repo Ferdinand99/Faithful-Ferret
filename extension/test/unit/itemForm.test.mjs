@@ -153,17 +153,19 @@ test("the_password_field_starts_empty_with_the_unchanged_hint", async () => {
   const w = await formWorld();
   const password = w.el("edit-password");
   assert.equal(password.value, "", "never the stored password");
-  assert.equal(password.getAttribute("type"), "password");
+  // A text field whose characters are hidden, never a password field: Firefox's password manager would offer to save
+  // what a password field held when the form is sent (54-edit.spec.mjs proves it does not for this one).
+  assert.deepEqual([password.getAttribute("type"), password.getAttribute("data-masked")], ["text", "true"]);
   assert.equal(password.getAttribute("placeholder"), "Unchanged");
-  assert.equal(password.getAttribute("autocomplete"), "new-password");
+  assert.equal(password.getAttribute("autocomplete"), "off");
   assert.equal(w.el("edit-password-unchanged").textContent, "Leave it empty to keep the stored password.");
   assert.equal(w.el("edit-password-history").textContent, "The old password goes to the item's history when you save.");
   // The hints are tied to the field, so a screen reader hears them with it.
   const described = String(password.getAttribute("aria-describedby")).split(" ");
-  assert.deepEqual(described, [w.el("edit-password-unchanged").getAttribute("id"), w.el("edit-password-history").getAttribute("id")]);
+  assert.deepEqual(described, [w.el("edit-password-masked").getAttribute("id"), w.el("edit-password-unchanged").getAttribute("id"), w.el("edit-password-history").getAttribute("id")]);
   // The one-time code field starts empty too, hidden like a password, and says the stored code is kept.
   const totp = w.el("edit-totp");
-  assert.deepEqual([totp.value, totp.getAttribute("type"), totp.getAttribute("autocomplete")], ["", "password", "off"]);
+  assert.deepEqual([totp.value, totp.getAttribute("type"), totp.getAttribute("data-masked"), totp.getAttribute("autocomplete")], ["", "text", "true", "off"]);
   assert.equal(w.el("edit-totp-kept").textContent, "The stored code is kept");
   // Other password managers are asked to leave both alone, as in the web vault.
   for (const field of [password, totp]) {
@@ -187,13 +189,13 @@ test("show_toggles_only_what_was_typed_or_generated", async () => {
   const show = w.el("edit-password-show");
   // On an empty field "show" shows nothing: there is nothing stored in it to show.
   await click(show);
-  assert.deepEqual([password.getAttribute("type"), show.getAttribute("aria-pressed"), password.value], ["text", "true", ""]);
+  assert.deepEqual([password.getAttribute("data-masked"), show.getAttribute("aria-pressed"), password.value], ["false", "true", ""]);
   await click(show);
-  assert.deepEqual([password.getAttribute("type"), show.getAttribute("aria-pressed")], ["password", "false"]);
+  assert.deepEqual([password.getAttribute("data-masked"), show.getAttribute("aria-pressed")], ["true", "false"]);
   // What was typed shows when asked, and lives only in the field: never in a text or an attribute of the page.
   await typeInto(password, TYPED);
   await click(show);
-  assert.equal(password.getAttribute("type"), "text");
+  assert.deepEqual([password.getAttribute("data-masked"), password.getAttribute("type")], ["false", "text"]);
   assert.equal(shownText(w.form.root).includes(TYPED), false);
   // One name, and the state in aria-pressed.
   assert.equal(show.getAttribute("aria-label"), "Show password");
@@ -202,9 +204,9 @@ test("show_toggles_only_what_was_typed_or_generated", async () => {
   const totpShow = w.el("edit-totp-show");
   await typeInto(totp, TYPED_SECRET);
   await click(totpShow);
-  assert.deepEqual([totp.getAttribute("type"), totpShow.getAttribute("aria-pressed")], ["text", "true"]);
+  assert.deepEqual([totp.getAttribute("data-masked"), totpShow.getAttribute("aria-pressed")], ["false", "true"]);
   await click(totpShow);
-  assert.equal(totp.getAttribute("type"), "password");
+  assert.equal(totp.getAttribute("data-masked"), "true");
   assert.equal(shownText(w.form.root).includes(TYPED_SECRET), false);
 });
 
@@ -216,7 +218,7 @@ test("generate_fills_the_field_from_the_core_and_shows_it", async () => {
   assert.deepEqual(asked.map((r) => r.body), [w.p.requestOf(w.p.readOptions(null))]);
   const password = w.el("edit-password");
   assert.equal(password.value, GENERATED);
-  assert.deepEqual([password.getAttribute("type"), w.el("edit-password-show").getAttribute("aria-pressed")], ["text", "true"], "shown at once");
+  assert.deepEqual([password.getAttribute("data-masked"), w.el("edit-password-show").getAttribute("aria-pressed")], ["false", "true"], "shown at once");
   assert.equal(shownText(w.form.root).includes(GENERATED), false, "only in the field");
   // Save sends it as the new password.
   fire(w.el("edit-form"), "submit");
@@ -346,7 +348,7 @@ test("the_form_is_wiped_on_save_cancel_and_lock", async () => {
   assert.deepEqual(saved.events, [["saved", { pending: true, ref: null, name: "Example" }]]);
   assert.deepEqual(fieldValues(saved.form.root).filter((v) => v !== ""), []);
   assert.equal(saved.el("edit-totp-info").childNodes.length, 0, "the preview is gone too");
-  assert.equal(saved.el("edit-password").getAttribute("type"), "password");
+  assert.equal(saved.el("edit-password").getAttribute("data-masked"), "true");
   assert.equal(saved.form.dirty(), false);
   // Cancel: nothing is sent.
   const cancelled = await formWorld();
@@ -543,19 +545,19 @@ test("a_not_editable_item_shows_why_and_no_edit_button", async () => {
     await click(w.el("item-edit-web-vault"));
     assert.equal(w.webVault(), 1, reason);
   }
-  // A note or a card the background could write: the popup's form edits logins only for now, so no "Edit" and no login
-  // form, but the way to the web vault.
-  for (const type of ["note", "card"]) {
+  // A type the popup's form does not edit (an identity, another type), even when the answer says it could be written: no
+  // "Edit" and no form, but the way to the web vault. Notes and cards have a form of their own (itemFormEdit.test.mjs).
+  for (const type of ["identity", "other"]) {
     const w = await listWorld({ view: { ...VIEW, type, copyable: [], editable: true }, open: { ok: true, edit_id: EDIT_ID, type, name: "Example", editable: true } });
     assert.equal(w.el("item-edit"), null, type);
     assert.equal(w.el("item-edit-reason")?.getAttribute("data-reason"), "web_only", type);
     assert.ok(w.el("item-edit-web-vault"), type);
     assert.equal(w.bg.types().includes("item_edit_open"), false, `${type}: no edit reference is asked for`);
   }
-  // The form itself refuses anything but a login.
+  // The form itself refuses any other type.
   const p = await parts();
   useDocument();
-  assert.throws(() => p.createItemForm({ texts: p.texts(), ui: { request: async () => ({}) }, mode: "edit", start: { ...OPENED, type: "note" }, options: { load: async () => ({}) }, onSaved() {}, onCancel() {}, onDeleted() {} }), /only a login/);
+  assert.throws(() => p.createItemForm({ texts: p.texts(), ui: { request: async () => ({}) }, mode: "edit", start: { ...OPENED, type: "identity" }, options: { load: async () => ({}) }, onSaved() {}, onCancel() {}, onDeleted() {} }), /a login, a note or a card/);
   // A refusal without a reason: the plain text, and no way to the web vault.
   const bare = await listWorld({ view: { ...VIEW, editable: false } });
   assert.equal(bare.el("item-edit-reason")?.textContent, bare.p.texts().t("edit.error.not_editable"));

@@ -172,10 +172,16 @@
   font-family: var(--mono);
 }
 
-/* A card's number and security code: text fields whose characters are hidden until "show" (never a password field, so
-   the browser never offers to save them as a password). */
-.ff-edit-masked[data-masked="true"] {
+/* The password, the one-time code, a card's number and security code: text fields whose characters are hidden until
+   "show" (never a password field, so the browser never offers to save them as a password). An empty field's hint
+   ("Unchanged") stays readable: the characters are hidden only while the field holds some. */
+.ff-edit-masked[data-masked="true"]:not(:placeholder-shown) {
   -webkit-text-security: disc;
+}
+
+/* A note's own text: the room of a page. */
+.ff-edit-note-text {
+  min-height: 180px;
 }
 
 .ff-edit-icon {

@@ -59,6 +59,8 @@
   "edit.card.code.hide": "Skjul sikkerhetskoden",
   "edit.card.unchanged": "Uendret",
   "edit.card.unchanged_hint": "La feltet stå tomt for å beholde det som er lagret.",
+  "edit.masked.hidden": "Teksten er skjult.",
+  "edit.masked.shown": "Teksten vises.",
   "edit.passkey_note": "Dette elementet har en passkey for {host}. Ferret lar den være som den er; passkeys endrer du i webhvelvet.",
   "edit.changed": "Endret et annet sted",
   "edit.changed_body": "Elementet er endret på en annen enhet eller i webhvelvet. Ingenting ble lagret, og det du skrev, er fjernet.",

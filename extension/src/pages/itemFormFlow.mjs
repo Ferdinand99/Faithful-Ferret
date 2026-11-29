@@ -2,12 +2,14 @@
 // anything was changed, the text of a refusal and the preview of a pasted one-time code. The `edit` feature only (design
 // document, section 10.11).
 //
-// What the form starts from is the answer of `item_edit_open`: the name, the e-mail, the user name, the first address, a
-// login's notes, and marks for what is stored and never sent here (a password, a one-time code, a passkey's site). The
-// password and the one-time code fields start empty: an empty field is left out of the save and keeps the stored value,
-// so a stored secret never has to come to the popup (UK134). "Save" sends the edit reference, the type and the name, and
-// of the other fields only the ones the user changed (UK137: an unchanged field goes by its id alone). "Remove code" is
-// a mark that takes effect on save; "Keep" takes it back.
+// What the form starts from is the answer of `item_edit_open`: for a login the name, the e-mail, the user name, the first
+// address, its notes, and marks for what is stored and never sent here (a password, a one-time code, a passkey's site);
+// for a note its name and its text; for a card its name, the holder, the brand and the expiry, and marks for a stored
+// number and security code (never the values). The password, the one-time code, the card number and the security code
+// fields start empty: an empty field is left out of the save and keeps the stored value, so a stored secret never has to
+// come to the popup (UK134). "Save" sends the edit reference, the type and the name, and of the other fields only the
+// ones the user changed (UK137: an unchanged field goes by its id alone). "Remove code" is a mark that takes effect on
+// save; "Keep" takes it back.
 //
 // A new item (`stateOfNew`) is a login, a note or a card (UK138): a login starts with the name and the address the open tab
 // gave, a note and a card with the name only. "Save" sends the type, the name and the fields of that type that hold
@@ -40,22 +42,29 @@ export const EDIT_ERRORS = Object.freeze([
 /** The types of a new item the form makes (UK138), in the order of its type choice. */
 export const NEW_TYPES = Object.freeze(/** @type {const} */ (["login", "note", "card"]));
 
+/** The types of an item the form edits (a login, a note, a card); any other is edited in the web vault. */
+export const EDIT_TYPES = NEW_TYPES;
+
 /** The fields that go by their id alone unless the user changed them, in the order of the form. */
 const CHANGEABLE = Object.freeze(/** @type {const} */ (["username", "email", "url", "notes"]));
 
 /**
- * A card's fields the form shows (`card_*` in `item_save`), with their key in the form's values. The number and the
- * security code are write-only: they start empty and are sent only when typed, like the password.
+ * A card's fields the form shows (`card_*` in `item_save` and in the answer of `item_edit_open`), with their key in the
+ * form's values. The number and the security code are write-only: they start empty and are sent only when typed, like
+ * the password.
  */
 const CARD_SHOWN = Object.freeze(/** @type {const} */ ([["card_holder", "holder"], ["card_brand", "brand"], ["card_exp_month", "expMonth"], ["card_exp_year", "expYear"]]));
 const CARD_SECRET = Object.freeze(/** @type {const} */ ([["card_number", "number"], ["card_code", "code"]]));
 
 /**
  * @typedef {{ holder: string, brand: string, expMonth: string, expYear: string, number: string, code: string }} CardValues
+ * @typedef {{ holder: string, brand: string, expMonth: string, expYear: string }} CardStart a card's fields the form shows
  * @typedef {{
  *   name: string, username: string, email: string, url: string, notes: string | null,
  *   hasPassword: boolean, hasTotp: boolean, passkeySite: string | null,
- * }} FormStart what the item holds as the form shows it (`notes` is null when the form has no notes field)
+ *   card: CardStart | null, hasCardNumber: boolean, hasCardCode: boolean,
+ * }} FormStart what the item holds as the form shows it (`notes` is null when the form has no notes field; `card` is null
+ *   unless a card is edited)
  * @typedef {{
  *   name: string, username: string, email: string, password: string, totp: string, url: string, notes: string, card?: CardValues,
  * }} FormValues `card`: a card's fields (a card only)
@@ -71,30 +80,46 @@ const text = (v) => (typeof v === "string" ? v : "");
 export const emptyCard = () => ({ holder: "", brand: "", expMonth: "", expYear: "", number: "", code: "" });
 
 /**
- * The state of a form that edits a login, from the answer of `item_edit_open`. The password and the one-time code fields
- * start empty.
+ * The state of a form that edits a login, a note or a card, from the answer of `item_edit_open`. The password, the
+ * one-time code, the card number and the security code fields start empty. A note always has its text field (empty when
+ * it has no text); a card has no notes field.
  * @param {any} reply
  * @returns {FormState}
  */
 export function stateOfEdit(reply) {
-  const notes = typeof reply?.notes === "string" ? reply.notes : null;
+  /** @type {"login" | "note" | "card"} */
+  const type = reply?.type === "note" || reply?.type === "card" ? reply.type : "login";
+  const login = type === "login";
+  /** @type {string | null} */
+  let notes = null;
+  if (type !== "card") notes = typeof reply?.notes === "string" ? reply.notes : type === "note" ? "" : null;
+  /** @type {CardStart | null} */
+  const card = type === "card"
+    ? { holder: text(reply?.card_holder), brand: text(reply?.card_brand), expMonth: text(reply?.card_exp_month), expYear: text(reply?.card_exp_year) }
+    : null;
   /** @type {FormStart} */
   const start = {
     name: text(reply?.name),
-    username: text(reply?.username),
-    email: text(reply?.email),
-    url: text(reply?.url),
+    username: login ? text(reply?.username) : "",
+    email: login ? text(reply?.email) : "",
+    url: login ? text(reply?.url) : "",
     notes,
-    hasPassword: reply?.has_password === true,
-    hasTotp: reply?.has_totp === true,
-    passkeySite: typeof reply?.passkey_site === "string" && reply.passkey_site !== "" ? reply.passkey_site : null,
+    hasPassword: login && reply?.has_password === true,
+    hasTotp: login && reply?.has_totp === true,
+    passkeySite: login && typeof reply?.passkey_site === "string" && reply.passkey_site !== "" ? reply.passkey_site : null,
+    card,
+    hasCardNumber: card !== null && reply?.has_card_number === true,
+    hasCardCode: card !== null && reply?.has_card_code === true,
   };
   return {
     mode: "edit",
-    type: "login",
+    type,
     editId: text(reply?.edit_id),
     start,
-    values: { name: start.name, username: start.username, email: start.email, password: "", totp: "", url: start.url, notes: notes ?? "" },
+    values: {
+      name: start.name, username: start.username, email: start.email, password: "", totp: "", url: start.url, notes: notes ?? "",
+      ...(card !== null ? { card: { ...card, number: "", code: "" } } : {}),
+    },
     removeTotp: false,
   };
 }
@@ -112,7 +137,7 @@ export function stateOfNew(prefill = {}, type = "login") {
     mode: "new",
     type,
     editId: null,
-    start: { name: "", username: "", email: "", url: "", notes: "", hasPassword: false, hasTotp: false, passkeySite: null },
+    start: { name: "", username: "", email: "", url: "", notes: "", hasPassword: false, hasTotp: false, passkeySite: null, card: null, hasCardNumber: false, hasCardCode: false },
     values: {
       name: text(tab.name), username: "", email: "", password: "", totp: "", url: type === "login" ? text(tab.url) : "", notes: "",
       ...(type === "card" ? { card: emptyCard() } : {}),
@@ -139,8 +164,10 @@ export function saveRequest(state) {
   }
   if (state.type === "card") {
     const card = state.values.card ?? emptyCard();
-    // The form makes cards and does not edit them yet: a new card starts with nothing, so a field goes up when it holds something.
-    for (const [wire, key] of CARD_SHOWN) if (card[key] !== "") body[wire] = card[key];
+    // A shown field goes up when it differs from what the card holds (a new card holds nothing: when it holds something;
+    // a cleared one goes up empty); the number and the security code only when typed.
+    const stored = state.start.card;
+    for (const [wire, key] of CARD_SHOWN) if (card[key] !== (stored?.[key] ?? "")) body[wire] = card[key];
     for (const [wire, key] of CARD_SECRET) if (card[key] !== "") body[wire] = card[key];
     return body;
   }

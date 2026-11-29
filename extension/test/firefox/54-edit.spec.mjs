@@ -73,6 +73,67 @@ const layout = (session) =>
     };
   });
 
+/** Firefox's offers to save a login or a card, and the prefs that turn its password manager and its card capture on. */
+const NOTIFICATIONS = Object.freeze(["password", "password-change", "autofill-credit-card", "autofill-credit-card-add", "autofill-credit-card-update"]);
+const PREFS = Object.freeze(["signon.rememberSignons", "signon.formRemovalCapture.enabled", "extensions.formautofill.creditCards.enabled"]);
+
+/**
+ * Turns Firefox's password manager and card capture on, and gives a check of the offers to save that it shows now (each
+ * one is closed again).
+ * @param {import("./driver.mjs").Session} session
+ * @returns {Promise<() => Promise<string[]>>}
+ */
+async function savePrompts(session) {
+  await session.chrome((/** @type {string[]} */ prefs) => {
+    for (const pref of prefs) Services.prefs.setBoolPref(pref, true);
+  }, [...PREFS]);
+  return () =>
+    session.chrome((/** @type {string[]} */ ids) => {
+      const window = /** @type {any} */ (globalThis);
+      const browser = window.gBrowser.selectedBrowser;
+      const shown = ids.filter((id) => window.PopupNotifications.getNotification(id, browser) !== null);
+      for (const id of shown) window.PopupNotifications.remove(window.PopupNotifications.getNotification(id, browser));
+      return shown;
+    }, [...NOTIFICATIONS]);
+}
+
+/** Sets the prefs of `savePrompts` back. @param {import("./driver.mjs").Session} session */
+async function clearPrompts(session) {
+  await session
+    .chrome((/** @type {string[]} */ prefs) => {
+      for (const pref of prefs) Services.prefs.clearUserPref(pref);
+    }, [...PREFS])
+    .catch(() => {});
+}
+
+/**
+ * The control: a plain password field on the form's page, typed and sent, is offered, so a check that sees no offer
+ * can see one.
+ * @param {import("./driver.mjs").Session} session @param {() => Promise<string[]>} offers @param {string} channel
+ */
+async function control(session, offers, channel) {
+  await open(session, "new");
+  await session.content(() => {
+    const probe = document.createElement("form");
+    probe.setAttribute("data-role", "control-form");
+    probe.addEventListener("submit", (event) => event.preventDefault());
+    const user = document.createElement("input");
+    user.setAttribute("data-role", "control-user");
+    const secret = document.createElement("input");
+    secret.type = "password";
+    secret.setAttribute("data-role", "control-password");
+    const send = document.createElement("button");
+    send.type = "submit";
+    send.setAttribute("data-role", "control-send");
+    probe.append(user, secret, send);
+    document.body.append(probe);
+  });
+  await session.type(await one(session, '[data-role="control-user"]'), "anna");
+  await session.type(await one(session, '[data-role="control-password"]'), "Control-Password-7");
+  await session.click(await one(session, '[data-role="control-send"]'));
+  await session.waitFor(async () => (await offers()).includes("password"), 10_000, `${channel}: the control's offer`);
+}
+
 describe("edit_form", () => {
   test("the_edit_form_fits_the_popup_and_scrolls", async () => {
     for (const channel of channels()) {
@@ -263,45 +324,12 @@ describe("edit_form", () => {
     // field that ever was `type=password` as a password, whatever its `autocomplete` says (seen in Release and ESR), so
     // they are text fields whose characters the style sheet hides. With the password manager and the card capture on, a
     // saved new card (the form then leaves the page, as in the popup) must bring up no offer to save anything.
-    const NOTIFICATIONS = ["password", "password-change", "autofill-credit-card", "autofill-credit-card-add", "autofill-credit-card-update"];
-    const PREFS = ["signon.rememberSignons", "signon.formRemovalCapture.enabled", "extensions.formautofill.creditCards.enabled"];
     for (const channel of channels()) {
       const session = await launch({ channel });
       try {
         await session.waitFor(() => session.addonInfo(TEST_ADDON_ID), 30_000, "the add-on");
-        await session.chrome((/** @type {string[]} */ prefs) => {
-          for (const pref of prefs) Services.prefs.setBoolPref(pref, true);
-        }, PREFS);
-        /** The offers to save that Firefox shows now (each is closed again). */
-        const offers = () =>
-          session.chrome((/** @type {string[]} */ ids) => {
-            const window = /** @type {any} */ (globalThis);
-            const browser = window.gBrowser.selectedBrowser;
-            const shown = ids.filter((id) => window.PopupNotifications.getNotification(id, browser) !== null);
-            for (const id of shown) window.PopupNotifications.remove(window.PopupNotifications.getNotification(id, browser));
-            return shown;
-          }, NOTIFICATIONS);
-        // The control: a plain password field on the same page, typed and sent, is offered, so the check below can see one.
-        await open(session, "new");
-        await session.content(() => {
-          const probe = document.createElement("form");
-          probe.setAttribute("data-role", "control-form");
-          probe.addEventListener("submit", (event) => event.preventDefault());
-          const user = document.createElement("input");
-          user.setAttribute("data-role", "control-user");
-          const secret = document.createElement("input");
-          secret.type = "password";
-          secret.setAttribute("data-role", "control-password");
-          const send = document.createElement("button");
-          send.type = "submit";
-          send.setAttribute("data-role", "control-send");
-          probe.append(user, secret, send);
-          document.body.append(probe);
-        });
-        await session.type(await one(session, '[data-role="control-user"]'), "anna");
-        await session.type(await one(session, '[data-role="control-password"]'), "Control-Password-7");
-        await session.click(await one(session, '[data-role="control-send"]'));
-        await session.waitFor(async () => (await offers()).includes("password"), 10_000, `${channel}: the control's offer`);
+        const offers = await savePrompts(session);
+        await control(session, offers, channel);
 
         await open(session, "new");
         await session.click(await one(session, '[data-role="edit-type-card"]'));
@@ -330,11 +358,161 @@ describe("edit_form", () => {
         await new Promise((resolve) => setTimeout(resolve, 1500));
         assert.deepEqual(await offers(), [], `${channel}: Firefox offers to save nothing of the card`);
       } finally {
-        await session
-          .chrome((/** @type {string[]} */ prefs) => {
-            for (const pref of prefs) Services.prefs.clearUserPref(pref);
-          }, PREFS)
-          .catch(() => {});
+        await clearPrompts(session);
+        await session.quit();
+      }
+    }
+  });
+
+  test("a_login_saved_in_the_popup_is_never_offered_to_firefox", async () => {
+    // Firefox offered to save the password of the popup's login form into its own password manager when the form was sent
+    // (seen in Release and ESR, edit and new). The password and the one-time code are now text fields whose characters the
+    // style sheet hides, as the card's are. With the password manager on, an edited login and a new login, saved with a
+    // click and with Enter, bring up no offer and leave no saved login; "show" and "Generate" still work. The control on
+    // the same page (a plain password field) is offered, so the check can see an offer.
+    for (const channel of channels()) {
+      const session = await launch({ channel });
+      try {
+        await session.waitFor(() => session.addonInfo(TEST_ADDON_ID), 30_000, "the add-on");
+        const offers = await savePrompts(session);
+        await control(session, offers, channel);
+        /** How a secret field looks to Firefox: its type and whether its characters are hidden. @param {string} role */
+        const look = (role) =>
+          session.content((/** @type {string} */ wanted) => {
+            const input = /** @type {HTMLInputElement} */ (document.querySelector(`[data-role="${wanted}"]`));
+            return [input.type, getComputedStyle(input).getPropertyValue("-webkit-text-security")];
+          }, role);
+
+        // An edited login: a typed password, shown and hidden again, a pasted one-time code, saved with a click.
+        await open(session, "edit");
+        // Empty, each one shows its hint ("Unchanged", the shape of a code) as it is; what is typed is hidden.
+        for (const role of ["edit-password", "edit-totp"]) assert.deepEqual(await look(role), ["text", "none"], `${channel}: ${role} is a text field, its hint readable`);
+        await session.type(await one(session, '[data-role="edit-username"]'), "x");
+        await session.type(await one(session, '[data-role="edit-password"]'), "Typed-Edit-Password-41");
+        assert.deepEqual(await look("edit-password"), ["text", "disc"], `${channel}: the typed password is hidden`);
+        await session.click(await one(session, '[data-role="edit-password-show"]'));
+        assert.deepEqual(await look("edit-password"), ["text", "none"], `${channel}: the typed password shows`);
+        await session.click(await one(session, '[data-role="edit-password-show"]'));
+        assert.deepEqual(await look("edit-password"), ["text", "disc"], `${channel}: and is hidden again`);
+        await session.type(await one(session, '[data-role="edit-totp"]'), "JBSWY3DPEHPK3PXP");
+        assert.deepEqual(await look("edit-totp"), ["text", "disc"], `${channel}: the pasted code is hidden`);
+        await session.click(await one(session, '[data-role="edit-save"]'));
+        await session.waitFor(async () => (await sent(session)).done === "saved", 10_000, "the save");
+        assert.deepEqual((await sent(session)).calls.find((/** @type {any} */ c) => c.type === "item_save")?.keys, ["edit_id", "name", "password", "totp_secret", "type", "username"], channel);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        assert.deepEqual(await offers(), [], `${channel}: Firefox offers to save nothing of an edited login`);
+
+        // The same with "Generate" in place of a typed password, saved with Enter.
+        await open(session, "edit");
+        await session.click(await one(session, '[data-role="edit-password-generate"]'));
+        await session.waitFor(() => session.content(() => /** @type {HTMLInputElement} */ (document.querySelector('[data-role="edit-password"]')).value !== ""), 10_000, "the generated password");
+        assert.deepEqual(await look("edit-password"), ["text", "none"], `${channel}: a generated password shows`);
+        await session.type(await one(session, '[data-role="edit-email"]'), ENTER);
+        await session.waitFor(async () => (await sent(session)).done === "saved", 10_000, "the save");
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        assert.deepEqual(await offers(), [], `${channel}: nor of a generated one`);
+
+        // A new login from the tab, with its generated password and a typed user name, saved with Enter.
+        await open(session, "new");
+        await session.waitFor(() => session.content(() => /** @type {HTMLInputElement} */ (document.querySelector('[data-role="edit-password"]')).value !== ""), 10_000, "the new password");
+        assert.deepEqual(await look("edit-password"), ["text", "none"], `${channel}: the new login's password shows`);
+        await session.type(await one(session, '[data-role="edit-username"]'), "anna-new");
+        await session.type(await one(session, '[data-role="edit-name"]'), ENTER);
+        await session.waitFor(async () => (await sent(session)).done === "saved", 10_000, "the save");
+        assert.deepEqual((await sent(session)).calls.find((/** @type {any} */ c) => c.type === "item_save")?.keys, ["name", "password", "type", "url", "username"], channel);
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        assert.deepEqual(await offers(), [], `${channel}: Firefox offers to save nothing of a new login`);
+
+        // Nothing the forms held is in the browser's saved logins.
+        const logins = await session.chrome(async () => {
+          const all = await Services.logins.getAllLogins();
+          return all.map((/** @type {any} */ l) => String(l.password));
+        });
+        assert.deepEqual(logins.filter((/** @type {string} */ p) => p !== "Control-Password-7"), [], `${channel}: no saved login of the forms`);
+      } finally {
+        await clearPrompts(session);
+        await session.quit();
+      }
+    }
+  });
+
+  test("the_note_edit_form_fits_the_popup_with_a_long_note", async () => {
+    // A note's form (its name and its text) and a card's form (the holder, the brand, the number, the expiry and the
+    // security code) in the popup's frame: Cancel and Save at the top, "Move to trash" at the bottom, all in sight; a long
+    // note is shown whole (never clipped) and scrolls inside its field to its last line.
+    for (const channel of channels()) {
+      const session = await launch({ channel });
+      try {
+        await session.waitFor(() => session.addonInfo(TEST_ADDON_ID), 30_000, "the add-on");
+        await session.setWindowSize(900, 900);
+        for (const scenario of ["note", "note-long", "card"]) {
+          for (const theme of /** @type {const} */ (["dark", "light"])) {
+            await open(session, scenario, theme);
+            const shape = await layout(session);
+            assert.deepEqual(shape.body, POPUP, `${channel} ${scenario}: the popup's frame`);
+            assert.equal(shape.pageScrolls, false, `${channel} ${scenario}: the page itself does not scroll`);
+            assert.equal(shape.sideways, false, `${channel} ${scenario}: nothing is wider than the popup`);
+            assert.ok(shape.widest <= POPUP.width, `${channel} ${scenario}: nothing sticks out (${shape.widest} of ${POPUP.width})`);
+            for (const part of /** @type {const} */ (["cancel", "save", "trash"])) {
+              const b = shape[part];
+              assert.ok(b !== null && b.top >= 0 && b.bottom <= POPUP.height, `${channel} ${scenario}: ${part} is in sight (${JSON.stringify(b)})`);
+            }
+            assert.ok(shape.save !== null && shape.save.top < shape.scroller.top, `${channel} ${scenario}: Save above the fields`);
+            assert.ok(shape.trash !== null && shape.trash.top >= shape.scroller.bottom, `${channel} ${scenario}: "Move to trash" below the fields`);
+            assert.ok(shape.tabs !== null && shape.trash.bottom <= shape.tabs.top, `${channel} ${scenario}: above the bottom bar`);
+            await session.screenshot(join(shotsDir(channel), `u6-edit-${scenario}-${theme}.png`));
+          }
+          if (scenario === "card") {
+            const card = await session.content(() =>
+              ["edit-card-holder", "edit-card-brand", "edit-card-number", "edit-card-exp-month", "edit-card-exp-year", "edit-card-code"].map((role) => {
+                const input = /** @type {HTMLInputElement} */ (document.querySelector(`[data-role="${role}"]`));
+                return [input.value, input.placeholder, getComputedStyle(input).getPropertyValue("-webkit-text-security")];
+              }),
+            );
+            // The number and the code are empty with "Unchanged" readable in them.
+            assert.deepEqual(card, [["Anna Example", "", "none"], ["Visa", "", "none"], ["", "Unchanged", "none"], ["08", "", "none"], ["2029", "", "none"], ["", "Unchanged", "none"]], `${channel}: the card's facts, and the number and code empty`);
+            // A typed number is hidden, and a save sends it and nothing untouched.
+            await session.type(await one(session, '[data-role="edit-card-number"]'), "4111111111111111");
+            const typed = await session.content(() => getComputedStyle(/** @type {Element} */ (document.querySelector('[data-role="edit-card-number"]'))).getPropertyValue("-webkit-text-security"));
+            assert.equal(typed, "disc", `${channel}: the typed number is hidden`);
+            await session.click(await one(session, '[data-role="edit-save"]'));
+            await session.waitFor(async () => (await sent(session)).done === "saved", 10_000, "the save");
+            assert.deepEqual((await sent(session)).calls, [{ type: "item_save", keys: ["card_number", "edit_id", "name", "type"], nameAsStored: true }], `${channel} card`);
+            continue;
+          }
+          // The text is the note's whole text, and its last line can be reached inside the field.
+          const text = await session.content(() => {
+            const field = /** @type {HTMLTextAreaElement} */ (document.querySelector('[data-role="edit-notes"]'));
+            const scroller = /** @type {HTMLElement} */ (document.querySelector('[data-role="edit-body"]'));
+            field.scrollIntoView({ block: "nearest" });
+            field.scrollTop = field.scrollHeight;
+            const r = field.getBoundingClientRect();
+            const s = scroller.getBoundingClientRect();
+            return {
+              length: field.value.length,
+              lines: field.value.split("\n").length,
+              scrolls: field.scrollHeight > field.clientHeight,
+              atEnd: field.scrollTop > 0 && Math.abs(field.scrollTop + field.clientHeight - field.scrollHeight) <= 2,
+              inSight: r.top >= s.top - 1 && r.bottom <= s.bottom + 1,
+              right: Math.round(r.right),
+            };
+          });
+          const stored = await session.content(() => /** @type {HTMLTextAreaElement} */ (document.querySelector('[data-role="edit-notes"]')).value);
+          if (scenario === "note") assert.equal(stored, "one\ntwo\nthree", channel);
+          else {
+            assert.equal(text.lines, 200, `${channel}: every line of the long note`);
+            assert.ok(text.length > 13_000, `${channel}: never clipped (${text.length})`);
+            assert.equal(text.scrolls, true, `${channel}: the long note scrolls inside its field`);
+            assert.equal(text.atEnd, true, `${channel}: to its last line`);
+          }
+          assert.equal(text.inSight, true, `${channel} ${scenario}: the field is in sight inside the form`);
+          assert.ok(text.right <= POPUP.width, `${channel} ${scenario}: the field fits the width`);
+          // Untouched, a save sends the name alone.
+          await session.click(await one(session, '[data-role="edit-save"]'));
+          await session.waitFor(async () => (await sent(session)).done === "saved", 10_000, "the save");
+          assert.deepEqual((await sent(session)).calls, [{ type: "item_save", keys: ["edit_id", "name", "type"], nameAsStored: true }], `${channel} ${scenario}`);
+        }
+      } finally {
         await session.quit();
       }
     }

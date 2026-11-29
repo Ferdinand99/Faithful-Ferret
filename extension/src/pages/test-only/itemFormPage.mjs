@@ -8,7 +8,9 @@
 // long (a long name, long notes and a passkey: the form scrolls), changed (Save answers `item_changed`), rewritten (stored
 // values a field cannot show as they are: CR LF notes, line breaks in the name, user name and address, a space after the
 // e-mail; a save's record says whether the name went up as stored), new (a new item filled in from a tab, with the type
-// choice), trash (the list's place with the line after "Move to trash", for an item with a passkey and a long name).
+// choice), trash (the list's place with the line after "Move to trash", for an item with a passkey and a long name), note
+// (a note and its text), note-long (a note with a long text and a long name) and card (a card with its number and security
+// code stored, which the form never gets).
 import { el, mount } from "../../shared/dom.mjs";
 import { readOptions } from "../generatorView.mjs";
 import { createItemForm } from "../itemForm.mjs";
@@ -46,6 +48,19 @@ const SCENARIOS = {
   // What `item_new_prefill` answers for a tab on a web page.
   new: { ok: true, name: "example.com", url: "https://www.example.com", host: "www.example.com" },
   trash: login({ name: `Example ${"with a very long name ".repeat(4)}` }),
+  note: { ok: true, edit_id: "e".repeat(32), type: "note", editable: true, name: "Recovery codes", notes: "one\ntwo\nthree" },
+  "note-long": {
+    ok: true,
+    edit_id: "e".repeat(32),
+    type: "note",
+    editable: true,
+    name: `Notes ${"with a very long name ".repeat(8)}`,
+    notes: Array.from({ length: 200 }, (_, i) => `Line ${i + 1} of a long note, ${"with words ".repeat(i % 7)}to the end.`).join("\n"),
+  },
+  card: {
+    ok: true, edit_id: "e".repeat(32), type: "card", editable: true, name: "Visa", card_holder: "Anna Example", card_brand: "Visa",
+    card_exp_month: "08", card_exp_year: "2029", has_card_number: true, has_card_code: true,
+  },
 };
 
 async function main() {
@@ -88,10 +103,10 @@ async function main() {
     start: SCENARIOS[scenario],
     options: { load: async () => readOptions(null) },
     serverHost: "vault.example.com",
-    // A new item's form leaves the page once it is saved, as the popup's list takes its place again (the browser's
-    // password manager also looks at a form that goes away).
+    // A saved form leaves the page, as the popup's list takes its place again (the browser's password manager also looks
+    // at a form that goes away).
     onSaved: () => {
-      if (scenario === "new") form.root.remove();
+      form.root.remove();
       end("saved")();
     },
     onCancel: end("cancelled"),

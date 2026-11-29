@@ -183,7 +183,7 @@ test("a_new_login_is_prefilled_from_the_tab_and_has_a_generated_password", async
   assert.deepEqual(w.bg.requests.filter((r) => r.type === "generate").map((r) => r.body), [w.p.requestOf(w.p.readOptions(null))]);
   const password = w.el("edit-password");
   assert.equal(password.value, GENERATED);
-  assert.deepEqual([password.getAttribute("type"), w.el("edit-password-show").getAttribute("aria-pressed")], ["text", "true"]);
+  assert.deepEqual([password.getAttribute("data-masked"), w.el("edit-password-show").getAttribute("aria-pressed")], ["false", "true"]);
   assert.equal(shownText(w.form.root).includes(GENERATED), false, "only in the field");
   // "E-mail or user name" is one field, saved as the user name; a new item has no e-mail field and nothing to delete.
   assert.equal(labelOf(w.form.root, w.el("edit-username")), "E-mail or user name");
@@ -336,7 +336,7 @@ test("add_a_one_time_code_opens_the_totp_field", async () => {
   assert.ok(visible(w.el("edit-totp")));
   assert.equal(visible(w.el("edit-totp-add")), false);
   assert.equal(w.doc.activeElement, w.el("edit-totp"));
-  assert.equal(w.el("edit-totp").getAttribute("type"), "password");
+  assert.deepEqual([w.el("edit-totp").getAttribute("type"), w.el("edit-totp").getAttribute("data-masked")], ["text", "true"]);
   // A new item has no stored code: nothing is kept, and there is nothing to remove.
   assert.equal(w.el("edit-totp-kept"), null);
   assert.equal(w.el("edit-totp-remove"), null);
@@ -409,7 +409,7 @@ test("switching_type_wipes_the_fields_of_the_old_type", async () => {
   await click(w.el("edit-type-card"));
   for (const role of ["edit-url", "edit-username", "edit-password", "edit-totp"]) assert.equal(w.el(role).value, "", role);
   assert.equal(w.el("edit-totp-info").childNodes.length, 0);
-  assert.equal(w.el("edit-password").getAttribute("type"), "password", "the password field is closed again");
+  assert.equal(w.el("edit-password").getAttribute("data-masked"), "true", "the password field is closed again");
   await typeInto(w.el("edit-card-number"), CARD_NUMBER);
   await click(w.el("edit-card-number-show"));
   await typeInto(w.el("edit-card-code"), CARD_CODE);

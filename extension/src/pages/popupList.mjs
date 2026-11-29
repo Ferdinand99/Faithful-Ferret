@@ -27,7 +27,7 @@
 
 import { el, mount } from "../shared/dom.mjs";
 import { FEATURES } from "../shared/features.mjs";
-import { EDIT_REASONS } from "../shared/protocol.mjs";
+import { EDIT_LIMITS, EDIT_REASONS } from "../shared/protocol.mjs";
 import { createCodeCard } from "./codeCard.mjs";
 import { createCopyMenu } from "./copyMenu.mjs";
 import { COPY_FIELDS, FILTER_TYPES, actionErrorKey } from "./popupFlow.mjs";
@@ -47,10 +47,23 @@ const TINTS = 6;
 const ICONS = Object.freeze(["vault", "search", "filter", "copy", "open", "back", "more", "edit"]);
 
 /**
- * The item types the popup's edit form edits. Notes and cards may be editable as far as the background is concerned, but
- * the form for them comes in a later change: until then they get the way to the web vault, not a login form.
+ * The item types the popup's edit form edits (itemFormFlow.mjs `EDIT_TYPES`, which this file cannot import: it is a file
+ * of the `edit` feature). Any other type (an identity, another one) gets the way to the web vault, not a form.
  */
-const FORM_TYPES = Object.freeze(["login"]);
+const FORM_TYPES = Object.freeze(["login", "note", "card"]);
+
+/**
+ * What the form shows of an item in the answer of `item_edit_open`, with its limit (EDIT_LIMITS). The background refuses
+ * an item with a value over its limit (`too_long`); an answer that holds one anyway gets no form either, because a field
+ * would clip it and a save would write the clipped value back.
+ */
+const SHOWN_LIMITS = Object.freeze(/** @type {Array<[string, keyof typeof EDIT_LIMITS]>} */ ([
+  ["name", "name"], ["email", "email"], ["username", "username"], ["url", "url"], ["notes", "notes"],
+  ["card_holder", "card"], ["card_brand", "card"], ["card_exp_month", "card"], ["card_exp_year", "card"],
+]));
+
+/** Whether the answer of `item_edit_open` holds a value over its limit. @param {any} reply */
+const overLimits = (reply) => SHOWN_LIMITS.some(([key, limit]) => typeof reply?.[key] === "string" && reply[key].length > EDIT_LIMITS[limit]);
 
 /** The reasons not to edit an item here for which the web vault is the way on (the item can be changed there). */
 const WEB_VAULT_REASONS = Object.freeze(["read_only", "web_only", "too_long"]);
@@ -628,7 +641,17 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
     searchRow.hidden = false;
     picker.hidden = false;
     chips.hidden = type === null;
-    void reload().then(() => input.focus());
+    const read = reload();
+    // The load this read is (reload counts it before it waits).
+    const mine = generation;
+    read.then(
+      () => input.focus(),
+      () => {
+        // The list could not be read (the background went away for a moment): the form is gone all the same, so it no
+        // longer holds the list's place, and the next read the popup makes by itself (the sync) builds the list again.
+        if (mine === generation && form === null && showing === "form") showing = "list";
+      },
+    );
   }
 
   /**
@@ -692,6 +715,7 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
       reply = { ok: false, reason: /** @type {any} */ (failure)?.code };
     }
     if (mine !== generation) return;
+    if (reply?.ok === true && reply.editable === true && overLimits(reply)) reply = { ok: true, type: reply.type, editable: false, edit_reason: "too_long" };
     if (reply?.ok !== true || reply.editable !== true || !FORM_TYPES.includes(reply.type)) {
       const reason = reply?.reason;
       const why = reply?.ok === true
