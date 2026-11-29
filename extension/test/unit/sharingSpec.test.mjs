@@ -31,7 +31,13 @@ test("the_sharing_constructions_are_in_the_spec", () => {
     "= u40be(fp[5i .. 5i+5]) mod 100 000, with leading zeros",
     'aad = TLV[ label="ferret/v1/contacts", suite, account_id, vault_id, vk_epoch, rev ])',
     "stores exactly `rev = base_rev + 1`",
-    "**The browser extension never makes user keys**",
+    // The keys are made and rotated in the web vault or the extension.
+    "After every unlock, in the **web vault or the browser extension**",
+    "- **Rotation.** The user can replace her user keys, in the web vault or the extension",
+    // The floors of the shares live in the book, and a rollback of the book is described as it is.
+    "**The floors of the shares live in the book.**",
+    "It never confirms a key the user never confirmed, because only a client with VK can seal a book.",
+    "The comparison step asks for all 30 digits",
   ]) {
     assert.ok(keys.includes(rule), rule);
   }
@@ -49,8 +55,13 @@ test("the_sharing_constructions_are_in_the_spec", () => {
     "**Only IK crosses accounts.**",
     // Every row a recipient may open is signed by the sharer, over the blob and its tag.
     "**The sharer signs every shared row.**",
-    'TLV[ label="ferret/v1/shared-row", suite, account_id (the sharer), vault_id,\n                     item_id, rev, key_generation (the sharer\'s),\n                     hash = SHA-256(blob ‖ tag) ])',
-    "refuses a row without a signature (`shared_row_unsigned`) or with a wrong one (`shared_row_invalid`), keeping the last good version.",
+    'ik_commit = HKDF-SHA256(salt = none, ikm = IK, info = "ferret/v1/ik-commit", L = 32)',
+    'TLV[ label="ferret/v1/shared-row", suite, account_id (the sharer), vault_id,\n                       item_id, rev, key_generation (the sharer\'s),\n                       hash = SHA-256(blob ‖ tag ‖ ik_commit) ])',
+    "and she keeps the last good version.",
+    // No unsigned window: the newest signed revision counts until a newer one is signed.
+    "The server keeps one signature per shared item, for the newest revision that has one",
+    // Every path that could bring back an IK a former recipient holds re-keys first.
+    "**Every path that could leave a former recipient holding the current IK re-keys before the next write is shared:**",
   ]) {
     assert.ok(items.includes(rule), rule);
   }
@@ -88,9 +99,9 @@ test("the_extensions_sharing_routes_and_messages_are_in_the_spec", () => {
   const api = section("### 8.2 API (behind an access token, or a session cookie for the web vault)");
   assert.ok(
     api.includes(
-      "Only `PUT /api/sharing/keys/self`, the signed upload of the user keys (§ 4.6), takes the session cookie alone. With `GET /api/vault/policy`, which takes a token too (§ 4.6, § 11) and which the list above leaves out, **21 routes take a token**; every other route still refuses one.",
+      "With `GET /api/vault/policy`, which takes a token too (§ 4.6, § 11) and which the list above leaves out, **23 routes take a token**; every other route still refuses one.",
     ),
-    "20 token routes",
+    "23 token routes",
   );
 
   const shared = section("### 8.9 Shared items");
@@ -100,6 +111,13 @@ test("the_extensions_sharing_routes_and_messages_are_in_the_spec", () => {
     "Only received items carry `shared`",
     "The client refuses a stop with `sync_pending`",
     "**A remaining recipient whose key has changed or is not confirmed** cannot be resealed, so the client moves her share into `stop` as well",
+    // A refusal keeps the last good version and the floor; a share that disappears keeps its floor.
+    "a refusal never removes an item and never lowers a floor.",
+    "**A share that disappears keeps its floor:**",
+    // The recipients hear of a revision only once it is signed.
+    "A plain write that is not signed yet sends none.",
+    // The IK that a restore brings back is replaced before the item is shared again.
+    "**Both re-key the item:**",
   ]) {
     assert.ok(shared.includes(rule), rule);
   }
@@ -113,5 +131,7 @@ test("the_extensions_sharing_routes_and_messages_are_in_the_spec", () => {
     assert.ok(messages.includes(rule), rule);
   }
 
-  assert.ok(section("### 2.4 The web vault's trust boundary (maintainer's decision, 2026-10-27)").includes("**trusted place to confirm a contact**"));
+  const trust = section("### 2.4 The web vault's trust boundary (maintainer's decision, 2026-10-27)");
+  assert.ok(trust.includes("**trusted place to confirm a contact**"));
+  assert.ok(trust.includes("**That protects only what the extension made or confirmed itself.**"), "the honest limit of the trusted place");
 });
