@@ -202,6 +202,7 @@ export const EDIT_FILES = Object.freeze(/** @type {string[]} */ ([
   "background/editFlow.mjs",
   "pages/itemForm.mjs",
   "pages/itemFormFlow.mjs",
+  "pages/trashToast.mjs",
   "pages/test-only/itemFormPage.html",
   "pages/test-only/itemFormPage.mjs",
 ]));
@@ -1106,7 +1107,10 @@ export const EDIT_GEN_EXPORTS = Object.freeze({
     ["editReasonOf", "./itemWrite.mjs"],
     ["createEditFlow", "./editFlow.mjs"],
   ])),
-  [EDIT_PAGES_GEN_FILE]: Object.freeze(/** @type {(readonly [string, string])[]} */ ([["createItemForm", "./itemForm.mjs"]])),
+  [EDIT_PAGES_GEN_FILE]: Object.freeze(/** @type {(readonly [string, string])[]} */ ([
+    ["createItemForm", "./itemForm.mjs"],
+    ["createTrashToast", "./trashToast.mjs"],
+  ])),
 });
 
 /**

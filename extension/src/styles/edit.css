@@ -307,10 +307,167 @@
   gap: 8px;
 }
 
+/* "+ New" next to the vault's count. */
+.ff-picker-end {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.ff-edit-new {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-strong);
+  background: var(--card);
+  color: var(--brand);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* A new item (the approved sketch "New item"): the type choice under the top, the line about the tab, the fields of the
+   type that is chosen, and "+ Add a one-time code". */
+.ff-edit-types {
+  flex: none;
+  display: flex;
+  gap: 6px;
+  padding: 10px 14px 0;
+}
+
+.ff-edit-type {
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: var(--r-full);
+  border: 1px solid var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ff-edit-type[aria-pressed="true"] {
+  border-color: transparent;
+  background: var(--brand-fill);
+  color: var(--brand);
+  font-weight: 600;
+}
+
+.ff-edit-type:disabled {
+  cursor: default;
+}
+
+.ff-edit-part {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.ff-edit-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.ff-edit-add {
+  align-self: flex-start;
+  min-height: 34px;
+  padding: 0 12px;
+  border-radius: var(--r-full);
+  border: 1px dashed var(--line-strong);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.ff-edit-add:hover,
+.ff-edit-type:hover {
+  color: var(--text);
+}
+
+/* The line over the list after "Move to trash" (the approved sketch "Delete"): the name, the 30 days, and "Undo". */
+.ff-vault .ff-trash {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 14px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--line-strong);
+  background: var(--card-raised);
+  box-shadow: 0 10px 30px -6px rgba(0, 0, 0, 0.5);
+}
+
+.ff-vault .ff-trash[hidden] {
+  display: none;
+}
+
+.ff-trash-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ff-trash-text p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.ff-trash-title {
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.ff-trash-body,
+.ff-trash-status {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.ff-trash-text .ff-trash-status[hidden] {
+  display: none;
+}
+
+.ff-trash-bad .ff-trash-status {
+  color: var(--bad-text);
+}
+
+.ff-trash-undo {
+  flex: none;
+  min-height: 34px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--r-full);
+  background: var(--brand-fill);
+  color: var(--brand);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ff-trash-undo:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
 .ff-edit-open:focus-visible,
 .ff-edit-cancel:focus-visible,
 .ff-edit-icon:focus-visible,
-.ff-edit-link:focus-visible {
+.ff-edit-link:focus-visible,
+.ff-edit-new:focus-visible,
+.ff-edit-type:focus-visible,
+.ff-edit-add:focus-visible,
+.ff-trash-undo:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }

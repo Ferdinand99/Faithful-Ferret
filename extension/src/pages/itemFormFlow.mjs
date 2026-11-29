@@ -9,6 +9,10 @@
 // of the other fields only the ones the user changed (UK137: an unchanged field goes by its id alone). "Remove code" is
 // a mark that takes effect on save; "Keep" takes it back.
 //
+// A new item (`stateOfNew`) is a login, a note or a card (UK138): a login starts with the name and the address the open tab
+// gave, a note and a card with the name only. "Save" sends the type, the name and the fields of that type that hold
+// something, and no edit or Undo reference: a new item is made and nothing else.
+//
 // Nothing here is kept outside memory: a typed value lives in the form's fields and in the one request that carries it.
 
 /** How long the preview of a one-time code waits after the last key before it asks (UK140). */
@@ -33,22 +37,38 @@ export const EDIT_ERRORS = Object.freeze([
   "undo_offline",
 ]);
 
+/** The types of a new item the form makes (UK138), in the order of its type choice. */
+export const NEW_TYPES = Object.freeze(/** @type {const} */ (["login", "note", "card"]));
+
 /** The fields that go by their id alone unless the user changed them, in the order of the form. */
 const CHANGEABLE = Object.freeze(/** @type {const} */ (["username", "email", "url", "notes"]));
 
 /**
+ * A card's fields the form shows (`card_*` in `item_save`), with their key in the form's values. The number and the
+ * security code are write-only: they start empty and are sent only when typed, like the password.
+ */
+const CARD_SHOWN = Object.freeze(/** @type {const} */ ([["card_holder", "holder"], ["card_brand", "brand"], ["card_exp_month", "expMonth"], ["card_exp_year", "expYear"]]));
+const CARD_SECRET = Object.freeze(/** @type {const} */ ([["card_number", "number"], ["card_code", "code"]]));
+
+/**
+ * @typedef {{ holder: string, brand: string, expMonth: string, expYear: string, number: string, code: string }} CardValues
  * @typedef {{
  *   name: string, username: string, email: string, url: string, notes: string | null,
  *   hasPassword: boolean, hasTotp: boolean, passkeySite: string | null,
  * }} FormStart what the item holds as the form shows it (`notes` is null when the form has no notes field)
- * @typedef {{ name: string, username: string, email: string, password: string, totp: string, url: string, notes: string }} FormValues
  * @typedef {{
- *   mode: "edit" | "new", type: "login", editId: string | null, start: FormStart, values: FormValues, removeTotp: boolean,
+ *   name: string, username: string, email: string, password: string, totp: string, url: string, notes: string, card?: CardValues,
+ * }} FormValues `card`: a card's fields (a card only)
+ * @typedef {{
+ *   mode: "edit" | "new", type: "login" | "note" | "card", editId: string | null, start: FormStart, values: FormValues, removeTotp: boolean,
  * }} FormState
  */
 
 /** @param {unknown} v @returns {string} */
 const text = (v) => (typeof v === "string" ? v : "");
+
+/** A card with nothing in it. @returns {CardValues} */
+export const emptyCard = () => ({ holder: "", brand: "", expMonth: "", expYear: "", number: "", code: "" });
 
 /**
  * The state of a form that edits a login, from the answer of `item_edit_open`. The password and the one-time code fields
@@ -80,25 +100,32 @@ export function stateOfEdit(reply) {
 }
 
 /**
- * The state of a form that makes a new login, filled in with what the tab gave (`item_new_prefill`: a name and an address).
- * @param {{ name?: unknown, url?: unknown }} [prefill]
+ * The state of a form that makes a new item, filled in with what the tab gave (`item_new_prefill`: a name and an address;
+ * the address is a login's only). Nothing is stored yet, so nothing is "unchanged".
+ * @param {{ name?: unknown, url?: unknown } | null} [prefill]
+ * @param {"login" | "note" | "card"} [type]
  * @returns {FormState}
  */
-export function stateOfNew(prefill = {}) {
+export function stateOfNew(prefill = {}, type = "login") {
+  const tab = prefill ?? {};
   return {
     mode: "new",
-    type: "login",
+    type,
     editId: null,
     start: { name: "", username: "", email: "", url: "", notes: "", hasPassword: false, hasTotp: false, passkeySite: null },
-    values: { name: text(prefill.name), username: "", email: "", password: "", totp: "", url: text(prefill.url), notes: "" },
+    values: {
+      name: text(tab.name), username: "", email: "", password: "", totp: "", url: type === "login" ? text(tab.url) : "", notes: "",
+      ...(type === "card" ? { card: emptyCard() } : {}),
+    },
     removeTotp: false,
   };
 }
 
 /**
  * The body of `item_save` for the form: the edit reference (when it edits), the type and the name, and only what the user
- * changed. An empty password or one-time code field is left out and keeps the stored one; "Remove code" sends
- * `remove_totp` and no code.
+ * changed, of the fields of the item's type and no other. An empty password, one-time code, card number or security code
+ * field is left out and keeps the stored one; "Remove code" sends `remove_totp` and no code. A new item carries no edit
+ * or Undo reference.
  * @param {FormState} state
  * @returns {Record<string, unknown>}
  */
@@ -106,6 +133,17 @@ export function saveRequest(state) {
   /** @type {Record<string, unknown>} */
   const body = { type: state.type, name: state.values.name };
   if (state.mode === "edit") body.edit_id = state.editId;
+  if (state.type === "note") {
+    if (state.values.notes !== (state.start.notes ?? "")) body.notes = state.values.notes;
+    return body;
+  }
+  if (state.type === "card") {
+    const card = state.values.card ?? emptyCard();
+    // The form makes cards and does not edit them yet: a new card starts with nothing, so a field goes up when it holds something.
+    for (const [wire, key] of CARD_SHOWN) if (card[key] !== "") body[wire] = card[key];
+    for (const [wire, key] of CARD_SECRET) if (card[key] !== "") body[wire] = card[key];
+    return body;
+  }
   for (const key of CHANGEABLE) {
     if (key === "notes" && state.start.notes === null) continue;
     if (state.values[key] !== state.start[key]) body[key] = state.values[key];
@@ -116,7 +154,7 @@ export function saveRequest(state) {
   return body;
 }
 
-/** Whether the form holds anything "Save" would change. @param {FormState} state */
+/** Whether the form holds anything "Save" would change (for a new item: anything at all). @param {FormState} state */
 export function isDirty(state) {
   if (state.values.name !== state.start.name) return true;
   return Object.keys(saveRequest(state)).some((key) => !["type", "name", "edit_id"].includes(key));

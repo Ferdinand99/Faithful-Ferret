@@ -14,6 +14,15 @@
 // emptied and says so, with "Open again". The form is emptied too when it is saved, cancelled, deleted, and when the
 // vault locks (the popup calls `wipe`).
 //
+// A new item (mode `new`, the approved sketch "New item", UK138) has the type choice at the top: Login, Note or Card.
+// A login is filled in from the open tab (its name and address, with the line "Filled in from the open tab: <host>"; a
+// tab without a web page fills nothing in and gets no line), and a password is generated with the generator's options
+// as the form opens and shown; then Name, Website, "E-mail or user name" (saved as the user name) and Password, and
+// "+ Add a one-time code", which opens the one-time code field. A note has a name and its text. A card has a name, the
+// cardholder, the brand, the number and the security code (hidden like a password), and the expiry month and year. A
+// switch of the type empties the fields of the old type, so nothing of it is ever sent; the name is every type's. A new
+// item has nothing to delete, and its save carries no edit reference.
+//
 // Nothing typed here is kept outside the fields: it is never stored, logged or put in an attribute.
 
 import { el, mount } from "../shared/dom.mjs";
@@ -21,7 +30,7 @@ import { FEATURES } from "../shared/features.mjs";
 import { EDIT_LIMITS } from "../shared/protocol.mjs";
 import { groupCode } from "./codeCard.mjs";
 import { createGeneratorFlow, errorKey as generatorErrorKey } from "./generatorView.mjs";
-import { createPreviewer, errorKey, isDirty, previewOf, saveRequest, stateOfEdit, stateOfNew } from "./itemFormFlow.mjs";
+import { NEW_TYPES, createPreviewer, errorKey, isDirty, previewOf, saveRequest, stateOfEdit, stateOfNew } from "./itemFormFlow.mjs";
 
 /** @typedef {import("./page.mjs").Texts} Texts */
 /** @typedef {import("./itemFormFlow.mjs").FormState} FormState */
@@ -63,6 +72,11 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
   if (mode === "edit" && start?.type !== "login") throw new TypeError("itemForm: only a login is edited here");
   const begin = mode === "edit" ? stateOfEdit(start) : stateOfNew(start ?? {});
   const has = begin.start;
+  const isNew = mode === "new";
+  /** The type of the item: a login when it edits; the type choice's when it makes one. @type {"login" | "note" | "card"} */
+  let type = begin.type;
+  /** The host the open tab's values came from (a new item filled in from a web page), or null. */
+  const tabHost = isNew && typeof start?.host === "string" && start.host !== "" && (begin.values.name !== "" || begin.values.url !== "") ? start.host : null;
   let removeTotp = false;
   let busy = false;
   /** Set once the form was emptied for good (saved, cancelled, deleted, changed elsewhere, locked): late answers do nothing. */
@@ -102,7 +116,8 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
   const name = field({ key: "name", label: t("edit.name"), max: EDIT_LIMITS.name, value: begin.values.name, spell: true });
   name.input.required = true;
   const email = field({ key: "email", label: t("edit.email"), max: EDIT_LIMITS.email, value: begin.values.email, type: "email", inputmode: "email", ltr: true });
-  const username = field({ key: "username", label: t("edit.username"), max: EDIT_LIMITS.username, value: begin.values.username, ltr: true });
+  // A new login has one field for both, saved as the user name (UK138, as U2 saves a sign-in).
+  const username = field({ key: "username", label: t(isNew ? "edit.email_or_username" : "edit.username"), max: EDIT_LIMITS.username, value: begin.values.username, ltr: true });
 
   // The password: empty, whatever is stored (UK134).
   const passwordHints = has.hasPassword ? [idOf("password-unchanged"), idOf("password-history")] : [];
@@ -166,11 +181,61 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
   );
 
   const url = field({ key: "url", label: t("edit.url"), max: EDIT_LIMITS.url, value: begin.values.url, inputmode: "url", ltr: true });
-  const notes = has.notes !== null ? field({ key: "notes", label: t("edit.notes"), max: EDIT_LIMITS.notes, value: begin.values.notes, multiline: true, spell: true }) : null;
+  // A login's notes when it edits; a new note's text when it makes one (a new login has no notes field, as in the sketch).
+  const notes = has.notes !== null ? field({ key: "notes", label: t(isNew ? "edit.note_text" : "edit.notes"), max: EDIT_LIMITS.notes, value: begin.values.notes, multiline: true, spell: true }) : null;
+
+  // ------------------------------------------------------------ a new item: the type, the tab, the card
+
+  /**
+   * A write-only field of a card (the number, the security code): empty at the start, hidden like a password, with a
+   * show button that shows only what was typed.
+   * @param {string} key @param {string} label @param {string} show the show button's name
+   */
+  function secretField(key, label, show) {
+    const input = /** @type {HTMLInputElement} */ (
+      el("input", { id: idOf(key), class: "ff-input ff-edit-secret", type: "password", autocomplete: "off", inputmode: "numeric", maxlength: EDIT_LIMITS.card, dir: "ltr", "data-role": `edit-${key}`, ...IGNORE })
+    );
+    input.spellcheck = false;
+    const button = showButton(`edit-${key}-show`, show, idOf(key));
+    button.addEventListener("click", () => reveal(input, button, input.getAttribute("type") === "password"));
+    const row = el("div", { class: "ff-field ff-edit-field", "data-role": `edit-field-${key}` }, el("label", { for: idOf(key), class: "ff-label" }, label), el("div", { class: "ff-edit-line" }, input, button));
+    return { row, input, button };
+  }
+
+  const cardHolder = isNew ? field({ key: "card-holder", label: t("edit.card.holder"), max: EDIT_LIMITS.card, spell: false }) : null;
+  const cardBrand = isNew ? field({ key: "card-brand", label: t("edit.card.brand"), max: EDIT_LIMITS.card }) : null;
+  const cardNumber = isNew ? secretField("card-number", t("edit.card.number"), t("edit.card.number.show")) : null;
+  const cardMonth = isNew ? field({ key: "card-exp-month", label: t("edit.card.exp_month"), max: EDIT_LIMITS.card, inputmode: "numeric", ltr: true }) : null;
+  const cardYear = isNew ? field({ key: "card-exp-year", label: t("edit.card.exp_year"), max: EDIT_LIMITS.card, inputmode: "numeric", ltr: true }) : null;
+  const cardCode = isNew ? secretField("card-code", t("edit.card.code"), t("edit.card.code.show")) : null;
+  const cardInputs = /** @type {HTMLInputElement[]} */ ([cardHolder?.input, cardBrand?.input, cardNumber?.input, cardMonth?.input, cardYear?.input, cardCode?.input].filter((i) => i !== undefined));
+
+  // The type choice: one pressed button of three, a plain button each (never a submit).
+  const typeButtons = isNew
+    ? NEW_TYPES.map((kind) => el("button", { type: "button", class: "ff-edit-type", "data-role": `edit-type-${kind}`, "data-type": kind, "aria-pressed": String(kind === type) }, t(`edit.type.${kind}`)))
+    : [];
+  const typeChoice = isNew ? el("div", { class: "ff-edit-types", role: "group", "aria-label": t("edit.type"), "data-role": "edit-type" }, ...typeButtons) : null;
+  const prefillNote = tabHost !== null ? el("p", { class: "ff-notice ff-edit-prefill", "data-role": "edit-prefill" }, t("edit.prefill", { host: tabHost })) : null;
+  // "+ Add a one-time code": a new login's code field stays closed until it is asked for.
+  const totpAdd = isNew ? el("button", { type: "button", class: "ff-edit-add", "data-role": "edit-totp-add" }, t("edit.totp.add")) : null;
+  if (totpAdd !== null) totpRow.hidden = true;
+  const loginPart = isNew ? el("div", { class: "ff-edit-part", "data-role": "edit-part-login" }, url.row, username.row, passwordRow, totpAdd, totpRow) : null;
+  const notePart = isNew ? el("div", { class: "ff-edit-part", "data-role": "edit-part-note", hidden: true }, notes?.row ?? null) : null;
+  const cardPart = isNew
+    ? el(
+        "div",
+        { class: "ff-edit-part", "data-role": "edit-part-card", hidden: true },
+        cardHolder?.row ?? null,
+        cardBrand?.row ?? null,
+        cardNumber?.row ?? null,
+        el("div", { class: "ff-edit-pair" }, cardMonth?.row ?? null, cardYear?.row ?? null),
+        cardCode?.row ?? null,
+      )
+    : null;
 
   // ------------------------------------------------------------ the frame
 
-  const title = mode === "edit" ? t("edit.title", { name: has.name === "" ? t("popup.item.unnamed") : has.name }) : t("edit.new.title.login");
+  const title = mode === "edit" ? t("edit.title", { name: has.name === "" ? t("popup.item.unnamed") : has.name }) : t(`edit.new.title.${type}`);
   const cancel = el("button", { type: "button", class: "ff-edit-cancel", "data-role": "edit-cancel" }, t("edit.cancel"));
   const save = el("button", { type: "submit", class: "ff-button ff-primary ff-edit-save", "data-role": "edit-save" }, t("edit.save"));
   const heading = el("h2", { class: "ff-edit-title", id: idOf("title"), "data-role": "edit-title" }, title);
@@ -178,10 +243,16 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
   const error = el("p", { class: "ff-error", role: "alert", "data-role": "edit-error", hidden: true });
   const passkeyNote = has.passkeySite !== null ? el("p", { class: "ff-notice", "data-role": "edit-passkey-note" }, t("edit.passkey_note", { host: has.passkeySite })) : null;
   const trash = mode === "edit" ? el("button", { type: "button", class: "ff-button ff-edit-trash", "data-role": "edit-trash" }, t("edit.trash")) : null;
+  // The fields in the order of the sketch: "Edit" (name, e-mail, user name, password, code, website, notes) or "New item"
+  // (the line about the tab, the name, then the parts of the three types, of which one shows).
+  const fields = isNew
+    ? [prefillNote, name.row, loginPart, notePart, cardPart]
+    : [passkeyNote, name.row, email.row, username.row, passwordRow, totpRow, url.row, notes?.row ?? null];
   const form = el(
     "form",
     { class: "ff-edit", "data-role": "edit-form", "aria-labelledby": idOf("title"), autocomplete: "off" },
     el("div", { class: "ff-edit-head" }, cancel, heading, save),
+    typeChoice,
     el(
       "div",
       // Firefox gives a scrolling box a stop of its own in the Tab order; every field in it has one, and a field that gets
@@ -189,14 +260,7 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
       { class: "ff-edit-body", "data-role": "edit-body", tabindex: "-1" },
       status,
       error,
-      passkeyNote,
-      name.row,
-      email.row,
-      username.row,
-      passwordRow,
-      totpRow,
-      url.row,
-      notes?.row ?? null,
+      ...fields,
     ),
     trash !== null ? el("div", { class: "ff-edit-foot" }, trash) : null,
   );
@@ -230,6 +294,7 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
   /** @returns {FormState} */
   const current = () => ({
     ...begin,
+    type,
     values: {
       name: valueOf("name", name.input),
       email: valueOf("email", email.input),
@@ -238,6 +303,18 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
       totp: removeTotp ? "" : totp.value,
       url: valueOf("url", url.input),
       notes: valueOf("notes", notes?.input ?? null),
+      ...(type === "card"
+        ? {
+            card: {
+              holder: cardHolder?.input.value ?? "",
+              brand: cardBrand?.input.value ?? "",
+              number: cardNumber?.input.value ?? "",
+              expMonth: cardMonth?.input.value ?? "",
+              expYear: cardYear?.input.value ?? "",
+              code: cardCode?.input.value ?? "",
+            },
+          }
+        : {}),
     },
     removeTotp,
   });
@@ -315,13 +392,18 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
 
   passwordShow.addEventListener("click", () => reveal(password, passwordShow, password.getAttribute("type") === "password"));
   totpShow.addEventListener("click", () => reveal(totp, totpShow, totp.getAttribute("type") === "password"));
-  generate.addEventListener("click", async () => {
+  /** Counts the asks for a password: one that the type switch or the wipe left behind fills nothing in. */
+  let generation = 0;
+  /** Asks the core for a password with the generator's options, puts it in the field and shows it (UK143). */
+  async function generatePassword() {
     if (busy || ended) return;
+    generation += 1;
+    const mine = generation;
     generate.setAttribute("disabled", "");
     showError(null);
     try {
       const made = await generator.generate(await options.load());
-      if (ended) return;
+      if (ended || mine !== generation) return;
       if (made.ok) {
         password.value = made.generated.value;
         reveal(password, passwordShow, true);
@@ -329,22 +411,85 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
         showError(generatorErrorKey(made.reason));
       }
     } catch {
-      if (!ended) showError(generatorErrorKey("unknown"));
+      if (!ended && mine === generation) showError(generatorErrorKey("unknown"));
     } finally {
       // A save that started meanwhile keeps the button off until it is done.
-      if (!busy) generate.removeAttribute("disabled");
+      if (!busy && mine === generation) generate.removeAttribute("disabled");
     }
+  }
+  generate.addEventListener("click", () => void generatePassword());
+
+  // ------------------------------------------------------------ a new item: the type and the one-time code
+
+  totpAdd?.addEventListener("click", () => {
+    if (ended || totpAdd === null) return;
+    totpRow.hidden = false;
+    totpAdd.hidden = true;
+    totp.focus();
   });
+
+  /** Empties the fields of a type, so nothing of it stays behind a switch. @param {"login" | "note" | "card"} kind */
+  function emptyType(kind) {
+    if (kind === "login") {
+      // An ask for a password that is still on its way fills nothing in.
+      generation += 1;
+      generate.removeAttribute("disabled");
+      previewer.cancel();
+      for (const input of [url.input, username.input, password, totp]) input.value = "";
+      reveal(password, passwordShow, false);
+      reveal(totp, totpShow, false);
+      totp.removeAttribute("aria-invalid");
+      mount(totpInfo);
+      if (totpAdd !== null) {
+        totpRow.hidden = true;
+        totpAdd.hidden = false;
+      }
+    } else if (kind === "note") {
+      if (notes !== null) notes.input.value = "";
+    } else {
+      for (const input of cardInputs) input.value = "";
+      if (cardNumber !== null) reveal(cardNumber.input, cardNumber.button, false);
+      if (cardCode !== null) reveal(cardCode.input, cardCode.button, false);
+    }
+  }
+
+  /** Shows the parts of the type that is chosen, and its title. */
+  function showType() {
+    for (const button of typeButtons) button.setAttribute("aria-pressed", String(button.getAttribute("data-type") === type));
+    if (loginPart !== null) loginPart.hidden = type !== "login";
+    if (notePart !== null) notePart.hidden = type !== "note";
+    if (cardPart !== null) cardPart.hidden = type !== "card";
+    // The line about the tab is about the login's values.
+    if (prefillNote !== null) prefillNote.hidden = type !== "login";
+    heading.textContent = t(`edit.new.title.${type}`);
+  }
+
+  /** The type choice: the old type's fields are emptied; a login gets the tab's address and a new password again. @param {"login" | "note" | "card"} next */
+  function choose(next) {
+    if (busy || ended || next === type) return;
+    emptyType(type);
+    type = next;
+    showError(null);
+    showType();
+    if (next === "login") {
+      url.input.value = begin.values.url;
+      void generatePassword();
+    }
+  }
+  for (const button of typeButtons) button.addEventListener("click", () => choose(/** @type {"login" | "note" | "card"} */ (button.getAttribute("data-type"))));
 
   // ------------------------------------------------------------ save, cancel, delete
 
   /** Empties every field and ends the preview; nothing typed stays in the form. */
   function wipe() {
     ended = true;
+    generation += 1;
     previewer.cancel();
-    for (const input of [name.input, email.input, username.input, password, totp, url.input, notes?.input]) if (input) input.value = "";
+    for (const input of [name.input, email.input, username.input, password, totp, url.input, notes?.input, ...cardInputs]) if (input) input.value = "";
     reveal(password, passwordShow, false);
     reveal(totp, totpShow, false);
+    if (cardNumber !== null) reveal(cardNumber.input, cardNumber.button, false);
+    if (cardCode !== null) reveal(cardCode.input, cardCode.button, false);
     mount(totpInfo);
     removeTotp = false;
     showError(null);
@@ -368,7 +513,7 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
   /** @param {boolean} on */
   function setBusy(on) {
     busy = on;
-    for (const button of [save, trash, generate]) {
+    for (const button of [save, trash, generate, ...typeButtons]) {
       if (button === null) continue;
       if (on) button.setAttribute("disabled", "");
       else button.removeAttribute("disabled");
@@ -441,6 +586,9 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
     }
     showError(errorKey(reply?.reason));
   });
+
+  // A new login gets its password at once, as the sketch shows it (UK138).
+  if (isNew && type === "login") void generatePassword();
 
   return {
     root,

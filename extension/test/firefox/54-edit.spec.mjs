@@ -2,7 +2,8 @@
 // the style sheet in the popup's own frame (380 wide and 600 high, the header, the bottom bar and the foot), where the form
 // fits without the page scrolling, keeps Cancel and Save at the top and "Move to trash" at the bottom in sight, and scrolls its
 // fields in between; the order a person reaches the controls in with Tab, which follows the sketch; and a real Enter, which
-// saves and never deletes.
+// saves and never deletes. The form for a new item fits with each of its three types, and the line after "Move to trash"
+// sits over the list inside the popup with "Undo" in sight.
 //
 // The form runs here on the test build's canned page (pages/test-only/itemFormPage.html), which answers the form's requests
 // itself, with no vault, sync engine or core, and shows the types and the key names of what it was sent in `data-calls` on the
@@ -171,6 +172,86 @@ describe("edit_form", () => {
         await session.type(await one(session, '[data-role="edit-notes"]'), ENTER);
         await new Promise((resolve) => setTimeout(resolve, 300));
         assert.deepEqual((await sent(session)).calls, [], `${channel}: Enter in the notes sends nothing`);
+      } finally {
+        await session.quit();
+      }
+    }
+  });
+
+  test("the_new_item_form_and_the_trash_line_fit_the_popup", async () => {
+    for (const channel of channels()) {
+      const session = await launch({ channel });
+      try {
+        await session.waitFor(() => session.addonInfo(TEST_ADDON_ID), 30_000, "the add-on");
+        await session.setWindowSize(900, 900);
+        for (const theme of /** @type {const} */ (["dark", "light"])) {
+          await open(session, "new", theme);
+          for (const type of ["login", "note", "card"]) {
+            await session.click(await one(session, `[data-role="edit-type-${type}"]`));
+            const shape = await layout(session);
+            const types = await session.content(() => {
+              const r = /** @type {Element} */ (document.querySelector('[data-role="edit-type"]')).getBoundingClientRect();
+              return { top: Math.round(r.top), bottom: Math.round(r.bottom) };
+            });
+            assert.deepEqual(shape.body, POPUP, `${channel} new ${type}: the popup's frame`);
+            assert.equal(shape.pageScrolls, false, `${channel} new ${type}: the page itself does not scroll`);
+            assert.equal(shape.sideways, false, `${channel} new ${type}: nothing is wider than the popup`);
+            assert.ok(shape.widest <= POPUP.width, `${channel} new ${type}: nothing sticks out (${shape.widest} of ${POPUP.width})`);
+            for (const part of /** @type {const} */ (["cancel", "save"])) {
+              const b = shape[part];
+              assert.ok(b !== null && b.top >= 0 && b.bottom <= types.top, `${channel} new ${type}: ${part} at the top (${JSON.stringify(b)})`);
+            }
+            assert.ok(types.bottom <= shape.scroller.top, `${channel} new ${type}: the type choice above the fields`);
+            assert.equal(shape.trash, null, `${channel} new ${type}: nothing to delete`);
+            assert.ok(shape.tabs !== null && shape.scroller.bottom <= shape.tabs.top, `${channel} new ${type}: the fields end above the bottom bar`);
+            await session.screenshot(join(shotsDir(channel), `u6-new-${type}-${theme}.png`));
+          }
+        }
+        // A real Enter in the name of a new login saves it, with what the tab and the generator gave, and no reference.
+        await open(session, "new");
+        await session.type(await one(session, '[data-role="edit-name"]'), `x${ENTER}`);
+        await session.waitFor(async () => (await sent(session)).done === "saved", 10_000, "the save");
+        const { calls } = await sent(session);
+        assert.deepEqual(calls.map((/** @type {any} */ c) => c.type), ["generate", "item_save"], channel);
+        assert.deepEqual(calls[1].keys, ["name", "password", "type", "url"], `${channel}: a new login, no edit reference`);
+
+        // The line after "Move to trash": over the list, inside the popup, above the bottom bar, with "Undo" in sight.
+        for (const theme of /** @type {const} */ (["dark", "light"])) {
+          await open(session, "trash", theme);
+          const line = await session.content(() => {
+            const box = (/** @type {string} */ role) => {
+              const node = document.querySelector(`[data-role="${role}"]`);
+              if (!node) return null;
+              const r = node.getBoundingClientRect();
+              return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: Math.round(r.left), right: Math.round(r.right) };
+            };
+            const root = document.documentElement;
+            return {
+              line: box("trash-line"),
+              undo: box("trash-undo"),
+              passkey: box("trash-passkey"),
+              tabs: box("tabs"),
+              pageScrolls: root.scrollHeight > root.clientHeight + 1,
+              sideways: root.scrollWidth > root.clientWidth,
+            };
+          });
+          assert.ok(line.line !== null && line.line.left >= 0 && line.line.right <= POPUP.width && line.line.top >= 0, `${channel} trash: the line is inside the popup (${JSON.stringify(line.line)})`);
+          assert.ok(line.tabs !== null && line.line.bottom <= line.tabs.top, `${channel} trash: above the bottom bar`);
+          assert.ok(line.undo !== null && line.undo.right <= line.line.right && line.undo.left >= line.line.left, `${channel} trash: "Undo" in the line`);
+          assert.ok(line.passkey !== null, `${channel} trash: the passkey line`);
+          assert.deepEqual([line.pageScrolls, line.sideways], [false, false], `${channel} trash: the page does not scroll`);
+          await session.screenshot(join(shotsDir(channel), `u6-trash-line-${theme}.png`));
+        }
+        // "Undo" without a network says where the item is, in the line, which stays in the popup.
+        await session.click(await one(session, '[data-role="trash-undo"]'));
+        await session.waitFor(() => session.content(() => !(document.querySelector('[data-role="trash-status"]')?.hasAttribute("hidden") ?? true)), 10_000, "the answer of Undo");
+        const after = await session.content(() => {
+          const r = /** @type {Element} */ (document.querySelector('[data-role="trash-line"]')).getBoundingClientRect();
+          const tabs = /** @type {Element} */ (document.querySelector('[data-role="tabs"]')).getBoundingClientRect();
+          return { top: Math.round(r.top), bottom: Math.round(r.bottom), tabs: Math.round(tabs.top), undo: document.querySelector('[data-role="trash-undo"]') !== null };
+        });
+        assert.ok(after.top >= 0 && after.bottom <= after.tabs, `${channel} trash: the longer line still fits (${JSON.stringify(after)})`);
+        assert.equal(after.undo, false, `${channel}: the spent Undo is gone`);
       } finally {
         await session.quit();
       }

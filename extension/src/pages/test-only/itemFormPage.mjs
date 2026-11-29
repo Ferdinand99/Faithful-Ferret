@@ -7,12 +7,14 @@
 // Scenarios: edit (a login with a password, a one-time code, a passkey and notes), plain (nothing stored but the name),
 // long (a long name, long notes and a passkey: the form scrolls), changed (Save answers `item_changed`), rewritten (stored
 // values a field cannot show as they are: CR LF notes, line breaks in the name, user name and address, a space after the
-// e-mail; a save's record says whether the name went up as stored).
+// e-mail; a save's record says whether the name went up as stored), new (a new item filled in from a tab, with the type
+// choice), trash (the list's place with the line after "Move to trash", for an item with a passkey and a long name).
 import { el, mount } from "../../shared/dom.mjs";
 import { readOptions } from "../generatorView.mjs";
 import { createItemForm } from "../itemForm.mjs";
 import { loadTexts, translateStatic } from "../page.mjs";
 import { createPopupTabs } from "../popupTabs.mjs";
+import { createTrashToast } from "../trashToast.mjs";
 
 /** @param {Record<string, unknown>} over */
 const login = (over) => ({
@@ -41,6 +43,9 @@ const SCENARIOS = {
   }),
   changed: login({}),
   rewritten: login({ name: "Example\nline", email: "anna@example.com ", username: "an\rna", url: "https://login.example.com\n", notes: "a\r\nb\rc" }),
+  // What `item_new_prefill` answers for a tab on a web page.
+  new: { ok: true, name: "example.com", url: "https://www.example.com", host: "www.example.com" },
+  trash: login({ name: `Example ${"with a very long name ".repeat(4)}` }),
 };
 
 async function main() {
@@ -64,6 +69,7 @@ async function main() {
     publish();
     if (type === "item_save") return scenario === "changed" ? { ok: false, reason: "item_changed" } : { ok: true, pending: true };
     if (type === "item_delete") return { ok: true, undo_id: "u".repeat(32), pending: true, has_passkey: false };
+    if (type === "item_undo") return { ok: false, reason: "undo_offline" };
     if (type === "totp_preview") {
       return { ok: true, issuer: "Example", label: "anna@example.com", digits: 6, period: 30, algorithm: "SHA1", code: "482913", seconds_left: 21, own_host: false };
     }
@@ -78,7 +84,7 @@ async function main() {
   const form = createItemForm({
     texts,
     ui: { request },
-    mode: "edit",
+    mode: scenario === "new" ? "new" : "edit",
     start: SCENARIOS[scenario],
     options: { load: async () => readOptions(null) },
     serverHost: "vault.example.com",
@@ -87,9 +93,15 @@ async function main() {
     onDeleted: end("deleted"),
     onReopen: end("reopened"),
   });
-  // The frame of the open vault in the popup: the vault's part holds the list, here with the form in its place.
-  const list = el("div", { class: "ff-list", "data-role": "list", "data-editing": "1" }, form.root);
-  const vault = el("div", { class: "ff-vault", "data-role": "vault" }, list);
+  // The frame of the open vault in the popup: the vault's part holds the list, here with the form in its place, or (trash)
+  // a few rows with the line after a deletion over them.
+  const trash = scenario === "trash" ? createTrashToast({ texts, ui: { request }, onUndone: end("undone") }) : null;
+  const rows = ["Mail", "Bank", "Shop", "Forum", "News"].map((row) => el("div", { class: "ff-row", "data-role": "item-row" }, el("span", { class: "ff-row-text" }, el("span", { class: "ff-row-name" }, row))));
+  const list = trash === null
+    ? el("div", { class: "ff-list", "data-role": "list", "data-editing": "1" }, form.root)
+    : el("div", { class: "ff-list", "data-role": "list" }, ...rows);
+  const vault = el("div", { class: "ff-vault", "data-role": "vault" }, list, trash?.root ?? null);
+  trash?.show({ name: String(SCENARIOS.trash.name), undoId: "u".repeat(32), hasPasskey: true });
   const tabs = createPopupTabs({ texts, vault, makeGenerator: () => null, makeSettings: () => null });
   mount(
     root,
