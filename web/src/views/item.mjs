@@ -25,7 +25,7 @@ import { secretClipboardFor } from "../secretClipboard.mjs";
 import { askConfirm, canChange, describeError, formatMoment, listenWhileShown, markBadges } from "./common.mjs";
 import { MAX_FOLDER_CHIPS, favouriteDraft, folderLabels, groupFields, historyEntries, passkeyOf, tileLetter, tileType } from "./itemModel.mjs";
 import { focusNode, popMenu, within } from "./popMenu.mjs";
-import { groupCode } from "./totpModel.mjs";
+import { groupCode } from "../items/totpModel.mjs";
 import { codeTicker, realClock } from "./totpTicker.mjs";
 
 /** What a hidden value looks like. */

@@ -49,14 +49,16 @@ function assertNothingRevealed(asked) {
 // ---------------------------------------------------------------- save
 
 test("save_makes_a_login_with_the_web_vault_field_ids_and_labels_and_the_origin_as_url_with_host_match", async () => {
-  // The web vault's own labels, ids and kinds (edit.mjs and its catalogs).
+  // The web vault's own labels, ids and kinds (edit.mjs, the draft rules it uses in items/draft.mjs, and its catalogs).
   for (const lang of ["en", "nb"]) {
     const catalog = JSON.parse(readFileSync(join(webDir, "src", "locales", lang, "vault.json"), "utf8"));
     assert.deepEqual(FIELD_LABELS[/** @type {"en" | "nb"} */ (lang)], { username: catalog["vault.edit.username"], password: catalog["vault.edit.password"] }, lang);
   }
   const edit = readFileSync(join(webDir, "src", "views", "edit.mjs"), "utf8");
-  assert.match(edit, /set\("username", t\("vault\.edit\.username"\), "text",/);
-  assert.match(edit, /set\("password", t\("vault\.edit\.password"\), "password",/);
+  assert.match(edit, /\{ username: t\("vault\.edit\.username"\), password: t\("vault\.edit\.password"\) \}/);
+  const draftRules = readFileSync(join(webDir, "src", "items", "draft.mjs"), "utf8");
+  assert.match(draftRules, /shown\("username", "text",/);
+  assert.match(draftRules, /writeOnly\("password", "password",/);
 
   const w = writerOver([]);
   const page = capture({ frameUrl: "https://www.example.org/account/login?next=/x#top", origin: "https://www.example.org" });
