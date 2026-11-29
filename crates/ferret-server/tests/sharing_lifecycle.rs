@@ -405,12 +405,36 @@ async fn disabling_either_side_keeps_the_shares() {
     enable(&app, &by, &alice).await;
     sign_in_again(&app, &mut alice).await;
 
-    // The recipient is disabled: the share stands, and is hers again once
-    // she is enabled.
+    // The recipient is disabled: the share stands, but she reads nothing,
+    // by her old session, her device's token or a session made after the
+    // disable; it is hers again once she is enabled.
     disable(&app, &by, &bob).await;
     assert_eq!(dump_table(&app, "ferret_shares").await, shares);
     assert_eq!(dump_table(&app, "ferret_shared_rows").await, rows);
     assert_eq!(ids_of(&outgoing(&app, &alice).await), [hex(share_id(1))]);
+    // A session is `unauthorized`; the device's token was revoked with it.
+    let refused = |res: Res| assert_eq!(res.status, StatusCode::UNAUTHORIZED, "{}", res.text());
+    for pass in 0..2 {
+        if pass == 1 {
+            sign_in_again(&app, &mut bob).await;
+        }
+        for by in [By::Session, By::Device] {
+            refused(send(&app, &bob.m, by, Method::GET, INBOX, None).await);
+            refused(
+                send(
+                    &app,
+                    &bob.m,
+                    by,
+                    Method::GET,
+                    &rows_path(&share_id(1)),
+                    None,
+                )
+                .await,
+            );
+        }
+    }
+    assert_eq!(dump_table(&app, "ferret_shares").await, shares);
+    assert_eq!(dump_table(&app, "ferret_shared_rows").await, rows);
     enable(&app, &by, &bob).await;
     sign_in_again(&app, &mut bob).await;
     assert_eq!(ids_of(&inbox(&app, &bob).await), [hex(share_id(1))]);

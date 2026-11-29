@@ -517,7 +517,8 @@ pub fn backed_up_after(disabled_at: Option<i64>, last_good_backup: Option<i64>) 
 ///
 /// The one action with no event of its own, since the log goes with the
 /// account: after the commit one line goes to the server's log with the
-/// administrator's id, the account's id and the time, never the e-mail.
+/// administrator's id, the account's id, the time and how many accounts its
+/// shares ended for, never an e-mail.
 /// Returns the vaults of the accounts whose shares with it ended, for the
 /// caller to tell (`shared`) after the commit. Renewing the pre-login policy
 /// is the caller's.
@@ -544,10 +545,13 @@ pub fn delete(
         return Err(ActionError::NotFound);
     }
     tx.commit()?;
+    // The deletion's one line, the only trace of the account: ids, the time
+    // and how many accounts its shares ended for, never an e-mail.
     tracing::info!(
         admin = admin,
         user_id = user.user_id,
         at = now,
+        shares_ended_for = wake.len(),
         "an account was deleted"
     );
     Ok(wake)

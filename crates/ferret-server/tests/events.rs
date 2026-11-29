@@ -1463,3 +1463,61 @@ async fn a_stop_and_a_tombstone_wake_the_recipients_with_shared() {
     bobs.quiet(SHORT).await;
     carols.quiet(SHORT).await;
 }
+
+#[tokio::test]
+async fn a_resume_wakes_the_resumed_and_resealed_recipients_and_the_sharer_hears_sync() {
+    use axum::http::Method;
+    use support::sharing::{
+        By, blob, exec, fresh_idem, make_rekey, party, resume_body, resume_path, send, share, write,
+    };
+    use support::sync::item;
+
+    let app = support::device::device_app().await;
+    let alice = party(&app, 1).await;
+    let bob = party(&app, 2).await;
+    let carol = party(&app, 3).await;
+    let dave = party(&app, 4).await;
+    let one = item(1);
+    let first = write(&app, &alice, one, None, "one").await;
+    share(&app, &alice, By::Session, one, &first, &bob, [0x61; 16]).await;
+    share(&app, &alice, By::Session, one, &first, &carol, [0x62; 16]).await;
+    share(&app, &alice, By::Session, one, &first, &dave, [0x63; 16]).await;
+    exec(
+        &app,
+        "UPDATE ferret_shares SET paused_at = 5 WHERE share_id IN (?1, ?2)",
+        vec![blob(&[0x61; 16]), blob(&[0x63; 16])],
+    )
+    .await;
+    let mut alices = device_stream(&app, &alice).await;
+    let mut bobs = device_stream(&app, &bob).await;
+    let mut carols = device_stream(&app, &carol).await;
+    let mut daves = device_stream(&app, &dave).await;
+
+    // Bob's share is resumed with Carol's active one sealed again: both hear
+    // `shared`, the sharer's own stream hears `sync` of the write, and Dave,
+    // whose share stays paused, hears nothing.
+    let rekey = make_rekey(
+        &alice,
+        one,
+        &first,
+        &[(&bob, [0x61; 16]), (&carol, [0x62; 16])],
+    );
+    let res = send(
+        &app,
+        &alice.m,
+        By::Session,
+        Method::POST,
+        &resume_path(&[0x61; 16]),
+        Some(&resume_body(one, &rekey, 1, fresh_idem())),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    let seq = res.json()["seq"].clone();
+    assert_eq!(bobs.event("shared", SECOND).await, json!({}));
+    assert_eq!(carols.event("shared", SECOND).await, json!({}));
+    assert_eq!(alices.event("sync", SECOND).await["seq"], seq);
+    daves.quiet(SHORT).await;
+    bobs.quiet(SHORT).await;
+    carols.quiet(SHORT).await;
+    alices.quiet(SHORT).await;
+}

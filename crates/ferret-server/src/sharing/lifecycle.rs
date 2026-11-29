@@ -90,7 +90,9 @@ pub fn counts_for(conn: &Connection, user_id: i64) -> rusqlite::Result<ShareCoun
 /// other account that shared with it or received from it gets `shares_ended`
 /// by `by` in its log, once. Returns the vaults of those accounts, to be told
 /// (`shared`) after the commit: a recipient drops the items at once, and a
-/// sharer's client sees `rekey_due` and re-keys.
+/// sharer's client sees `rekey_due` and re-keys. It writes no line to the
+/// server's log: the deletion's one line (`accounts::actions::delete`) says
+/// how many accounts this was.
 ///
 /// Spec: Fase 1 § 8.9 (re-key after "the deletion of a recipient's
 /// account"), § 11 ("Deletion").
@@ -103,18 +105,10 @@ pub(crate) fn end_for_deleted(
     let Some(account) = account_of(tx, user_id)? else {
         return Ok(Vec::new());
     };
-    let due = store::mark_received_due(tx, &account)?;
+    store::mark_received_due(tx, &account)?;
     let others = store::counterparts_of(tx, &account)?;
     for (other, _) in &others {
         log::record(tx, *other, EventKind::SharesEnded, by, now)?;
-    }
-    if !others.is_empty() {
-        tracing::info!(
-            user_id,
-            counterparts = others.len(),
-            rekey_due = due,
-            "the shares of a deleted account end"
-        );
     }
     Ok(others.into_iter().map(|(_, vault)| vault).collect())
 }

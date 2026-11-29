@@ -131,14 +131,36 @@ struct Row {
     share_counts: Option<String>,
 }
 
+/// `n` of something in the request's language: the `one` form for 1, else
+/// the `many` form with `{count}` (0 too), as the web vault counts.
+fn counted(n: u32, one: &'static str, many: &'static str) -> String {
+    if n == 1 {
+        i18n::t(one).to_string()
+    } else {
+        i18n::tf(many, &[("count", &n.to_string())])
+    }
+}
+
 /// The sentence of the deletion step about an account's shares.
 fn share_counts_text(counts: ShareCounts) -> String {
+    const ITEMS: (&str, &str) = (
+        "accounts.delete_shares_items_one",
+        "accounts.delete_shares_items_many",
+    );
+    let items = |n| counted(n, ITEMS.0, ITEMS.1);
     i18n::tf(
         "accounts.delete_shares",
         &[
-            ("items", &counts.items_out.to_string()),
-            ("people", &counts.people_out.to_string()),
-            ("received", &counts.items_in.to_string()),
+            ("items", &items(counts.items_out)),
+            (
+                "people",
+                &counted(
+                    counts.people_out,
+                    "accounts.delete_shares_people_one",
+                    "accounts.delete_shares_people_many",
+                ),
+            ),
+            ("received", &items(counts.items_in)),
         ],
     )
 }
@@ -316,8 +338,9 @@ async fn render(
                         actions::disabled_at(conn, row.user_id)?,
                         last_good,
                     );
-                // Only a disabled account has the step of the deletion.
-                let counts = if row.active {
+                // Only a disabled account that may be acted on has the step
+                // of the deletion.
+                let counts = if row.active || row.is_self || row.is_admin {
                     None
                 } else {
                     Some(lifecycle::counts_for(conn, row.user_id)?)
