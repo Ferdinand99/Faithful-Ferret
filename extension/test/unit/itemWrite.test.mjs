@@ -492,6 +492,33 @@ test("an_item_with_a_value_over_the_limits_is_not_editable_and_never_clipped", a
   assert.equal((await hidden.writer.open(idOf(1))).editable, true);
 });
 
+test("the_limits_count_utf16_units_as_the_schema_does", async () => {
+  // A character outside the Basic Multilingual Plane is two UTF-16 units and one code point. The schema of the UI port
+  // counts units (`string.length`), so the form's limits do too: a value of `limit / 2 + 1` such characters is over the
+  // limit although it has fewer code points than the limit, and is refused for every field the form shows, never clipped.
+  const wide = (/** @type {number} */ units) => "\u{1F600}".repeat(Math.ceil(units / 2));
+  const cases = /** @type {Array<[string, (n: number) => ReturnType<typeof stored>, number]>} */ ([
+    ["name", (n) => stored(1, { name: wide(n) }), 512],
+    ["username", (n) => stored(1, { fields: [{ id: "username", label: "", kind: "text", value: wide(n) }] }), 512],
+    ["email", (n) => stored(1, { fields: [{ id: "email", label: "", kind: "email", value: wide(n) }] }), 512],
+    ["first address", (n) => stored(1, { urls: [[`https://example.net/${wide(n - 20)}`, "host"]] }), 2048],
+    ["login notes", (n) => stored(1, { body: { notes: wide(n) } }), 16_384],
+    ["note text", (n) => stored(1, { type: "note", body: { notes: wide(n) } }), 16_384],
+    ["card holder", (n) => card(1, { fields: [{ id: "cardholder_name", label: "", kind: "text", value: wide(n) }] }), 64],
+    ["card brand", (n) => card(1, { fields: [{ id: "brand", label: "", kind: "text", value: wide(n) }] }), 64],
+    ["card month", (n) => card(1, { fields: [{ id: "exp_month", label: "", kind: "text", value: wide(n) }] }), 64],
+    ["card year", (n) => card(1, { fields: [{ id: "exp_year", label: "", kind: "text", value: wide(n) }] }), 64],
+  ]);
+  for (const [what, make, limit] of cases) {
+    const w = await writerOver([make(limit + 2)]);
+    const view = await w.writer.open(idOf(1));
+    assert.deepEqual([view.editable, view.editReason], [false, "too_long"], what);
+    assert.equal(JSON.stringify(view).includes("\u{1F600}"), false, `${what}: nothing of it comes down`);
+    const fits = await writerOver([make(limit)]);
+    assert.equal((await fits.writer.open(idOf(1))).editable, true, `${what} at the limit`);
+  }
+});
+
 // ---------------------------------------------------------------- save an item
 
 test("an_edit_that_changes_only_the_email_sends_every_other_field_by_id", async () => {

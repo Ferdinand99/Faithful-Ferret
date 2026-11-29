@@ -89,10 +89,19 @@ const codeOf = (error) => {
   return LOCKED.includes(code) ? "vault_locked" : code;
 };
 
-/** @param {unknown} s @param {number} max @returns {string} */
+/** A string, or "" for anything else. @param {unknown} s @returns {string} */
+const text = (s) => (typeof s === "string" ? s : "");
+
+/**
+ * A fact to read (an issuer, a label, a host), shortened to `max` UTF-16 units as the schema of the UI port counts them,
+ * never in the middle of a character. Only for what is shown and never written back: a value of the form is never clipped.
+ * @param {unknown} s @param {number} max @returns {string}
+ */
 const clip = (s, max) => {
-  const chars = [...(typeof s === "string" ? s : "")];
-  return chars.length > max ? chars.slice(0, max).join("") : chars.join("");
+  const t = text(s);
+  if (t.length <= max) return t;
+  const last = t.charCodeAt(max - 1);
+  return t.slice(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max);
 };
 
 /** @param {unknown} n @param {number} min @param {number} max @returns {n is number} */
@@ -229,25 +238,36 @@ export function createEditFlow({
       return { ok: true, type, editable: false, edit_reason: reason };
     }
     if (!between(view.rev, 1, Number.MAX_SAFE_INTEGER)) return { ok: false, reason: "internal" };
+    // What the form shows, each with its limit. A value over it is never clipped: the form would send it back clipped,
+    // and an untouched name would overwrite the stored one. The item is `too_long` instead (the writer says the same, and
+    // this holds for whatever a writer gives), counted in UTF-16 units as the schema of the port counts them.
+    /** @type {Array<[string, string, number]>} */
+    const shown = [["name", text(view.name), EDIT_LIMITS.name]];
+    if (type === "login") {
+      shown.push(["username", text(view.username), EDIT_LIMITS.username], ["email", text(view.email), EDIT_LIMITS.email], ["url", text(view.url), EDIT_LIMITS.url]);
+    }
+    // A note's text and a login's notes (the writer read them for this click on "Edit"); a card has none in its form.
+    if ((type === "login" || type === "note") && typeof view.notes === "string") shown.push(["notes", view.notes, EDIT_LIMITS.notes]);
+    if (type === "card") {
+      const card = view.card ?? {};
+      shown.push(
+        ["card_holder", text(card.cardholder_name), EDIT_LIMITS.card],
+        ["card_brand", text(card.brand), EDIT_LIMITS.card],
+        ["card_exp_month", text(card.exp_month), EDIT_LIMITS.card],
+        ["card_exp_year", text(card.exp_year), EDIT_LIMITS.card],
+      );
+    }
+    if (shown.some(([, value, max]) => value.length > max)) return { ok: true, type, editable: false, edit_reason: "too_long" };
     const editId = keep(editIds, { session: own, itemId: entry.itemId, rev: view.rev, type, expiresAt: now() + EDIT_ID_TTL_MS });
     /** @type {Record<string, unknown>} */
-    const reply = { ok: true, edit_id: editId, type, name: clip(view.name, EDIT_LIMITS.name), editable: true };
+    const reply = { ok: true, edit_id: editId, type, editable: true };
+    for (const [key, value] of shown) reply[key] = value;
     if (type === "login") {
-      reply.username = clip(view.username, EDIT_LIMITS.username);
-      reply.email = clip(view.email, EDIT_LIMITS.email);
-      reply.url = clip(view.url, EDIT_LIMITS.url);
       reply.has_password = view.hasPassword === true;
       reply.has_totp = view.hasTotp === true;
       if (isText(view.passkeySite, 300) && view.passkeySite !== "") reply.passkey_site = view.passkeySite;
     }
-    // A note's text and a login's notes (the writer read them for this click on "Edit"); a card has none in its form.
-    if ((type === "login" || type === "note") && typeof view.notes === "string") reply.notes = clip(view.notes, EDIT_LIMITS.notes);
     if (type === "card") {
-      const card = view.card ?? {};
-      reply.card_holder = clip(card.cardholder_name, EDIT_LIMITS.card);
-      reply.card_brand = clip(card.brand, EDIT_LIMITS.card);
-      reply.card_exp_month = clip(card.exp_month, EDIT_LIMITS.card);
-      reply.card_exp_year = clip(card.exp_year, EDIT_LIMITS.card);
       reply.has_card_number = view.hasCardNumber === true;
       reply.has_card_code = view.hasCardCode === true;
     }

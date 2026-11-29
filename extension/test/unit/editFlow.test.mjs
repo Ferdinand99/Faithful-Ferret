@@ -689,6 +689,60 @@ test("item_edit_open_shows_a_note_text_and_card_facts_and_never_a_stored_secret"
   assert.deepEqual([blocked.editable, blocked.edit_reason], [false, "blocked"]);
 });
 
+test("item_edit_open_never_clips_a_value_and_refuses_one_over_its_limit_as_too_long", async () => {
+  // The writer already refuses a stored value over the form's limits. The edit flow holds to the same rule for whatever
+  // its writer gives it, and counts as the schema of the UI port counts (UTF-16 units, not code points): a value that does
+  // not fit is never clipped (an untouched, clipped name would overwrite the stored one), the item is `too_long`, and no
+  // edit reference is made for it.
+  const { load } = await pkg();
+  const gen = await load("background/edit.gen.mjs");
+  const wide = (/** @type {number} */ units) => "\u{1F600}".repeat(Math.ceil(units / 2));
+  /** @type {any} */
+  let view = null;
+  const flow = gen.createEditFlow({
+    refs: { get: () => ({ purpose: "copy", itemId: idOf(1) }), issue: () => "r".repeat(32) },
+    syncHost: { itemWriter: () => ({ open: async () => structuredClone(view) }) },
+    webNavigation: { getAllFrames: async () => [] },
+  });
+  const open = () => flow.ops.item_edit_open.run({}, { session: S1, ref: "a".repeat(32) });
+  const login = { rev: 1, type: "login", name: "x", username: "", email: "", url: "", notes: "", hasPassword: false, hasTotp: false, passkeySite: null, editable: true, editReason: null };
+  const note = { rev: 1, type: "note", name: "x", notes: "", editable: true, editReason: null };
+  const cardView = { rev: 1, type: "card", name: "x", card: { cardholder_name: "", brand: "", exp_month: "", exp_year: "" }, hasCardNumber: true, hasCardCode: true, editable: true, editReason: null };
+  const cases = /** @type {Array<[string, any, (v: any, s: string) => void, string, number]>} */ ([
+    ["name", login, (v, s) => (v.name = s), "name", 512],
+    ["username", login, (v, s) => (v.username = s), "username", 512],
+    ["email", login, (v, s) => (v.email = s), "email", 512],
+    ["url", login, (v, s) => (v.url = s), "url", 2048],
+    ["login notes", login, (v, s) => (v.notes = s), "notes", 16_384],
+    ["note text", note, (v, s) => (v.notes = s), "notes", 16_384],
+    ["card holder", cardView, (v, s) => (v.card.cardholder_name = s), "card_holder", 64],
+    ["card brand", cardView, (v, s) => (v.card.brand = s), "card_brand", 64],
+    ["card month", cardView, (v, s) => (v.card.exp_month = s), "card_exp_month", 64],
+    ["card year", cardView, (v, s) => (v.card.exp_year = s), "card_exp_year", 64],
+  ]);
+  for (const [what, base, set, key, limit] of cases) {
+    for (const long of ["y".repeat(limit + 1), wide(limit + 2)]) {
+      view = structuredClone(base);
+      set(view, long);
+      const reply = /** @type {any} */ (await open());
+      assert.deepEqual(reply, { ok: true, type: base.type, editable: false, edit_reason: "too_long" }, `${what} (${long.length} units)`);
+    }
+    // At the limit, in units, the value comes down whole, and the answer passes the schema of the port.
+    view = structuredClone(base);
+    set(view, wide(limit));
+    const reply = /** @type {any} */ (await open());
+    assert.equal(reply.editable, true, what);
+    assert.equal(reply[key], wide(limit), `${what}: not clipped`);
+    assert.doesNotThrow(() => encode("item_edit_open", reply, { id: "ui1", reply: true }), what);
+  }
+  // Through the real writer and the port as well: over-long notes are refused, and nothing of them comes down.
+  const w = await editWorld({ items: [stored(1, { body: { notes: wide(16_386) } })] });
+  await w.open();
+  const page = w.popup();
+  const { handles } = /** @type {any} */ (await page.request("search", { query: "" }));
+  assert.deepEqual(await page.request("item_edit_open", { ref: handles[0].ref }), { ok: true, type: "login", editable: false, edit_reason: "too_long" });
+});
+
 // ---------------------------------------------------------------- Undo
 
 test("undo_takes_only_an_undo_id_of_this_session", async () => {
@@ -755,6 +809,23 @@ test("preview_returns_the_facts_and_the_code_and_never_the_secret", async () => 
   const shown = /** @type {any} */ (await page.request("totp_preview", { totp_secret: TYPED_SECRET, name: "My bank" }));
   assert.deepEqual([shown.ok, shown.code, shown.label], [true, "246810", "My bank"]);
   assert.equal(holds(page.received(), TYPED_SECRET), false);
+});
+
+test("preview_shortens_a_long_label_to_whole_characters_within_the_schema", async () => {
+  // The label and the issuer are facts to read, not values to write back, so a long one is shortened: by UTF-16 units as
+  // the schema counts them, and never in the middle of a character.
+  const w = await editWorld();
+  await w.open();
+  const wide = (/** @type {number} */ units) => "\u{1F600}".repeat(Math.ceil(units / 2));
+  const reply = await preview(w, `otpauth://totp/${wide(600)}?secret=${TYPED_SECRET}`);
+  assert.equal(reply.ok, true);
+  assert.equal(reply.label, wide(512));
+  const odd = await preview(w, `otpauth://totp/a${wide(600)}?secret=${TYPED_SECRET}`);
+  assert.equal(odd.label, `a${wide(510)}`, "the pair that would be cut in two is left out");
+  const page = w.popup();
+  w.clock.advance(1000);
+  const shown = /** @type {any} */ (await page.request("totp_preview", { totp_secret: `otpauth://totp/${wide(600)}?secret=${TYPED_SECRET}`, name: "x" }));
+  assert.deepEqual([shown.ok, shown.label], [true, wide(512)]);
 });
 
 test("preview_refuses_hotp_steam_and_oversized_input_with_one_reason", async () => {
