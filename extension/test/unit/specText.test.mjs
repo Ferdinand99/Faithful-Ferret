@@ -570,7 +570,7 @@ test("the_editing_in_the_extension_rules_are_in_the_spec", () => {
   const messages = section10Item(1);
   for (const rule of [
     "`item_save` (`password`, `totp_secret`, `card_number`, `card_code`) and `totp_preview` (`totp_secret`)",
-    "The new values that go down to an extension page are the code of the preview and, for an item opened for editing, a note's text, a login's notes and a card's holder, brand and expiry.",
+    "The new values that go down to an extension page are the code of the preview and, in the reply of `item_edit_open` only, a note's text, a login's notes and a card's holder, brand and expiry.",
     "No reply to an extension page ever carries a stored password, TOTP secret, card number, security code or other hidden field, and `card_number` and `card_code` are forbidden key names in every other message.",
   ]) assert.ok(messages.includes(rule), rule);
 
@@ -578,16 +578,19 @@ test("the_editing_in_the_extension_rules_are_in_the_spec", () => {
   const editing = section10Item(11);
   for (const rule of [
     "11. **Editing items in the extension** *(2026-11-28)*.",
-    "Only a top-level page of the extension (item 7), and only on a click in Ferret's own form",
-    "A login: its name, e-mail (`email`), user name (`username`), password, first website, one-time code and notes. A note: its name and text. A card: its name, holder, brand, expiry month and year, number and security code.",
+    "Only a top-level page of the extension (item 7), in a page session of its own (the UI port it opened to the background)",
+    "A new item carries no reference: the background accepts it only from a top-level page of the extension in a page session of its own, with the vault open, and it can only create an item, never change or delete one.",
+    "A login: its name, e-mail (`email`), user name (`username`), password, first address, one-time code and notes. A note: its name and text. A card: its name, holder, brand, expiry month and year, number and security code.",
     'An identity or an item of another type shows "Edit this in the web vault" (`web_only`).',
-    "is not editable either (`too_long`): a value is never clipped and written back.",
+    "An item is not editable either (`too_long`) when any field the form would show is stored over its limit below: the name, the e-mail, the user name, the first address, a note's text, a login's notes, or a card's holder, brand or expiry. A value is never clipped and written back.",
+    "A note's text and a login's notes are a revealed field, as in the web vault: the background reads them (`reveal_item_notes`) only for the reply of `item_edit_open`, after the click on Edit",
     'The password field starts empty with the hint "Unchanged", and an empty field keeps the stored password',
     "A card's number and security code work the same way.",
     "a name, an e-mail and a user name at most 512 characters each, a password 1 024, an address 2 048, a one-time code 2 048, a note 16 384 and a card field 64",
     "None of them is written to `storage.*`, IndexedDB, a log, the console or a URL.",
     "answers with an `edit_id` bound to the popup session, the item and the revision it was opened at. It lives 15 minutes",
-    "the answer is `item_changed`, nothing is written, the `edit_id` dies, what was typed is wiped",
+    "If this device already holds a newer revision or a tombstone of the item, the answer is `item_changed`: nothing is written, the `edit_id` dies, what was typed is wiped",
+    "A change made elsewhere that this device has not seen yet passes that check: the save goes into the outbox with the old `base_rev`, the server refuses it with `409`, and it comes back as a conflict in the conflict card (§ 8.5). Nothing is overwritten either way.",
     "The extension never sends `folders`, so the folders stay",
     "unknown keys stay as the item has them (§ 5.2)",
     "the background reads the address of the open tab's top frame itself, as it does for filling (`webNavigation`), never from the popup",
@@ -617,10 +620,13 @@ test("the_editing_in_the_extension_rules_are_in_the_spec", () => {
   for (const rule of [
     "**Editing in the extension** *(known limits, written down 2026-11-28)*",
     '**"Undo" does not work without a network.**',
+    "An Undo that has not restored the item yet also ends when the popup closes or the vault locks",
     "**A draft in the popup is lost when the popup closes**",
     "**The stored password is not shown in the form**, nor a card's stored number or security code",
     "are still edited in the web vault, and so is an item with a stored value over the form's limits (`too_long`)",
   ]) assert.ok(limits.includes(rule), rule);
-  // Notes and cards are no longer web-vault-only for editing.
+  // Notes and cards are no longer web-vault-only for editing, and a change not yet seen here is a conflict, not item_changed.
+  assert.equal(spec.includes("so a change made elsewhere gives `item_changed`"), false);
+  assert.equal(spec.includes("if another device changed or deleted the item in the meantime, the answer is `item_changed`"), false);
   assert.equal(spec.includes("existing notes and cards are edited in the web vault"), false);
 });
