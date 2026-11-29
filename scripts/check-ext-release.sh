@@ -6,8 +6,8 @@
 # required too, with its window page and its PIN store, and no file other than
 # the PIN store may name its database except to delete it; the `passkeys` feature
 # is required too, with every file of it except the test-only chooser page, which a release
-# leaves out like any test-only file; the `edit` feature is refused until its gate: no file of
-# it, and its generated modules only as the build writes them with the feature off), and a manifest.json
+# leaves out like any test-only file; the `edit` feature is required too, with every file of it
+# except the test-only stand-in of its form), and a manifest.json
 # with only the release keys and the
 # permissions of manifest/permissions.allow.json (no content script, no
 # web-accessible resource, no externally_connectable). Takes .xpi files or

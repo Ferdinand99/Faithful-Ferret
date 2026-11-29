@@ -85,6 +85,11 @@ export const WITHOUT_SHARED_IMPORTS = Object.freeze({
   "src/pages/passkeyChooser.mjs": "export {};\n",
   "src/pages/passkeyVerify.mjs": "export {};\n",
   "src/pages/popupPasskeys.mjs": "export {};\n",
+  // The `edit` feature, which a release has on since its gate.
+  "src/background/editFlow.mjs": "export {};\n",
+  "src/background/itemWrite.mjs": "export {};\n",
+  "src/pages/itemForm.mjs": "export {};\n",
+  "src/pages/trashToast.mjs": "export {};\n",
 });
 
 /**

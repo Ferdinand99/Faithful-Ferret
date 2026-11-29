@@ -10,9 +10,8 @@
 // none); without it a variant has its own default (DEFAULT_FEATURES). The
 // features are `save` (saving and updating passwords from the extension and the
 // password generator), `unlock` (PIN and passkey unlock) and `passkeys` (Ferret as a
-// passkey provider on web pages), all on in a release and in the test variant, and
-// `edit` (editing, making and deleting items in the popup), on in the test variant
-// only until its gate; `edit` needs `save`. The
+// passkey provider on web pages) and `edit` (editing, making and deleting items in
+// the popup), all on in a release and in the test variant; `edit` needs `save`. The
 // build writes shared/features.mjs with the result, and the release check
 // refuses a release package with a feature on that a release does not have
 // (RELEASE_FEATURES), with a feature off that it must have, without that file, or
@@ -107,22 +106,22 @@ export const TEST_ID = "ferret-test@hedgerow.tools";
  * removal of a script registration that a build with it on may have left (background/passkeyCleanup.mjs, which names the
  * script ids for that and nothing else).
  * `edit`: editing an item, making a new one and moving one to the trash from the popup (the handlers, the writer, the edit
- * form, the line with "Undo"). The test variant has it on; a release has it off until the gate of the feature, and the
- * release check refuses a release package with it on. A package with it off holds no file of the feature (EDIT_FILES), no
- * handler that serves one of its message types (a handler that stays refuses with `not_available`) and none of its controls
- * (`data-feature="edit"`). It needs `save`: its form generates passwords with the generator of that feature, and a build that
+ * form, the line with "Undo"). A release has it on (since the gate of the feature), and so has the test variant; a test
+ * build can turn it off (`--features save,unlock,passkeys`) to prove that "off" leaves no path of it. A package with it off
+ * holds no file of the feature (EDIT_FILES), no handler that serves one of its message types (a handler that stays
+ * refuses with `not_available`) and none of its controls (`data-feature="edit"`). It needs `save`: its form generates passwords with the generator of that feature, and a build that
  * names `edit` without `save` is refused (FEATURE_NEEDS).
  */
 export const FEATURES = Object.freeze(["save", "unlock", "passkeys", "edit"]);
 /** The features each variant has on when --features does not say. */
 export const DEFAULT_FEATURES = Object.freeze({
-  release: Object.freeze(["save", "unlock", "passkeys"]),
+  release: Object.freeze(["save", "unlock", "passkeys", "edit"]),
   test: Object.freeze(["save", "unlock", "passkeys", "edit"]),
 });
 /** Each feature that needs another one, with the feature it needs: a build that names it without that one is refused. */
 export const FEATURE_NEEDS = Object.freeze({ edit: "save" });
 /** The features a release package has on, no more and no fewer: the release check refuses any other set. */
-export const RELEASE_FEATURES = Object.freeze(["save", "unlock", "passkeys"]);
+export const RELEASE_FEATURES = Object.freeze(["save", "unlock", "passkeys", "edit"]);
 /** The generated module that tells the code of a package which features are on. */
 export const FEATURES_FILE = "shared/features.mjs";
 /**
@@ -191,8 +190,8 @@ export const PASSKEY_CLEANUP_FILE = "background/passkeyCleanup.mjs";
  * The package files of the `edit` feature: the modules of the background and the pages that only the feature uses (the
  * writer, the edit references, the edit form and its logic, the line with "Undo", and the test-only stand-in of the form),
  * each added here in the change that adds it. A package with `edit` off never holds one (the build leaves them out), and
- * a release has the feature off until its gate, so the release check refuses one in a release. No file that stays in every
- * package may import one of them by name: the build refuses a package with a dangling import. Code that stays in every
+ * a release has the feature on (since its gate), so the release check requires every one but the test-only stand-in. No
+ * file that stays in every package may import one of them by name: the build refuses a package with a dangling import. Code that stays in every
  * package reaches the feature's modules only through the generated `background/edit.gen.mjs` and `pages/edit.gen.mjs`
  * (editGenModule, EDIT_GEN_EXPORTS). The handler of the feature stays in the package and refuses while the feature is off.
  * test/unit/features.test.mjs reads this list, and its guard finds a file of the feature that is missing from it.
@@ -1248,7 +1247,8 @@ export function featureProblems(files) {
     }
   }
   // A release without `edit` reaches none of the feature's modules: a generated module of the feature in it is the one the
-  // build writes with the feature off (every name null, no import).
+  // build writes with the feature off (every name null, no import). This holds only while RELEASE_FEATURES lacks `edit`; with
+  // the feature in a release (since the U6 gate) the features module and the files of the feature are checked instead.
   if (!RELEASE_FEATURES.includes("edit")) {
     for (const file of [EDIT_GEN_FILE, EDIT_PAGES_GEN_FILE]) {
       const bytes = files.get(file);

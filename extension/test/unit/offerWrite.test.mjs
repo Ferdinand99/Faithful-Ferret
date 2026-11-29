@@ -802,13 +802,10 @@ test("only_the_writers_call_engine_create_update_remove_or_restore", async () =>
           assert.deepEqual(deletesIn(text), [...(ALLOWED_DELETES[path] ?? ALLOWED_FEATURE_DELETES[path] ?? [])].sort(), `${variant} ${manifest}: ${path} (deletions)`);
         }
         for (const path of [...Object.keys(ALLOWED_WRITES), ...Object.keys(ALLOWED_DELETES)]) assert.ok(scanned.includes(path), `${variant} ${manifest}: ${path} is in the package`);
-        if (variant === "test") {
-          for (const path of [...Object.keys(ALLOWED_FEATURE_WRITES), ...Object.keys(ALLOWED_FEATURE_DELETES)]) {
-            assert.ok(scanned.includes(path), `${manifest}: ${path} is in the test package`);
-          }
-        } else {
-          // A release has the `edit` feature off: the writer of the edit form is not in it.
-          assert.equal(files.has("background/itemWrite.mjs"), false, `${manifest}: no edit writer in a release`);
+        // Both variants have the `edit` feature on (a release since its gate): its writer is in each package, and it is
+        // scanned like every other file.
+        for (const path of [...Object.keys(ALLOWED_FEATURE_WRITES), ...Object.keys(ALLOWED_FEATURE_DELETES)]) {
+          assert.ok(scanned.includes(path), `${variant} ${manifest}: ${path} is in the package`);
         }
         assert.deepEqual(makers, ["background/sync.mjs"], `${variant} ${manifest}: only the sync makes an engine`);
         // The test build's hooks get the sync's engine only as the second argument of their factory.

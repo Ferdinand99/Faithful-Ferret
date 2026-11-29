@@ -25,7 +25,7 @@ done.
 | The web vault | The shared draft and one-time code modules give the web vault the same drafts as before | `scripts/lanbox-web.sh --wasm tree unit` |
 | The Firefox suite, Release and ESR, MV2 and MV3 | The form in the popup's own frame: the layout and scrolling, the order of Tab, Enter saves and never deletes, the masked fields, Firefox offers to save nothing of a login or a card (with a control that is offered) | `scripts/lanbox-ext.sh firefox --grep edit --wasm tree --channel <c> --manifest <m>` |
 | The end-to-end suite, Release and ESR, MV2 and MV3 | The specs 53-edit* and 82 below, and the conflict case of 31, against a stack of their own | `scripts/lanbox-ext.sh e2e --grep edit --wasm tree --channel <c> --manifest <m>` |
-| The release check | A release package with the feature off holds no file, handler or control of it | `scripts/lanbox-ext.sh lint` |
+| The release check | A release package has the feature on, with every file of it; a test build with the feature off holds no file, handler or control of it | `scripts/lanbox-ext.sh lint`, and the unit tests above |
 
 ### The end-to-end specs of editing
 
