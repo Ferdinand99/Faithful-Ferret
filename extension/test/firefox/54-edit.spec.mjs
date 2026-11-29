@@ -108,7 +108,10 @@ async function clearPrompts(session) {
 
 /**
  * The control: a plain password field on the form's page, typed and sent, is offered, so a check that sees no offer
- * can see one.
+ * can see one. It is the password manager's control only. Firefox's card capture runs on web pages, not on a page of an
+ * extension, so on the popup's page only the password manager could ever make an offer: the card ids in NOTIFICATIONS are a
+ * belt, and the password check is the one that can fail. (A card form on a page of the test sites, typed and sent with the
+ * capture's prefs on, brought up no card offer in the runner either, so there is no card control.)
  * @param {import("./driver.mjs").Session} session @param {() => Promise<string[]>} offers @param {string} channel
  */
 async function control(session, offers, channel) {
@@ -424,7 +427,7 @@ describe("edit_form", () => {
         assert.deepEqual(await offers(), [], `${channel}: Firefox offers to save nothing of a new login`);
         // (Firefox stores a login only when its offer is accepted, so the checks of the offers above are the test. Whether a
         // typed password reaches a file of the profile, the form history among them, is scanned by
-        // 53-edit.e2e.spec.mjs, `leak_tap_finds_no_typed_secret_after_an_edit`.)
+        // 53-edit-leak.e2e.spec.mjs, `leak_tap_finds_no_typed_secret_after_an_edit`, whose cases are in editCases.mjs.)
       } finally {
         await clearPrompts(session);
         await session.quit();

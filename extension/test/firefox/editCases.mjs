@@ -4,6 +4,9 @@
 // 53-edit.e2e.spec.mjs. Not a spec (run.sh picks up *.spec.mjs only).
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { SLOW, VAULT_HOST, pace } from "./e2e.mjs";
 import { channels } from "./harness.mjs";
@@ -12,7 +15,7 @@ import { chromiumBrowser, feedIds, theTwoAccounts, vaultOf } from "./secondAccou
 import { base32, recentCodes } from "./totp.mjs";
 import { SENTINEL_PREFIX, scanFolder, setOffline } from "./unlock.mjs";
 import {
-  allText, editWorld, keyOf, makeItem, openEdit, openNew, openPopup, reveal, save, serverAt, serverHas, shownField, showItem, sleep, typeInto,
+  allText, editWorld, keyOf, makeItem, one, openEdit, openNew, openPopup, reveal, save, serverAt, serverHas, shownField, showItem, sleep, typeInto,
   valueOf, vaultFields, vaultIdOf, vaultItem, vaultShows, vaultTrashHas,
 } from "./editWorld.mjs";
 
@@ -100,6 +103,35 @@ function storedText(session, needles, known) {
     const all = texts.join(" | ");
     return { found: wanted.filter((needle) => all.includes(needle)), control: all.includes(control), stores };
   }, needles, known);
+}
+
+/**
+ * The session store's state of the whole browser (every window, the closed ones too), as it would write it now: each window's tabs
+ * are flushed first, so form data that a tab collected is in it. Chrome context; the text is JSON, not the compressed file.
+ * @param {import("./driver.mjs").Session} session
+ * @returns {Promise<string>}
+ */
+function sessionState(session) {
+  return session.chrome(async () => {
+    const g = /** @type {any} */ (globalThis);
+    // The browser window's own getters first (a chrome script runs with the window as its global), the modules second.
+    const load = (/** @type {string} */ name) => {
+      if (g[name]) return g[name];
+      for (const url of [`resource:///modules/sessionstore/${name}.sys.mjs`, `resource:///modules/${name}.sys.mjs`]) {
+        try {
+          return g.ChromeUtils.importESModule(url)[name];
+        } catch {
+          // the next place
+        }
+      }
+      return null;
+    };
+    const store = load("SessionStore");
+    if (!store) throw new Error("the session store's module was not found");
+    const flusher = load("TabStateFlusher");
+    if (flusher) for (const win of g.Services.wm.getEnumerator("navigator:browser")) await flusher.flushWindow(win);
+    return String(store.getBrowserState());
+  });
 }
 
 /** The cases, by the name of their test. @type {Readonly<Record<string, (w: import("./editWorld.mjs").World, channel: "release" | "esr") => Promise<void>>>} */
@@ -411,17 +443,19 @@ export const CASES = Object.freeze({
       await setOffline(w.session, true);
       await typeInto(w, "edit-username", `offline-${tag}`);
       assert.equal(await save(w), "Saved. Waiting for sync.", `${channel}: the save says it waits`);
-    } finally {
       await popup.close();
-    }
-    // A lock does not lose it, and nothing goes out while the vault is locked.
-    await w.ui.open();
-    try {
-      assert.equal((await w.ui.ask("lock", {})).type, "lock", `${channel}: lock`);
+      // A lock does not lose it, and nothing goes out while the vault is locked.
+      await w.ui.open();
+      try {
+        assert.equal((await w.ui.ask("lock", {})).type, "lock", `${channel}: lock`);
+      } finally {
+        await w.ui.close();
+      }
     } finally {
-      await w.ui.close();
+      // The network comes back whatever failed, so the next cases of the file do not fail for this one.
+      await popup.close();
+      await setOffline(w.session, false);
     }
-    await setOffline(w.session, false);
     await sleep(5000);
     assert.equal(await serverHas(w, id, 2), false, `${channel}: nothing went out while the vault was locked`);
     await w.ui.open();
@@ -560,22 +594,53 @@ export const CASES = Object.freeze({
     const cardId = await makeItem(w, { item_type: "card", name: cardName, fields: cardFields({ holder: "Ola Normann", number: `5${digits(15)}`, code: digits(3) }) });
     const noteId = await makeItem(w, { item_type: "note", name: noteName, notes: `Stored text ${tag}` });
 
+    // The network scan's own control first: a request whose address and body hold a control text must be found, so a scan that
+    // finds nothing below can find something.
+    const netControl = `ferret-net-control-${tag}`;
+    await watchNetwork(w.session, [netControl], []);
+    await w.session.switchTo(w.vaultTab);
+    await w.session.content(async (/** @type {string} */ text) => {
+      await fetch(`/api/ferret-leak-control?c=${text}`, { method: "POST", headers: { "Ferret-Protocol": "1", "content-type": "text/plain" }, body: `control ${text}` }).catch(() => null);
+    }, netControl);
+    const netSeen = await networkFindings(w.session);
+    assert.deepEqual([...new Set(netSeen.hits.map((h) => h.split(" of a request")[0]))].sort(), ["address", "body"], `${channel}: the network scan finds a control in an address and a body (${JSON.stringify(netSeen)})`);
+
+    // The session store's control: a plain text field of a web page, typed into, is in the state the browser would write.
+    const sessionControl = `ferret-session-control-${tag}`;
+    await w.session.switchTo(w.pageTab);
+    await w.session.navigate(w.server.siteUrl("login"));
+    await w.session.waitFor(() => w.session.content(() => document.readyState === "complete"), 15_000, "the login page");
+    await w.session.type(await one(w, "#login-user"), sessionControl);
+    await w.session.waitFor(async () => (await sessionState(w.session)).includes(sessionControl), 20_000, `${channel}: the session store keeps a typed text field (its control)`);
+    /** The needles the session store holds now (the state it would write, every window flushed first). */
+    const inSession = async () => {
+      await sleep(1500);
+      const state = await sessionState(w.session);
+      assert.ok(state.includes(sessionControl), `${channel}: the session store's state still holds its control`);
+      return needles.filter((n) => state.includes(n));
+    };
+
     // From here on every message of the background, every request of the browser and every console line is watched.
     await w.fromBridge(() => watchMessages(w.session, needles));
     await watchNetwork(w.session, needles, []);
     const popup = await openPopup(w);
+    /** What the session store held of the typed values while each form held them, before its Save. @type {string[]} */
+    const sessionHeld = [];
     try {
       await openEdit(w, loginName);
       await typeInto(w, "edit-password", password);
       await typeInto(w, "edit-totp", secret);
       await w.session.waitFor(async () => /^Preview: /.test(await w.page.text('[data-role="edit-totp-preview"]')), 20_000, "the preview");
+      sessionHeld.push(...(await inSession()));
       await save(w);
       await openEdit(w, cardName);
       await typeInto(w, "edit-card-number", number);
       await typeInto(w, "edit-card-code", code);
+      sessionHeld.push(...(await inSession()));
       await save(w);
       await openEdit(w, noteName);
       await typeInto(w, "edit-notes", note);
+      sessionHeld.push(...(await inSession()));
       await save(w);
       // The popup holds none of it any more: the form is gone and no field or text has it.
       const page = await w.session.content(() => [document.documentElement.outerHTML, ...[...document.querySelectorAll("input, textarea")].map((i) => /** @type {HTMLInputElement} */ (i).value)].join("\n"));
@@ -591,7 +656,6 @@ export const CASES = Object.freeze({
     const network = await networkFindings(w.session);
     // A control line in the console of a page (a script of its own): the scan must find it, or it proves nothing.
     await w.session.switchTo(w.pageTab);
-    await w.session.navigate(w.server.siteUrl("login"));
     await w.session.content(() => {
       const script = document.createElement("script");
       script.textContent = 'console.log("ferret-leak-control")';
@@ -600,7 +664,10 @@ export const CASES = Object.freeze({
     await sleep(1000);
     const consoleSeen = await consoleFindings(w.session, needles);
     const stored = await w.fromBridge(() => storedText(w.session, needles, VAULT_HOST));
-    // A lock, and the session store's next write, so whatever the browser keeps of the pages is written.
+    // The session store once the popup's window is closed (a closed window is kept in it with what it last held).
+    const sessionAfter = await inSession();
+    // A lock, and the session store's next write, so whatever the browser keeps of the pages is written. The files are searched
+    // as raw bytes: the session store's own files are compressed (mozLz4), which the checks of its state above cover.
     await w.ui.open();
     try {
       await w.ui.ask("lock", {});
@@ -609,6 +676,16 @@ export const CASES = Object.freeze({
     }
     await sleep(16_000);
     const files = scanFolder(w.session.profileDir, needles);
+    // The file scan's control: a folder with the needles in two of the forms it looks for.
+    const control = mkdtempSync(join(tmpdir(), "ferret-u6-scan-control-"));
+    try {
+      writeFileSync(join(control, "raw.bin"), Buffer.from(`xx${password}yy`, "utf8"));
+      writeFileSync(join(control, "utf16.bin"), Buffer.from(`xx${number}yy`, "utf16le"));
+      const seen = scanFolder(control, needles);
+      assert.deepEqual([...new Set(seen.map((hit) => `${hit.file}:${hit.needle}`))].sort(), ["raw.bin:0", "utf16.bin:2"], `${channel}: the file scan finds a needle in the forms it looks for`);
+    } finally {
+      rmSync(control, { recursive: true, force: true });
+    }
 
     // The controls: each scan saw what it reads.
     assert.ok(messages.portMessages > 0, `${channel}: the message watch saw no port message at all`);
@@ -623,6 +700,8 @@ export const CASES = Object.freeze({
     assert.deepEqual(network.hits, [], `${channel}: a request holds a typed value`);
     assert.deepEqual(consoleSeen.hits, [], `${channel}: the console holds a typed value`);
     assert.deepEqual(stored.found, [], `${channel}: the extension's storage holds a typed value`);
+    assert.deepEqual([...new Set(sessionHeld)], [], `${channel}: the session store held a typed value while the form was open`);
+    assert.deepEqual(sessionAfter, [], `${channel}: the session store holds a typed value after the popup closed`);
     assert.deepEqual(files, [], `${channel}: a file of the profile holds a typed value`);
 
     // Unlocked again for whatever runs after.

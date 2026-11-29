@@ -45,7 +45,7 @@ runner gives a spec file at most ten minutes.
 | `53-edit-trash.e2e` | `an_edit_offline_waits_and_goes_out_after_unlock` | A save without a network says it waits, survives a lock, sends nothing while locked, and goes out after the unlock |
 | `53-edit-trash.e2e` | `an_edit_against_a_web_vault_edit_shows_the_conflict_card_and_loses_nothing` | An edit made while the extension could not see the web vault's change of the same item becomes a conflict: the popup shows both versions, and the server keeps the web vault's version until "Keep mine" |
 | `53-edit-leak.e2e` | `a_second_account_in_the_web_vault_never_sees_the_edit` | The stack's second account has the edited item neither in its feed nor in its list |
-| `53-edit-leak.e2e` | `leak_tap_finds_no_typed_secret_after_an_edit` | A typed password, a pasted one-time code secret, a typed card number and security code and a typed note text are found only in the popup's `item_save` and `totp_preview` requests: in no reply or other message of the background, in no request the browser sent, in no console line, in no storage of the extension, in no file of the browser profile, and not in the popup's page after the saves. Each scan has a control it must find. The run also greps the stack's logs for the typed password and note |
+| `53-edit-leak.e2e` | `leak_tap_finds_no_typed_secret_after_an_edit` | A typed password, a pasted one-time code secret, a typed card number and security code and a typed note text are found only in the popup's `item_save` and `totp_preview` requests: in no reply or other message of the background, in no request the browser sent, in no console line, in no storage of the extension, not in the browser's session store (its state read while each form holds the typed values, and again after the popup closed; the files themselves are compressed), in no file of the browser profile, and not in the popup's page after the saves. Each scan has a control it must find: the background's own control messages and the `item_save` request, a request whose address and body hold a control text, a console line, the server's host in storage, a typed text field of a web page in the session store, and a folder with the needles for the file scan. The run also greps the stack's logs for the typed password and note |
 | `82-u6-end-to-end.e2e` | `full_u6_flow_end_to_end` | In one go: "+ New" from a web page, the web vault shows it; an edit of the e-mail, the password and a one-time code, the web vault shows them; "Move to trash" and "Undo"; "Move to trash" again, the web vault's trash has it, and its "Restore" brings it back to the popup |
 
 ## Not tested, and known limits
@@ -58,6 +58,8 @@ runner gives a spec file at most ten minutes.
   page; a slower network or server takes longer.
 - **The network capture reads request bodies the browser can read again**; responses are not read. A typed value never travels in an
   answer to the browser by design, and the message watch covers the background's replies.
+- **Firefox's card capture has no control.** It runs on web pages only, so on the popup's page the check of Firefox's offers can
+  fail only for its password manager (which has a control); the card offers are checked as a belt.
 - **A draft in the popup is lost when the popup closes.** That is by design, and not a finding.
 - **Chromium** and mobile browsers are not targets of this milestone.
 
@@ -141,8 +143,13 @@ out, and on Linux it goes into the primary selection.
 
 1. Without a network, change the user name of `U6-test login`.
    *Expected:* "Saved. Waiting for sync." With the network back, the change reaches the web vault.
-2. Open the form in the popup, change the same item in the web vault, then save in the popup.
-   *Expected:* "Changed elsewhere" with "Open again"; nothing is overwritten.
+2. Open the popup, press "Open in a window" at its top (a click elsewhere closes a toolbar popup, and its draft with it), open
+   the edit form of `U6-test login` there and change the user name. Then change the same item in the web vault tab, save it there,
+   and save in the popup's window.
+   *Expected, one of the two:* "Changed elsewhere" with "Open again" (the extension had already seen the web vault's change), or
+   the save goes through and the item then shows a conflict: the popup's sync line offers to review it, and the conflict card shows
+   both versions (the extension had not seen the change yet). Either way nothing is overwritten: in the conflict card choose the
+   version to keep.
 3. Type in the form and lock from the popup.
    *Expected:* the form is empty after the unlock.
 4. An item in conflict, or one saved by a newer version.
@@ -172,6 +179,13 @@ to say so.
 ### 9. Clean up (about 5 minutes)
 
 1. Delete every `U6-test` item in the web vault (they stay in the trash for 30 days).
+
+## If something is wrong after the update
+
+1. Stop the checks at once, and touch no real item.
+2. Keep the `U6-test` item that went wrong as it is (do not delete or restore it), and note the time, the check and what you saw.
+3. Report it before you go on. The backup taken before the update and the previous release are kept, so the server and the
+   extension can go back to them; nothing is rolled back by hand on the server without that report.
 
 ## Results of a test run
 

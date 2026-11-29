@@ -28,8 +28,10 @@
 // - leak_tap_finds_no_typed_secret_after_an_edit: a typed password, a pasted one-time-code secret, a typed card number and security
 //   code and a typed note text are found only in the popup's `item_save` and `totp_preview` requests: in no reply or other message
 //   of the background (leakTap), in no request the browser sent (the address or body), in no console line, in no storage of the
-//   extension, in no file of the profile and in no page (the popup's form is empty after the saves); every scan has a control it
-//   must find. The password and the note text start with the stack-log sentinel prefix, so the run's scan of the stack's logs
+//   extension, not in the browser's session store (its state read while each form holds the values and after the popup closed:
+//   the store's files are compressed, so the raw file scan cannot see into them), in no file of the profile and in no page (the
+//   popup's form is empty after the saves); every scan has a control it must find (a typed text field of a web page for the
+//   session store, a request with a control text for the network). The password and the note text start with the stack-log sentinel prefix, so the run's scan of the stack's logs
 //   looks for them too. No password is shown in the web vault in this case.
 //
 // The cases are in editCases.mjs. The runner gives each spec file at most ten minutes, so they run in four files, each with one

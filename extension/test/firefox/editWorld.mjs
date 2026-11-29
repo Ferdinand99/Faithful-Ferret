@@ -85,10 +85,13 @@ export async function openPopup(w, tabId = null) {
   await w.page.ready();
   await w.page.waitVisible('[data-role="unlocked-view"]', SLOW);
   await w.page.waitVisible('[data-role="vault-new"]', SLOW);
+  let open = true;
   return {
     handle,
-    /** Closes the popup's window (its port, and so its session, ends) and selects the page's tab. */
+    /** Closes the popup's window (its port, and so its session, ends) and selects the page's tab; a second call does nothing. */
     close: async () => {
+      if (!open) return;
+      open = false;
       await w.session.switchTo(handle);
       await w.session.closeTab().catch(() => {});
       await w.session.switchTo(w.pageTab);
