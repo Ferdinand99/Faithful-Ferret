@@ -134,6 +134,15 @@ pub enum MalformedKind {
     /// The setup QR payload of the emergency sheet, or a field that goes into
     /// it.
     SetupQr,
+    /// The public part of a user's keys (delivery 2): a `key_generation`
+    /// outside 1 to 2^32 - 1.
+    UserKeys,
+    /// The CBOR of a contact book (delivery 2, Fase 1 Appendix B) that does
+    /// not have its shape or breaks its limits.
+    ContactBook,
+    /// The CBOR of a device's sharing record (delivery 2, Fase 1 § 4.5) that
+    /// does not have its shape.
+    SharingRecord,
 }
 
 /// Why a checkpoint did not verify.
@@ -264,6 +273,23 @@ pub enum Error {
     PinNotAllowed,
     /// The name of a passkey method breaks a rule.
     MethodName(MethodNameError),
+    /// The contact book is full: a 101st contact, a 1 001st floor, or a book
+    /// whose CBOR would not fit the padded body any more (Fase 1 § 4.5,
+    /// Appendix B).
+    ContactsFull,
+    /// The server shows a contact's keys at a lower `key_generation` than
+    /// this device pinned (in the contact book or the sharing record), or
+    /// other keys at the pinned generation: an attack, never a change. Only a
+    /// new comparison of all 30 digits confirms her again (Fase 1 § 4.5).
+    ContactKeyOlder,
+    /// The server shows the user's own keys at a lower `key_generation` than
+    /// this device pinned, other keys at the pinned generation, or none at
+    /// all, inside the restore epoch of the pin: an attack or a denial, never
+    /// a reason to make or rotate keys (Fase 1 § 4.5).
+    UserKeysOlder,
+    /// The server shows a contact book at a lower `rev` than this device has
+    /// opened, inside the restore epoch of that floor (Fase 1 § 4.5).
+    ContactsOlder,
 }
 
 impl Error {
@@ -308,6 +334,9 @@ impl Error {
         Error::Malformed(MalformedKind::RpId),
         Error::Malformed(MalformedKind::WebauthnOptions),
         Error::Malformed(MalformedKind::SetupQr),
+        Error::Malformed(MalformedKind::UserKeys),
+        Error::Malformed(MalformedKind::ContactBook),
+        Error::Malformed(MalformedKind::SharingRecord),
         Error::TooLarge,
         Error::ReadOnlySchema,
         Error::TombstoneInvalid,
@@ -350,6 +379,10 @@ impl Error {
         Error::MethodName(MethodNameError::Empty),
         Error::MethodName(MethodNameError::TooLong),
         Error::MethodName(MethodNameError::BadCharacter),
+        Error::ContactsFull,
+        Error::ContactKeyOlder,
+        Error::UserKeysOlder,
+        Error::ContactsOlder,
     ];
 
     /// The stable, data-free code that test vectors and bindings use.
@@ -396,6 +429,9 @@ impl Error {
                 MalformedKind::RpId => "malformed_rp_id",
                 MalformedKind::WebauthnOptions => "malformed_webauthn_options",
                 MalformedKind::SetupQr => "malformed_setup_qr",
+                MalformedKind::UserKeys => "malformed_user_keys",
+                MalformedKind::ContactBook => "malformed_contact_book",
+                MalformedKind::SharingRecord => "malformed_sharing_record",
             },
             Error::TooLarge => "too_large",
             Error::ReadOnlySchema => "read_only_schema",
@@ -449,6 +485,10 @@ impl Error {
                 MethodNameError::TooLong => "method_name_too_long",
                 MethodNameError::BadCharacter => "method_name_bad_character",
             },
+            Error::ContactsFull => "contacts_full",
+            Error::ContactKeyOlder => "contact_key_older",
+            Error::UserKeysOlder => "user_keys_older",
+            Error::ContactsOlder => "contacts_older",
         }
     }
 }

@@ -15,7 +15,9 @@ pub const LABEL_PREFIX: &str = "ferret/v1/";
 
 /// The `suite` byte of every structure written by this version. Suite 1 is
 /// OPAQUE with the Argon2id profiles of Fase 1 § 4.2, HKDF-SHA256,
-/// XChaCha20-Poly1305 and Ed25519. Spec: Fase 1 § 3.
+/// XChaCha20-Poly1305 and Ed25519, and since delivery 2, for the sharing
+/// structures, X25519 and HPKE with one suite (KEM `0x0020`, KDF `0x0001`,
+/// AEAD `0x0003`). Spec: Fase 1 § 3.
 pub const SUITE: u8 = 1;
 
 /// Largest value a single TLV field can carry.
@@ -45,6 +47,10 @@ pub mod tag {
     /// `method_type`: u8 (1 = password, 2 = recovery, 3 = prf, 4 = pin,
     /// 5 = device).
     pub const METHOD_TYPE: u8 = 0x14;
+    /// `recipient_id` (delivery 2): 16 bytes.
+    pub const RECIPIENT_ID: u8 = 0x15;
+    /// `share_id` (delivery 2): 16 bytes.
+    pub const SHARE_ID: u8 = 0x16;
     /// `vk_epoch`: u64be.
     pub const VK_EPOCH: u8 = 0x20;
     /// `kek_generation`: u64be.
@@ -53,6 +59,8 @@ pub mod tag {
     pub const REV: u8 = 0x22;
     /// `seq`: u64be.
     pub const SEQ: u8 = 0x23;
+    /// `key_generation` (delivery 2): u64be.
+    pub const KEY_GENERATION: u8 = 0x24;
     /// `kdf`: `m_kib` u32be ‖ `t` u32be ‖ `p` u32be (12 bytes).
     pub const KDF: u8 = 0x30;
     /// `credential_id`: bytes.
@@ -71,10 +79,16 @@ pub mod tag {
     pub const SALT_A: u8 = 0x38;
     /// `header`: bytes (export header, stored verbatim).
     pub const HEADER: u8 = 0x39;
+    /// `s_public` (delivery 2: `pk_s`, the Ed25519 key of the user keys):
+    /// 32 bytes.
+    pub const S_PUBLIC: u8 = 0x3A;
+    /// `x_public` (delivery 2: `pk_x`, the X25519 key of the user keys):
+    /// 32 bytes.
+    pub const X_PUBLIC: u8 = 0x3B;
 
     /// Every tag of the table, in table order. Used by tests that check
     /// that the numbers are unique.
-    pub const ALL: [u8; 22] = [
+    pub const ALL: [u8; 27] = [
         LABEL,
         VERSION,
         SUITE,
@@ -84,10 +98,13 @@ pub mod tag {
         ITEM_ID,
         METHOD_ID,
         METHOD_TYPE,
+        RECIPIENT_ID,
+        SHARE_ID,
         VK_EPOCH,
         KEK_GENERATION,
         REV,
         SEQ,
+        KEY_GENERATION,
         KDF,
         CREDENTIAL_ID,
         PRF_SALT,
@@ -97,6 +114,8 @@ pub mod tag {
         DEVICE_SALT,
         SALT_A,
         HEADER,
+        S_PUBLIC,
+        X_PUBLIC,
     ];
 }
 
@@ -155,7 +174,8 @@ impl Tlv {
         self
     }
 
-    /// Appends a `u64be` field (`vk_epoch`, `kek_generation`, `rev`, `seq`).
+    /// Appends a `u64be` field (`vk_epoch`, `kek_generation`, `rev`, `seq`,
+    /// `key_generation`).
     pub fn u64(mut self, tag: u8, v: u64) -> Self {
         self.push_or_fail(tag, &v.to_be_bytes());
         self

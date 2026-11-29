@@ -57,6 +57,14 @@ idna = { version = "=1.1.0", default-features = false, features = ["std", "compi
 # server's `url` (it uses this crate by path, and two compatible versions of
 # one crate cannot coexist): bump both together with crates/ferret-server.
 url = { version = "=2.5.9", default-features = false, features = ["std"] }
+# Sharing (Fase 1 section 3, delivery 2): HPKE (RFC 9180) in base mode with
+# DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20Poly1305. 0.15.1 is the
+# newest release past the 7-day cooldown and sits on the RustCrypto generation
+# the core already uses (aead 0.6, chacha20poly1305 0.11, hkdf 0.13, sha2 0.11,
+# curve25519-dalek 5); it adds only itself and x25519-dalek. Default features
+# are off: no getrandom (randomness comes from `SecureRng`), no ML-KEM or
+# X-Wing, no AES-GCM, no NIST curves.
+hpke = { version = "=0.15.1", default-features = false, features = ["alloc", "x25519", "chacha"] }
 # Only behind `test-support`:
 serde = { version = "=1.0.229", default-features = false, features = ["derive", "std"], optional = true }
 serde_json = { version = "=1.0.154", optional = true }

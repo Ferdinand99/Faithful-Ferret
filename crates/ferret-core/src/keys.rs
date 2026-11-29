@@ -3,7 +3,7 @@
 //! recovery signing key.
 //!
 //! Spec: Fase 1 § 4.3 (KEK derivations), § 4.5 (derivations from VK and
-//! signature keys) and § 7.4 (PIN KEK). Every derivation is HKDF-SHA256
+//! signature keys, with `K_contacts` and `K_record` of delivery 2) and § 7.4 (PIN KEK). Every derivation is HKDF-SHA256
 //! with a TLV salt (Fase 1 § 3.1) and a fixed `info`. Intermediate key bytes
 //! live in [`Zeroizing`] buffers and are wiped on every path.
 
@@ -15,8 +15,8 @@ use crate::prim::ed25519::{Ed25519Key, ed25519_from_seed};
 use crate::prim::{KdfParams, ct::ct_eq, hkdf::hkdf_sha256};
 use crate::rng::SecureRng;
 use crate::secret::{
-    AuthSeed, ExportKey, KDel, KHead, KMeta, Kek, KekDevPin, PrfOutput, RecoveryKey, VaultKey,
-    check_not_all_zero,
+    AuthSeed, ExportKey, KContacts, KDel, KHead, KMeta, KRecord, Kek, KekDevPin, PrfOutput,
+    RecoveryKey, VaultKey, check_not_all_zero,
 };
 use crate::text::Pin;
 use crate::tlv::{Tlv, tag};
@@ -32,6 +32,10 @@ const INFO_TOMB: &[u8] = b"ferret/v1/tomb";
 const INFO_META: &[u8] = b"ferret/v1/meta";
 /// `info` of `seed_a`. Spec: Fase 1 § 4.5.
 const INFO_AUTH_SIGN: &[u8] = b"ferret/v1/auth-sign";
+/// `info` of `K_contacts` (delivery 2). Spec: Fase 1 § 4.5.
+const INFO_CONTACTS: &[u8] = b"ferret/v1/contacts";
+/// `info` of `K_record` (delivery 2). Spec: Fase 1 § 4.5.
+const INFO_SHARING_RECORD: &[u8] = b"ferret/v1/sharing-record";
 
 /// Label and `info` of `seed_r`. Spec: Fase 1 § 4.5.
 const LABEL_RECOVERY_SIGN: &str = "ferret/v1/recovery-sign";
@@ -82,12 +86,14 @@ fn vk_derive(ctx: &VaultContext, vk: &VaultKey, name: &[u8]) -> Result<Zeroizing
     derive32(&salt, vk.expose(), name)
 }
 
-/// The four keys derived from a vault key, as plain wiping buffers.
+/// The six keys derived from a vault key, as plain wiping buffers.
 struct DerivedKeys {
     k_head: Zeroizing<[u8; 32]>,
     k_del: Zeroizing<[u8; 32]>,
     k_meta: Zeroizing<[u8; 32]>,
     seed_a: Zeroizing<[u8; 32]>,
+    k_contacts: Zeroizing<[u8; 32]>,
+    k_record: Zeroizing<[u8; 32]>,
 }
 
 fn derive_all(ctx: &VaultContext, vk: &VaultKey) -> Result<DerivedKeys, Error> {
@@ -96,6 +102,8 @@ fn derive_all(ctx: &VaultContext, vk: &VaultKey) -> Result<DerivedKeys, Error> {
         k_del: vk_derive(ctx, vk, INFO_TOMB)?,
         k_meta: vk_derive(ctx, vk, INFO_META)?,
         seed_a: vk_derive(ctx, vk, INFO_AUTH_SIGN)?,
+        k_contacts: vk_derive(ctx, vk, INFO_CONTACTS)?,
+        k_record: vk_derive(ctx, vk, INFO_SHARING_RECORD)?,
     })
 }
 
@@ -111,14 +119,18 @@ pub struct UnlockedVault {
     k_head: KHead,
     k_del: KDel,
     k_meta: KMeta,
+    /// `K_contacts`, the key of the contact book (delivery 2).
+    k_contacts: KContacts,
+    /// `K_record`, the key of the device's sharing record (delivery 2).
+    k_record: KRecord,
     /// `sk_a`, made from `seed_a`. The seed is wiped as soon as the key
     /// exists.
     sk_a: Ed25519Key,
 }
 
 impl UnlockedVault {
-    /// Derives `K_head`, `K_del`, `K_meta` and `(sk_a, pk_a)` from `vk` for
-    /// the epoch in `ctx`. Fails only if a TLV field cannot be encoded,
+    /// Derives `K_head`, `K_del`, `K_meta`, `(sk_a, pk_a)`, `K_contacts` and
+    /// `K_record` from `vk` for the epoch in `ctx`. Fails only if a TLV field cannot be encoded,
     /// which cannot happen for 16-byte ids.
     ///
     /// Spec: Fase 1 § 4.5.
@@ -133,6 +145,8 @@ impl UnlockedVault {
             k_head: KHead::from_array_wiping(&mut keys.k_head),
             k_del: KDel::from_array_wiping(&mut keys.k_del),
             k_meta: KMeta::from_array_wiping(&mut keys.k_meta),
+            k_contacts: KContacts::from_array_wiping(&mut keys.k_contacts),
+            k_record: KRecord::from_array_wiping(&mut keys.k_record),
             sk_a,
         })
     }
@@ -181,6 +195,16 @@ impl UnlockedVault {
     /// `K_meta`.
     pub(crate) fn k_meta(&self) -> &KMeta {
         &self.k_meta
+    }
+
+    /// `K_contacts`.
+    pub(crate) fn k_contacts(&self) -> &KContacts {
+        &self.k_contacts
+    }
+
+    /// `K_record`.
+    pub(crate) fn k_record(&self) -> &KRecord {
+        &self.k_record
     }
 
     /// `sk_a`.
@@ -378,9 +402,16 @@ impl Kek {
 /// The raw derived keys of a vault key, for the vector runners (behind
 /// `test-support`).
 #[cfg(feature = "test-support")]
-pub(crate) fn derived_key_bytes(ctx: &VaultContext, vk: &VaultKey) -> Result<[[u8; 32]; 4], Error> {
+pub(crate) fn derived_key_bytes(ctx: &VaultContext, vk: &VaultKey) -> Result<[[u8; 32]; 6], Error> {
     let keys = derive_all(ctx, vk)?;
-    Ok([*keys.k_head, *keys.k_del, *keys.k_meta, *keys.seed_a])
+    Ok([
+        *keys.k_head,
+        *keys.k_del,
+        *keys.k_meta,
+        *keys.seed_a,
+        *keys.k_contacts,
+        *keys.k_record,
+    ])
 }
 
 /// `seed_r` for the vector runners (behind `test-support`).

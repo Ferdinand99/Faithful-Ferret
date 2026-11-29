@@ -1,15 +1,16 @@
 {
   "files": {
-    "ERRORS.md": "50c1b9ac9260f0aeb432d7d0f396bb855890f2a6e744732da59de5a7e8e1961e",
-    "OPS.md": "a27f9fe92a5cc94affc26ecd1e77d71c130e8382c5cfdb7284b1be1d4a1f7ec2",
-    "VERSION": "a4b2c5db15348c29451e18b8307e5ef81625ea638e807935f39ceaa8d9ac7758",
-    "external/SOURCE.md": "afe26b63233f4360c3c04c47d5e508fc1324e0313394f015bde26bc0ee91ee6d",
+    "ERRORS.md": "6a0389e40317ed190bb374ad2d49d331bbb9528f02cfad876b0ce4f1ed5a4459",
+    "OPS.md": "286b66423ffed0573078385f51e0c4b5b78e279abf09ace3883d180d0d5cbd15",
+    "VERSION": "b58a3da5fde2680191877ec88a1aa7d06927cc3b30cdf0d0db8c39b488891576",
+    "external/SOURCE.md": "a32b638e3e23eb02c9a7967be04b0d515ee94dd56f77b6b40c45b61500c23f53",
     "external/publicsuffix-test_psl.txt": "8f50ad958916d6a8f79fba2363501475571acce752757f9126fe9d2f17dd920d",
     "external/rfc4226-hotp.json": "11e6b75510b0eb55164447cb5db1c59f2ab6ccd8f135c2b35399ad054fde3198",
     "external/rfc5869-hkdf.json": "4b631df5e9a80dd3c72dcd0cca75cb8a9f85120bbc4ee3c486b890c8c2544250",
     "external/rfc6238-totp.json": "315bf51a41feecc1febb6be3245f16d8f84529f141a73d5290b6733afd691499",
     "external/rfc8032-ed25519.json": "35ce42facfcf313e9c7ec3e29463249c657d7d31a8be9f3ad68154ec2e3d6476",
     "external/rfc9106-argon2id.json": "e2d6d0b9641c99593b92193be462d0444d23db70d0568a3d1a15a84e28210268",
+    "external/rfc9180-hpke.json": "213f1ec5e9f3f832a2924aad629f5e1ed74f23c7b647534d8013e3bb22de32e2",
     "external/rfc9497-oprf-ristretto255.json": "2dd137ce56560149b25b547b7cc8070aa918f843026310f01700b1e7c009211b",
     "external/rfc9807-opaque-ristretto255.json": "0e711c486e101c05ed5c3a685a24eb61e46224d4d4febf1df9534145aac6c2ec",
     "external/wycheproof/SOURCE.md": "fe6c41ace52bd6e937fba2c6cb68f4268ee28b357252648de976b10ec8e9dd70",
@@ -40,9 +41,10 @@
     "internal/rekey.json": "956026a04ea9f7f7662f2210966ef229b5897555b0b23d94538edf9aa28bce3e",
     "internal/server-opaque.json": "4455ebb09f7234bb0dfcb26c6e913a3f984736d3bc15b7fd9dfc67e070874918",
     "internal/server-secrets.json": "006bc72ddb3f66b24b9bbc5a917f42a30bcabb17e0101095d8dcabe1bd8e65a2",
+    "internal/sharing_keys.json": "8a0dfcde6cf8c3196e1c5e793b5d84ebc852a0e4bb6ca3afcd9b43d1f145ad0f",
     "internal/sheet.json": "a04a0ea3a36665eeadd3210853a3483129b114b45728b3b08025c1e6dd309888",
     "internal/sync.json": "b4deaed58823c3d6ab6af1c31509c45ea2b7d21c8c12fd41a78e97dc07fe5744",
-    "internal/tlv.json": "9ad5038c7013130ddddfe5c40b47892b9db79b6a2802e33deecf9216b5bc3769",
+    "internal/tlv.json": "c2baa3ada222977b5cb76897704c637fe361714d92b55b6216829855d2169f73",
     "internal/tomb-tag.json": "aef81862d54146bb8a018ceae728a0ced8c5900df446e2ae55fc7ff8b0c82f1a",
     "internal/totp.json": "0ba383fb99cfc91eee446c29de24146ad7cdc17a52848e3acef0b3f8bbda4c7d",
     "internal/unicode.json": "46b9dca7efaaedb4b2ff710924ec43be5907c04b20814c8b7996c2773211411d",
@@ -52,5 +54,5 @@
     "schema/vector-file.schema.json": "c0f16538f50209f13f730f7609ba40a1617b20decf468a35bd92c1ccd5807560"
   },
   "format": "ferret-vectors-manifest/1",
-  "version": 36
+  "version": 37
 }

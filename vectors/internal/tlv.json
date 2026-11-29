@@ -235,6 +235,50 @@
       "expect_error": null
     },
     {
+      "id": "tlv/tag/recipient_id",
+      "title": "tag 0x15 recipient_id (delivery 2)",
+      "op": "tlv.build",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "fields": [
+          {
+            "tag": "15",
+            "type": "bytes",
+            "value": "505152535455565758595a5b5c5d5e5f"
+          }
+        ]
+      },
+      "expect": {
+        "tlv": "150010505152535455565758595a5b5c5d5e5f"
+      },
+      "expect_error": null
+    },
+    {
+      "id": "tlv/tag/share_id",
+      "title": "tag 0x16 share_id (delivery 2)",
+      "op": "tlv.build",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "fields": [
+          {
+            "tag": "16",
+            "type": "bytes",
+            "value": "707172737475767778797a7b7c7d7e7f"
+          }
+        ]
+      },
+      "expect": {
+        "tlv": "160010707172737475767778797a7b7c7d7e7f"
+      },
+      "expect_error": null
+    },
+    {
       "id": "tlv/tag/vk_epoch",
       "title": "tag 0x20 vk_epoch",
       "op": "tlv.build",
@@ -319,6 +363,28 @@
       },
       "expect": {
         "tlv": "2300080000000100000000"
+      },
+      "expect_error": null
+    },
+    {
+      "id": "tlv/tag/key_generation",
+      "title": "tag 0x24 key_generation (delivery 2, the largest valid value)",
+      "op": "tlv.build",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "fields": [
+          {
+            "tag": "24",
+            "type": "u64",
+            "value": "4294967295"
+          }
+        ]
+      },
+      "expect": {
+        "tlv": "24000800000000ffffffff"
       },
       "expect_error": null
     },
@@ -517,6 +583,50 @@
       },
       "expect": {
         "tlv": "39000ae0e1e2e3e4e5e6e7e8e9"
+      },
+      "expect_error": null
+    },
+    {
+      "id": "tlv/tag/s_public",
+      "title": "tag 0x3a s_public (delivery 2: pk_s)",
+      "op": "tlv.build",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "fields": [
+          {
+            "tag": "3a",
+            "type": "bytes",
+            "value": "909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf"
+          }
+        ]
+      },
+      "expect": {
+        "tlv": "3a0020909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeaf"
+      },
+      "expect_error": null
+    },
+    {
+      "id": "tlv/tag/x_public",
+      "title": "tag 0x3b x_public (delivery 2: pk_x)",
+      "op": "tlv.build",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "fields": [
+          {
+            "tag": "3b",
+            "type": "bytes",
+            "value": "b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf"
+          }
+        ]
+      },
+      "expect": {
+        "tlv": "3b0020b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecf"
       },
       "expect_error": null
     },

@@ -447,6 +447,8 @@ fn unlocked_vault_zeroizes_all_keys() {
         ("K_del", derived.k_del),
         ("K_meta", derived.k_meta),
         ("seed_a", derived.seed_a),
+        ("K_contacts", derived.k_contacts),
+        ("K_record", derived.k_record),
     ];
     let vault = UnlockedVault::from_vault_key(c, vk(0x5a)).unwrap();
     let (before, after) = bytes_before_and_after_drop(vault);

@@ -13,8 +13,9 @@ import { ops as server } from './server.mjs';
 import { ops as url } from './url.mjs';
 import { ops as generator } from './generator.mjs';
 import { ops as pin } from './pin.mjs';
+import { ops as sharing } from './sharing.mjs';
 
-export const registry = { ...basic, ...items, ...checkpoint, ...rekey, ...text, ...exportOps, ...misc, ...account, ...origin, ...passkey, ...methods, ...server, ...url, ...generator, ...pin };
+export const registry = { ...basic, ...items, ...checkpoint, ...rekey, ...text, ...exportOps, ...misc, ...account, ...origin, ...passkey, ...methods, ...server, ...url, ...generator, ...pin, ...sharing };
 
 // Ops xcheck does not implement, with the reason shown in the report.
 export const NOT_COVERED = {

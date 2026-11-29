@@ -43,6 +43,9 @@ share the single code `decrypt`, with no cause.
 | `malformed_sync_memory` | A stored rollback memory that is not in the form `SyncMemory::to_bytes` writes: another version, a length that does not fit the count, a count above 50 000, entries out of order or repeated, or `checkpoint_seq` above `max_seq`. |
 | `malformed_opaque_message` | An OPAQUE message from the server with the wrong length, or one that holds something that is not a group element or key. A message that parses but does not authenticate is `decrypt`. |
 | `malformed_setup_qr` | The setup QR payload of the emergency sheet is not in the exact format, or a field that goes into it (server address, e-mail) is not allowed. |
+| `malformed_user_keys` | The public part of a user's keys (delivery 2) has a `key_generation` outside 1 to 2^32 - 1. Checked before any signature. |
+| `malformed_contact_book` | An authentic contact book whose CBOR does not have the shape of Appendix B or breaks its limits: more than 100 contacts, two entries for one account, an account id that is not 16 bytes, an e-mail that is empty or longer than 254 bytes, a key that is not 32 bytes, a `key_generation` outside 1 to 2^32 - 1, a floor that is not 24 bytes, one sharer listed twice, one item twice under a sharer, or more than 1 000 floors. |
+| `malformed_sharing_record` | An authentic sharing record of a device whose CBOR does not have its shape (see `OPS.md`, "Sharing operations"). |
 | `malformed_otpauth` | An `otpauth://` address or TOTP setting that is not allowed: wrong scheme or type, an unknown or repeated parameter, bad base32, or digits or period out of range. |
 | `malformed_origin` | The origin is not one a passkey may be used from: not `https` (or `http://localhost`), an IP host, `null`, `about:blank`, `data:`, `file:`, an opaque origin, or not a valid host. |
 | `malformed_rp_id` | The RP ID is not the host of the origin or a dot-delimited suffix of it, is a public suffix, carries a port, or is not a valid domain. |
@@ -90,6 +93,10 @@ share the single code `decrypt`, with no cause.
 | `method_name_empty` | The name of a passkey method that is empty once its surrounding white space is trimmed. |
 | `method_name_too_long` | The name of a passkey method that is longer than 64 characters once in NFC and trimmed. |
 | `method_name_bad_character` | The name of a passkey method with a control character, a line or paragraph separator, a bidirectional mark, embedding, override or isolate, a zero width space or a byte order mark. |
+| `contacts_full` | The contact book has no room: a 101st contact, a 1 001st floor, or a change after which its CBOR would not fit the padded body (61 440 bytes). The book is left as it was. |
+| `contact_key_older` | The keys shown for a contact are at a lower `key_generation` than the one pinned in the contact book or in the device's sharing record, or are other keys at the generation the record pinned: an attack, never a change. Only a new comparison of all 30 digits confirms the contact again. |
+| `user_keys_older` | The user's own keys that the server shows are at a lower `key_generation` than this device pinned, are other keys at the pinned generation, or are missing, inside the restore epoch of the pin; also a pin that would go down inside its epoch. Never a reason to make or rotate keys. |
+| `contacts_older` | The contact book that the server shows has a lower `rev` than this device has opened, inside the restore epoch of that floor. |
 
 ## Server codes
 

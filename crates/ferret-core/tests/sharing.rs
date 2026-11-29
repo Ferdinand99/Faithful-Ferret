@@ -1,0 +1,1388 @@
+//! Sharing, delivery 2: the user keys (`seed_s`, `seed_x`, `keys_wrap`, the
+//! self-signature), the fingerprint and the sharing code, the contact book
+//! with its floors, the device's sharing record and its pins, plus
+//! `vectors/internal/sharing_keys.json` and the RFC 9180 `DeriveKeyPair`
+//! vector in `vectors/external/rfc9180-hpke.json`.
+
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+mod common;
+
+use common::{account, ctx, he, hex, hexn, label, t, u64s, vault, vectors_dir, vk};
+use ferret_core::cbor::{self, Value as Cbor};
+use ferret_core::sharing::{
+    BookFloor, ContactBook, ContactState, KEYS_WRAP_LEN, MAX_CONTACTS, MAX_EMAIL_BYTES, MAX_FLOORS,
+    MAX_KEY_GENERATION, OwnKeysAction, OwnKeysPin, SealedUserKeys, SharingRecord, UserKeys,
+    UserKeysPublic, new_user_keys, open_contacts, open_sharing_record, open_user_keys,
+    own_keys_action, seal_contacts, seal_sharing_record, sharing_code, user_key_fingerprint,
+    verify_user_keys_public,
+};
+use ferret_core::testing::keys::derived_keys;
+use ferret_core::testing::vector::{self, Case, Outcome};
+use ferret_core::testing::{ReplayRng, TestRng};
+use ferret_core::{
+    AccountId, Error, InputError, ItemId, MalformedKind, ShareId, UnlockedVault, VaultContext,
+    VaultId, VaultKey,
+};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+
+fn unlocked(c: VaultContext, key: u8) -> UnlockedVault {
+    UnlockedVault::from_vault_key(c, vk(key)).unwrap()
+}
+
+fn my_vault() -> UnlockedVault {
+    unlocked(ctx(), 7)
+}
+
+fn rng(seed: &str) -> TestRng {
+    TestRng::new(seed.as_bytes())
+}
+
+/// Keys for another account, at a generation, from a seed text.
+fn other_keys(acct: u8, generation: u64, seed: &str) -> UserKeysPublic {
+    let c = VaultContext {
+        account_id: account(acct),
+        vault_id: vault(acct),
+        vk_epoch: 1,
+    };
+    let v = UnlockedVault::from_vault_key(c, vk(acct)).unwrap();
+    new_user_keys(&mut rng(seed), &v, generation)
+        .unwrap()
+        .1
+        .public
+}
+
+fn email(n: usize) -> String {
+    format!("person{n}@example.test")
+}
+
+/// An e-mail of exactly `MAX_EMAIL_BYTES` bytes, different for each `n`.
+fn long_email(n: usize) -> String {
+    let tail = format!("{n:03}@example.test");
+    let mut s = "a".repeat(MAX_EMAIL_BYTES - tail.len());
+    s.push_str(&tail);
+    assert_eq!(s.len(), MAX_EMAIL_BYTES);
+    s
+}
+
+fn item(n: u32) -> ItemId {
+    let mut b = [0x99u8; 16];
+    b[12..].copy_from_slice(&n.to_be_bytes());
+    ItemId::from_bytes(b)
+}
+
+fn sharer(n: u32) -> AccountId {
+    let mut b = [0x55u8; 16];
+    b[12..].copy_from_slice(&n.to_be_bytes());
+    AccountId::from_bytes(b)
+}
+
+// ------------------------------------------------------------- user keys
+
+#[test]
+fn user_keys_open_after_a_round_trip_and_give_the_same_public_keys() {
+    let v = my_vault();
+    let (keys, sealed) = new_user_keys(&mut rng("round trip"), &v, 1).unwrap();
+    assert_eq!(sealed.keys_wrap.len(), KEYS_WRAP_LEN);
+    assert_eq!(KEYS_WRAP_LEN, 24 + 64 + 16);
+    assert_eq!(sealed.vk_epoch, 1);
+    assert_eq!(sealed.public.account_id, ctx().account_id);
+    assert_eq!(sealed.public.key_generation, 1);
+    verify_user_keys_public(&sealed.public).unwrap();
+
+    let opened = open_user_keys(&v, &sealed).unwrap();
+    assert_eq!(opened.public(ctx().account_id, 1).unwrap(), sealed.public);
+    assert_eq!(keys.public(ctx().account_id, 1).unwrap(), sealed.public);
+    assert_eq!(opened.sign_public(), sealed.public.sign_public);
+    assert_eq!(opened.seal_public(), sealed.public.seal_public);
+    assert_ne!(sealed.public.sign_public, sealed.public.seal_public);
+
+    // The same vault opens it again after a new unlock (same VK and epoch).
+    let again = unlocked(ctx(), 7);
+    assert_eq!(
+        open_user_keys(&again, &sealed).unwrap().seal_public(),
+        sealed.public.seal_public
+    );
+
+    // Fresh seeds every time.
+    let (_, other) = new_user_keys(&mut rng("another draw"), &v, 1).unwrap();
+    assert_ne!(other.public.sign_public, sealed.public.sign_public);
+    assert_ne!(other.public.seal_public, sealed.public.seal_public);
+}
+
+#[test]
+fn user_keys_draw_two_seeds_then_the_nonce() {
+    let v = my_vault();
+    let mut draws = ReplayRng::new(vec![vec![1; 32], vec![2; 32], vec![3; 24]]);
+    let (keys, sealed) = new_user_keys(&mut draws, &v, 5).unwrap();
+    draws.finish().unwrap();
+    assert_eq!(&sealed.keys_wrap[..24], &[3; 24]);
+    assert_eq!(
+        keys.sign_public(),
+        ferret_core::testing::prim::ed25519_public_key(&[1; 32])
+    );
+    assert_eq!(
+        keys.seal_public(),
+        UserKeys::from_test_seeds([9; 32], [2; 32]).seal_public()
+    );
+    assert_eq!(sealed.public.key_generation, 5);
+}
+
+#[test]
+fn the_self_signature_and_the_wrap_aad_are_the_specified_tlv() {
+    let v = my_vault();
+    let mut draws = ReplayRng::new(vec![vec![0x41; 32], vec![0x42; 32], vec![0x43; 24]]);
+    let (_, sealed) = new_user_keys(&mut draws, &v, 3).unwrap();
+    let p = &sealed.public;
+
+    // self_sig = Ed25519.Sign(sk_s, TLV[label, suite, account_id,
+    // key_generation, x_public]), written out with literal tag numbers.
+    let mut msg = label("ferret/v1/user-keys");
+    msg.extend(t(0x03, &[1]));
+    msg.extend(t(0x10, ctx().account_id.as_bytes()));
+    msg.extend(t(0x24, &3u64.to_be_bytes()));
+    msg.extend(t(0x3b, &p.seal_public));
+    ferret_core::testing::prim::ed25519_verify(&p.sign_public, &msg, &p.self_sig).unwrap();
+    let want = ferret_core::testing::prim::ed25519_sign(&[0x41; 32], &msg).unwrap();
+    assert_eq!(p.self_sig, want);
+
+    // keys_wrap = AEAD(VK, nonce, seed_s ‖ seed_x, aad = TLV[label, suite,
+    // account_id, vault_id, vk_epoch, key_generation]).
+    let mut aad = label("ferret/v1/user-keys/wrap");
+    aad.extend(t(0x03, &[1]));
+    aad.extend(t(0x10, ctx().account_id.as_bytes()));
+    aad.extend(t(0x11, ctx().vault_id.as_bytes()));
+    aad.extend(t(0x20, &1u64.to_be_bytes()));
+    aad.extend(t(0x24, &3u64.to_be_bytes()));
+    let pt = ferret_core::testing::prim::aead_open(&[7; 32], &aad, &sealed.keys_wrap).unwrap();
+    let mut seeds = vec![0x41; 32];
+    seeds.extend([0x42; 32]);
+    assert_eq!(pt, seeds);
+}
+
+#[test]
+fn user_keys_fail_closed_under_another_vault_account_epoch_or_generation() {
+    let v = my_vault();
+    let (_, sealed) = new_user_keys(&mut rng("aad"), &v, 2).unwrap();
+
+    // Another vault key (same ids and epoch).
+    assert_eq!(
+        open_user_keys(&unlocked(ctx(), 8), &sealed).err(),
+        Some(Error::Decrypt)
+    );
+    // Another account.
+    let c = VaultContext {
+        account_id: account(0x12),
+        ..ctx()
+    };
+    assert_eq!(
+        open_user_keys(&unlocked(c, 7), &sealed).err(),
+        Some(Error::Decrypt)
+    );
+    // Another vault.
+    let c = VaultContext {
+        vault_id: vault(0x23),
+        ..ctx()
+    };
+    assert_eq!(
+        open_user_keys(&unlocked(c, 7), &sealed).err(),
+        Some(Error::Decrypt)
+    );
+    // Another epoch of the same vault key.
+    let c = VaultContext {
+        vk_epoch: 2,
+        ..ctx()
+    };
+    assert_eq!(
+        open_user_keys(&unlocked(c, 7), &sealed).err(),
+        Some(Error::Decrypt)
+    );
+    // The stored epoch says another epoch than the vault's.
+    let mut s = sealed.clone();
+    s.vk_epoch = 2;
+    assert_eq!(open_user_keys(&v, &s).err(), Some(Error::Decrypt));
+    // Another generation (the AAD and the self-signature both bind it).
+    let mut s = sealed.clone();
+    s.public.key_generation = 3;
+    assert_eq!(open_user_keys(&v, &s).err(), Some(Error::Decrypt));
+    // A changed byte of the wrap.
+    for at in [0, 30, KEYS_WRAP_LEN - 1] {
+        let mut s = sealed.clone();
+        s.keys_wrap[at] ^= 1;
+        assert_eq!(open_user_keys(&v, &s).err(), Some(Error::Decrypt), "{at}");
+    }
+    // The original still opens.
+    open_user_keys(&v, &sealed).unwrap();
+}
+
+#[test]
+fn a_changed_self_signature_or_public_key_is_refused() {
+    let v = my_vault();
+    let (_, sealed) = new_user_keys(&mut rng("sig"), &v, 1).unwrap();
+    let other = other_keys(0x31, 1, "someone else");
+
+    let mut changed: Vec<(&str, SealedUserKeys)> = Vec::new();
+    let mut s = sealed.clone();
+    s.public.self_sig[10] ^= 0x80;
+    changed.push(("self_sig", s));
+    let mut s = sealed.clone();
+    s.public.sign_public = other.sign_public;
+    changed.push(("sign_public", s));
+    let mut s = sealed.clone();
+    s.public.seal_public = other.seal_public;
+    changed.push(("seal_public", s));
+    let mut s = sealed.clone();
+    s.public.account_id = account(0x31);
+    changed.push(("account_id", s));
+    // Both keys of someone else with that person's valid self-signature: the
+    // signature verifies, but the keys are not the ones the seeds give.
+    let mut s = sealed.clone();
+    s.public.sign_public = other.sign_public;
+    s.public.seal_public = other.seal_public;
+    s.public.self_sig = other.self_sig;
+    changed.push(("all keys of another account", s));
+
+    for (what, s) in &changed {
+        assert_eq!(open_user_keys(&v, s).err(), Some(Error::Decrypt), "{what}");
+    }
+    for (what, s) in changed.iter().take(4) {
+        assert_eq!(
+            verify_user_keys_public(&s.public).err(),
+            Some(Error::Decrypt),
+            "{what}"
+        );
+    }
+
+    // A generation outside 1 ..= 2^32 - 1 is malformed before anything else.
+    for g in [0, MAX_KEY_GENERATION + 1, u64::MAX] {
+        let mut p = sealed.public.clone();
+        p.key_generation = g;
+        assert_eq!(
+            verify_user_keys_public(&p).err(),
+            Some(Error::Malformed(MalformedKind::UserKeys)),
+            "{g}"
+        );
+    }
+    verify_user_keys_public(&sealed.public).unwrap();
+}
+
+#[test]
+fn new_user_keys_takes_a_generation_from_1_to_2_pow_32_minus_1() {
+    let v = my_vault();
+    assert_eq!(
+        new_user_keys(&mut ReplayRng::new(vec![]), &v, 0).err(),
+        Some(Error::Malformed(MalformedKind::UserKeys))
+    );
+    assert_eq!(
+        new_user_keys(&mut ReplayRng::new(vec![]), &v, MAX_KEY_GENERATION + 1).err(),
+        Some(Error::GenerationExhausted)
+    );
+    let (keys, sealed) = new_user_keys(&mut rng("max"), &v, MAX_KEY_GENERATION).unwrap();
+    assert_eq!(sealed.public.key_generation, MAX_KEY_GENERATION);
+    assert_eq!(
+        open_user_keys(&v, &sealed).unwrap().seal_public(),
+        keys.seal_public()
+    );
+    assert_eq!(
+        keys.public(ctx().account_id, 0).err(),
+        Some(Error::Malformed(MalformedKind::UserKeys))
+    );
+}
+
+#[test]
+fn a_rotation_is_a_higher_generation_with_new_seeds() {
+    let v = my_vault();
+    let (_, first) = new_user_keys(&mut rng("gen 1"), &v, 1).unwrap();
+    let (_, second) = new_user_keys(&mut rng("gen 2"), &v, 2).unwrap();
+    open_user_keys(&v, &second).unwrap();
+    assert_ne!(first.public.seal_public, second.public.seal_public);
+    // The contact who confirmed generation 1 sees a change.
+    let mut book = ContactBook::empty();
+    book.confirm("me@example.test", first.public.clone(), 10)
+        .unwrap();
+    assert_eq!(
+        book.state_of(&second.public, None).unwrap(),
+        ContactState::Changed
+    );
+    assert_eq!(
+        book.state_of(&first.public, None).unwrap(),
+        ContactState::Verified
+    );
+}
+
+#[test]
+fn user_keys_have_no_debug_of_their_seeds() {
+    let keys = UserKeys::from_test_seeds([0xc4; 32], [0xd5; 32]);
+    let shown = format!("{keys:?}");
+    assert!(shown.contains("redacted"), "{shown}");
+    for canary in ["c4", "d5", "196", "213"] {
+        assert!(!shown.contains(canary), "{shown}");
+    }
+    assert!(!shown.contains(&he(&keys.seal_public())));
+    let alt = format!("{keys:#?}");
+    assert!(!alt.contains("c4") && !alt.contains("d5"), "{alt}");
+}
+
+#[test]
+fn seal_public_is_hpke_derive_key_pair_of_seed_x() {
+    // RFC 9180 Appendix A.2.1: DeriveKeyPair(ikmR) = (skRm, pkRm) and
+    // DeriveKeyPair(ikmE) = (skEm, pkEm) for DHKEM(X25519, HKDF-SHA256).
+    let text = std::fs::read_to_string(vectors_dir().join("external/rfc9180-hpke.json")).unwrap();
+    let file: Value = serde_json::from_str(&text).unwrap();
+    let s = &file["setup"];
+    assert_eq!(s["mode"], 0);
+    assert_eq!(s["kem_id"], 0x20);
+    assert_eq!(s["kdf_id"], 1);
+    assert_eq!(s["aead_id"], 3);
+    for (ikm, sk, pk) in [("ikmR", "skRm", "pkRm"), ("ikmE", "skEm", "pkEm")] {
+        let keys = UserKeys::from_test_seeds([0x11; 32], hexn(&s[ikm]));
+        assert_eq!(he(&keys.seal_public()), s[pk].as_str().unwrap(), "{pk}");
+        // The appendix prints the scalar as the KDF made it; RFC 9180
+        // § 7.1.2 has SerializePrivateKey clamp it for X25519 (RFC 7748
+        // § 5), which is the form the crate keeps.
+        let mut want: [u8; 32] = hexn(&s[sk]);
+        want[0] &= 248;
+        want[31] &= 127;
+        want[31] |= 64;
+        assert_eq!(keys.test_seal_secret(), want, "{sk}");
+    }
+    // The signing key does not depend on seed_x, and seal_public does not
+    // depend on seed_s.
+    let a = UserKeys::from_test_seeds([1; 32], hexn(&s["ikmR"]));
+    let b = UserKeys::from_test_seeds([2; 32], hexn(&s["ikmR"]));
+    assert_eq!(a.seal_public(), b.seal_public());
+    assert_ne!(a.sign_public(), b.sign_public());
+}
+
+// --------------------------------------------------------- own-key pins
+
+fn pin(keys: &UserKeysPublic, restore_epoch: u64) -> OwnKeysPin {
+    OwnKeysPin {
+        keys: keys.pinned(),
+        restore_epoch,
+    }
+}
+
+#[test]
+fn own_keys_without_a_pin_are_made_on_404_and_opened_otherwise() {
+    let (_, sealed) = new_user_keys(&mut rng("own"), &my_vault(), 4).unwrap();
+    assert_eq!(
+        own_keys_action(None, None, 7).unwrap(),
+        OwnKeysAction::Create { key_generation: 1 }
+    );
+    assert_eq!(
+        own_keys_action(None, Some(&sealed.public), 7).unwrap(),
+        OwnKeysAction::Open
+    );
+}
+
+#[test]
+fn older_or_other_own_keys_inside_the_pins_epoch_are_refused() {
+    let v = my_vault();
+    let (_, g3) = new_user_keys(&mut rng("g3"), &v, 3).unwrap();
+    let (_, g2) = new_user_keys(&mut rng("g2"), &v, 2).unwrap();
+    let (_, other3) = new_user_keys(&mut rng("other g3"), &v, 3).unwrap();
+    let (_, g4) = new_user_keys(&mut rng("g4"), &v, 4).unwrap();
+    let p = pin(&g3.public, 10);
+    for epoch in [10, 9] {
+        // A lower generation, other keys at the pinned one, and no keys at
+        // all (404) are an attack or a denial: never a reason to rotate.
+        for shown in [Some(&g2.public), Some(&other3.public), None] {
+            assert_eq!(
+                own_keys_action(Some(&p), shown, epoch).err(),
+                Some(Error::UserKeysOlder),
+                "epoch {epoch}"
+            );
+        }
+        assert_eq!(
+            own_keys_action(Some(&p), Some(&g3.public), epoch).unwrap(),
+            OwnKeysAction::Open
+        );
+        // A higher generation is another device's rotation.
+        assert_eq!(
+            own_keys_action(Some(&p), Some(&g4.public), epoch).unwrap(),
+            OwnKeysAction::Open
+        );
+    }
+}
+
+#[test]
+fn after_a_newer_restore_epoch_the_device_rotates_forward_above_its_pin() {
+    let v = my_vault();
+    let (_, g3) = new_user_keys(&mut rng("g3"), &v, 3).unwrap();
+    let (_, g2) = new_user_keys(&mut rng("g2"), &v, 2).unwrap();
+    let (_, other3) = new_user_keys(&mut rng("other g3"), &v, 3).unwrap();
+    let (_, g5) = new_user_keys(&mut rng("g5"), &v, 5).unwrap();
+    let p = pin(&g3.public, 10);
+    for shown in [Some(&g2.public), Some(&other3.public), None] {
+        assert_eq!(
+            own_keys_action(Some(&p), shown, 11).unwrap(),
+            OwnKeysAction::RotateForward { key_generation: 4 }
+        );
+    }
+    assert_eq!(
+        own_keys_action(Some(&p), Some(&g3.public), 11).unwrap(),
+        OwnKeysAction::Open
+    );
+    assert_eq!(
+        own_keys_action(Some(&p), Some(&g5.public), 11).unwrap(),
+        OwnKeysAction::Open
+    );
+    // A pin at the last generation has no generation to rotate to.
+    let mut last = pin(&g3.public, 10);
+    last.keys.key_generation = MAX_KEY_GENERATION;
+    assert_eq!(
+        own_keys_action(Some(&last), None, 11).err(),
+        Some(Error::GenerationExhausted)
+    );
+}
+
+#[test]
+fn the_record_pins_own_keys_only_upwards_inside_an_epoch() {
+    let v = my_vault();
+    let (_, g1) = new_user_keys(&mut rng("g1"), &v, 1).unwrap();
+    let (_, g2) = new_user_keys(&mut rng("g2"), &v, 2).unwrap();
+    let (_, other2) = new_user_keys(&mut rng("other g2"), &v, 2).unwrap();
+    let mut r = SharingRecord::empty();
+    assert_eq!(
+        r.own_keys_action(None, 5).unwrap(),
+        OwnKeysAction::Create { key_generation: 1 }
+    );
+    r.pin_own_keys(&g2.public, 5).unwrap();
+    assert_eq!(
+        r.pin_own_keys(&g1.public, 5).err(),
+        Some(Error::UserKeysOlder)
+    );
+    assert_eq!(
+        r.pin_own_keys(&other2.public, 5).err(),
+        Some(Error::UserKeysOlder)
+    );
+    assert_eq!(r.own_keys.unwrap().keys, g2.public.pinned());
+    assert_eq!(r.own_keys_action(None, 5).err(), Some(Error::UserKeysOlder));
+    assert_eq!(
+        r.own_keys_action(None, 6).unwrap(),
+        OwnKeysAction::RotateForward { key_generation: 3 }
+    );
+    // After an accepted restore the forward rotation is pinned, with the new
+    // epoch.
+    let (_, g3) = new_user_keys(&mut rng("g3"), &v, 3).unwrap();
+    r.pin_own_keys(&g3.public, 6).unwrap();
+    assert_eq!(r.own_keys.unwrap().restore_epoch, 6);
+    assert_eq!(
+        r.own_keys_action(Some(&g2.public), 6).err(),
+        Some(Error::UserKeysOlder)
+    );
+}
+
+// ---------------------------------------------------- fingerprint, code
+
+#[test]
+fn the_fingerprint_is_sha256_of_the_specified_tlv() {
+    let p = other_keys(0x31, 7, "fp");
+    let mut msg = label("ferret/v1/user-key-fp");
+    msg.extend(t(0x03, &[1]));
+    msg.extend(t(0x10, p.account_id.as_bytes()));
+    msg.extend(t(0x3a, &p.sign_public));
+    msg.extend(t(0x3b, &p.seal_public));
+    let want: [u8; 32] = Sha256::digest(&msg).into();
+    assert_eq!(user_key_fingerprint(&p), want);
+    // The generation is not part of it: the code names the keys.
+    let mut q = p.clone();
+    q.key_generation = 8;
+    assert_eq!(user_key_fingerprint(&q), want);
+}
+
+#[test]
+fn the_sharing_code_is_six_groups_of_five_digits() {
+    for n in 0..50u8 {
+        let p = other_keys(0x40 + n, 1, &format!("code {n}"));
+        let code = sharing_code(&p);
+        let groups: Vec<&str> = code.split(' ').collect();
+        assert_eq!(groups.len(), 6, "{code}");
+        assert_eq!(code.len(), 35);
+        let fp = user_key_fingerprint(&p);
+        for (i, g) in groups.iter().enumerate() {
+            assert_eq!(g.len(), 5, "{code}");
+            assert!(g.bytes().all(|b| b.is_ascii_digit()), "{code}");
+            let mut v = 0u64;
+            for b in &fp[5 * i..5 * i + 5] {
+                v = (v << 8) | u64::from(*b);
+            }
+            assert_eq!(g.parse::<u64>().unwrap(), v % 100_000, "{code} group {i}");
+        }
+    }
+    // The vectors pin codes with leading zeros.
+    let file = sharing_vectors();
+    let codes: Vec<&Case> = file
+        .cases
+        .iter()
+        .filter(|c| c.op == "sharing.code")
+        .collect();
+    assert!(codes.len() >= 4);
+    assert!(codes.iter().any(|c| {
+        c.expect.as_ref().unwrap()["code"]
+            .as_str()
+            .unwrap()
+            .split(' ')
+            .any(|g| g.starts_with('0'))
+    }));
+}
+
+#[test]
+fn a_swapped_key_changes_the_sharing_code() {
+    let p = other_keys(0x31, 1, "swap");
+    let q = other_keys(0x32, 1, "swap other");
+    let base = sharing_code(&p);
+    let mut s = p.clone();
+    s.sign_public = q.sign_public;
+    assert_ne!(sharing_code(&s), base);
+    let mut s = p.clone();
+    s.seal_public = q.seal_public;
+    assert_ne!(sharing_code(&s), base);
+    let mut s = p.clone();
+    std::mem::swap(&mut s.sign_public, &mut s.seal_public);
+    assert_ne!(sharing_code(&s), base);
+    let mut s = p.clone();
+    s.account_id = q.account_id;
+    assert_ne!(sharing_code(&s), base);
+    // The vectors have a pair that differs in one key only.
+    let file = sharing_vectors();
+    let swap: Vec<&Case> = file
+        .cases
+        .iter()
+        .filter(|c| c.id.starts_with("sharing_keys/code/swap"))
+        .collect();
+    assert_eq!(swap.len(), 2);
+    assert_ne!(swap[0].expect, swap[1].expect);
+}
+
+// ---------------------------------------------------------- contact book
+
+#[test]
+fn state_of_says_verified_changed_or_unknown() {
+    let mut book = ContactBook::empty();
+    let anna1 = other_keys(0x31, 1, "anna 1");
+    book.confirm("anna@example.test", anna1.clone(), 1_000)
+        .unwrap();
+    let c = book.get(&anna1.account_id).unwrap();
+    assert_eq!(c.email, "anna@example.test");
+    assert_eq!(c.verified_at, 1_000);
+    assert_eq!(c.keys, anna1.pinned());
+
+    assert_eq!(book.state_of(&anna1, None).unwrap(), ContactState::Verified);
+    // A new generation (a rotation).
+    let anna2 = other_keys(0x31, 2, "anna 2");
+    assert_eq!(book.state_of(&anna2, None).unwrap(), ContactState::Changed);
+    // New keys at the same generation.
+    let anna1b = other_keys(0x31, 1, "anna 1 again");
+    assert_eq!(book.state_of(&anna1b, None).unwrap(), ContactState::Changed);
+    // An account that is not in the book.
+    let bert = other_keys(0x32, 1, "bert");
+    assert_eq!(book.state_of(&bert, None).unwrap(), ContactState::Unknown);
+    // Keys whose self-signature does not verify are never judged.
+    let mut bad = anna1.clone();
+    bad.self_sig[0] ^= 1;
+    assert_eq!(book.state_of(&bad, None).err(), Some(Error::Decrypt));
+
+    // Confirming a changed contact replaces its entry.
+    book.confirm("anna@example.test", anna2.clone(), 2_000)
+        .unwrap();
+    assert_eq!(book.contacts().len(), 1);
+    assert_eq!(book.state_of(&anna2, None).unwrap(), ContactState::Verified);
+    assert!(book.remove(&anna2.account_id));
+    assert!(!book.remove(&anna2.account_id));
+    assert_eq!(book.state_of(&anna2, None).unwrap(), ContactState::Unknown);
+}
+
+#[test]
+fn a_lower_contact_generation_is_an_attack_whatever_the_book_says() {
+    let anna1 = other_keys(0x31, 1, "anna 1");
+    let anna2 = other_keys(0x31, 2, "anna 2");
+    let anna2b = other_keys(0x31, 2, "anna 2 other");
+    let mut book = ContactBook::empty();
+    book.confirm("anna@example.test", anna2.clone(), 5).unwrap();
+    // Lower than the book's pin.
+    assert_eq!(
+        book.state_of(&anna1, None).err(),
+        Some(Error::ContactKeyOlder)
+    );
+
+    // A restored book that holds generation 1 as confirmed, on a device whose
+    // record saw generation 2.
+    let mut old_book = ContactBook::empty();
+    old_book
+        .confirm("anna@example.test", anna1.clone(), 5)
+        .unwrap();
+    let pin = anna2.pinned();
+    assert_eq!(
+        old_book.state_of(&anna1, Some(&pin)).err(),
+        Some(Error::ContactKeyOlder)
+    );
+    // Other keys at the pinned generation.
+    assert_eq!(
+        old_book.state_of(&anna2b, Some(&pin)).err(),
+        Some(Error::ContactKeyOlder)
+    );
+    // Also when the book does not hold her at all.
+    assert_eq!(
+        ContactBook::empty().state_of(&anna1, Some(&pin)).err(),
+        Some(Error::ContactKeyOlder)
+    );
+    // The pinned keys themselves, and a higher generation, are judged by the
+    // book.
+    assert_eq!(
+        old_book.state_of(&anna2, Some(&pin)).unwrap(),
+        ContactState::Changed
+    );
+    assert_eq!(
+        book.state_of(&anna2, Some(&pin)).unwrap(),
+        ContactState::Verified
+    );
+}
+
+#[test]
+fn a_new_comparison_replaces_the_pin_also_downward() {
+    let anna1 = other_keys(0x31, 1, "anna 1");
+    let anna2 = other_keys(0x31, 2, "anna 2");
+    let mut book = ContactBook::empty();
+    book.confirm("anna@example.test", anna2.clone(), 5).unwrap();
+    let mut record = SharingRecord::empty();
+    record.confirm_contact(anna2.pinned());
+    assert_eq!(
+        book.state_of(&anna1, record.contact_pin(&anna1.account_id))
+            .err(),
+        Some(Error::ContactKeyOlder)
+    );
+    // After a legitimate restore her account is back at generation 1, and a
+    // new comparison of all 30 digits confirms it.
+    book.confirm("anna@example.test", anna1.clone(), 9).unwrap();
+    record.confirm_contact(anna1.pinned());
+    assert_eq!(
+        book.state_of(&anna1, record.contact_pin(&anna1.account_id))
+            .unwrap(),
+        ContactState::Verified
+    );
+    assert!(record.confirmed_here(&anna1.account_id));
+    assert!(!record.confirmed_here(&account(0x99)));
+}
+
+#[test]
+fn the_record_raises_a_contact_pin_it_sees_and_refuses_an_older_one() {
+    let anna1 = other_keys(0x31, 1, "anna 1");
+    let anna2 = other_keys(0x31, 2, "anna 2");
+    let anna2b = other_keys(0x31, 2, "anna 2 other");
+    let mut r = SharingRecord::empty();
+    r.note_contact(&anna1.pinned()).unwrap();
+    r.note_contact(&anna2.pinned()).unwrap();
+    assert_eq!(r.contact_pin(&anna1.account_id), Some(&anna2.pinned()));
+    assert_eq!(
+        r.note_contact(&anna1.pinned()).err(),
+        Some(Error::ContactKeyOlder)
+    );
+    assert_eq!(
+        r.note_contact(&anna2b.pinned()).err(),
+        Some(Error::ContactKeyOlder)
+    );
+    r.note_contact(&anna2.pinned()).unwrap();
+    assert!(!r.confirmed_here(&anna1.account_id));
+    assert_eq!(r.contact_pins.len(), 1);
+}
+
+#[test]
+fn confirm_checks_the_e_mail_and_the_keys() {
+    let mut book = ContactBook::empty();
+    let anna = other_keys(0x31, 1, "anna");
+    assert_eq!(
+        book.confirm("", anna.clone(), 1).err(),
+        Some(Error::InvalidInput(InputError::TooShort))
+    );
+    let too_long = "a".repeat(MAX_EMAIL_BYTES + 1);
+    assert_eq!(
+        book.confirm(&too_long, anna.clone(), 1).err(),
+        Some(Error::InvalidInput(InputError::TooLong))
+    );
+    let mut bad = anna.clone();
+    bad.self_sig[3] ^= 4;
+    assert_eq!(book.confirm("a@b", bad, 1).err(), Some(Error::Decrypt));
+    assert!(book.contacts().is_empty());
+    book.confirm(&long_email(1), anna, 1).unwrap();
+}
+
+#[test]
+fn the_101st_contact_is_contacts_full() {
+    let mut book = ContactBook::empty();
+    for n in 0..MAX_CONTACTS {
+        let id = sharer(u32::try_from(n).unwrap());
+        book.confirm(&email(n), keys_for(id, &format!("c{n}"), 1), 1)
+            .unwrap();
+    }
+    assert_eq!(book.contacts().len(), MAX_CONTACTS);
+    let extra = keys_for(sharer(1_000), "one more", 1);
+    assert_eq!(
+        book.confirm("x@example.test", extra, 1).err(),
+        Some(Error::ContactsFull)
+    );
+    assert_eq!(book.contacts().len(), MAX_CONTACTS);
+    // Replacing one of the hundred is still allowed.
+    let again = keys_for(sharer(5), "c5 rotated", 2);
+    book.confirm(&email(5), again.clone(), 2).unwrap();
+    assert_eq!(book.contacts().len(), MAX_CONTACTS);
+    assert_eq!(book.state_of(&again, None).unwrap(), ContactState::Verified);
+}
+
+/// Keys of a fresh account with this id.
+fn keys_for(id: AccountId, seed: &str, generation: u64) -> UserKeysPublic {
+    let c = VaultContext {
+        account_id: id,
+        vault_id: VaultId::from_bytes([0x77; 16]),
+        vk_epoch: 1,
+    };
+    let v = UnlockedVault::from_vault_key(c, VaultKey::from_test_bytes([0x66; 32])).unwrap();
+    new_user_keys(&mut rng(seed), &v, generation)
+        .unwrap()
+        .1
+        .public
+}
+
+/// 100 contacts in their largest form: the longest e-mails, the largest
+/// generation and time stamp.
+fn full_book() -> ContactBook {
+    let mut book = ContactBook::empty();
+    for n in 0..MAX_CONTACTS {
+        let id = sharer(u32::try_from(n).unwrap());
+        let p = keys_for(id, &format!("full {n}"), MAX_KEY_GENERATION);
+        book.confirm(&long_email(n), p, u64::MAX).unwrap();
+    }
+    book
+}
+
+/// Fills a book with floors, one per sharer (the largest form per floor),
+/// until the next one does not fit. Returns how many fit.
+fn fill_floors(book: &mut ContactBook, start: u32) -> u32 {
+    let mut n = 0u32;
+    loop {
+        match book.set_floor(sharer(start + n), item(start + n), u64::MAX, 3) {
+            Ok(true) => n += 1,
+            Err(Error::ContactsFull) => return n,
+            other => panic!("{other:?}"),
+        }
+        assert!(n <= 1_000);
+    }
+}
+
+#[test]
+fn contacts_fit_the_padded_body_limit_at_100() {
+    let v = my_vault();
+    let mut book = full_book();
+    // About 450 to 500 floors, one per sharer, fit next to 100 contacts with
+    // the longest e-mails (Appendix B).
+    let n = fill_floors(&mut book, 10_000);
+    assert!((400..=600).contains(&n), "{n} floors fit");
+    assert_eq!(book.floor_count(), usize::try_from(n).unwrap());
+    // The CBOR fits the padded body exactly as the rule says.
+    let len = book.to_cbor().unwrap().len();
+    assert!(len < 61_440, "{len}");
+    // A full book still seals and opens, and fits what the server stores.
+    let blob = seal_contacts(&mut rng("full"), &v, &book, 1).unwrap();
+    assert_eq!(blob.len(), 24 + 61_440 + 16);
+    assert!(blob.len() <= 65_536);
+    assert_eq!(open_contacts(&v, 1, &blob).unwrap(), book);
+    // With 99 contacts and the room filled with floors, the 100th contact
+    // does not fit: contacts_full, and nothing changed.
+    assert!(book.remove(&sharer(0)));
+    assert!(fill_floors(&mut book, 50_000) > 0);
+    let before = book.clone();
+    assert_eq!(
+        book.confirm(&long_email(0), keys_for(sharer(0), "back", 1), 1)
+            .err(),
+        Some(Error::ContactsFull)
+    );
+    assert_eq!(book, before);
+    assert_eq!(book.contacts().len(), MAX_CONTACTS - 1);
+    // Grouped floors take less room: 1 000 floors of one sharer fit next to
+    // 100 contacts with short e-mails.
+    let mut grouped = ContactBook::empty();
+    for n in 0..MAX_CONTACTS {
+        let id = sharer(u32::try_from(n).unwrap());
+        grouped
+            .confirm(&email(n), keys_for(id, &format!("g{n}"), 1), 1)
+            .unwrap();
+    }
+    for n in 0..u32::try_from(MAX_FLOORS).unwrap() {
+        assert!(grouped.set_floor(sharer(1), item(n), 1, 3).unwrap());
+    }
+    assert_eq!(grouped.floor_count(), MAX_FLOORS);
+    // The 1 001st is refused by count.
+    assert_eq!(
+        grouped.set_floor(sharer(1), item(5_000), 1, 3).err(),
+        Some(Error::ContactsFull)
+    );
+    seal_contacts(&mut rng("grouped"), &v, &grouped, 2).unwrap();
+}
+
+#[test]
+fn ended_floors_go_first_oldest_first_and_active_ones_stay() {
+    let mut book = full_book();
+    fill_floors(&mut book, 10_000);
+    // Every share is still active: nothing can be dropped.
+    assert_eq!(
+        book.set_floor_making_room(sharer(30_000), item(1), 1, 3, |_, _| true)
+            .err(),
+        Some(Error::ContactsFull)
+    );
+    // The shares of floors 0 to 9 have ended: the oldest of them go first.
+    let ended = |s: &AccountId| (0..10).any(|k| *s == sharer(10_000 + k));
+    assert!(
+        book.set_floor_making_room(sharer(30_000), item(1), 1, 3, |s, _| !ended(s))
+            .unwrap()
+    );
+    assert_eq!(book.floor(&sharer(30_000), &item(1), 3), Some(1));
+    assert_eq!(
+        book.floor(&sharer(10_000), &item(10_000), 3),
+        None,
+        "the oldest ended floor went first"
+    );
+    assert_eq!(
+        book.floor(&sharer(10_009), &item(10_009), 3),
+        Some(u64::MAX),
+        "a newer ended floor stayed"
+    );
+    assert_eq!(
+        book.floor(&sharer(10_010), &item(10_010), 3),
+        Some(u64::MAX),
+        "an active floor stays"
+    );
+    // A contact is never dropped, and confirming one makes room the same way.
+    assert_eq!(book.contacts().len(), MAX_CONTACTS);
+    assert!(book.remove(&sharer(7)));
+    let wide = keys_for(sharer(7), "wide", MAX_KEY_GENERATION);
+    book.confirm_making_room(&long_email(7), wide.clone(), u64::MAX, |s, _| !ended(s))
+        .unwrap();
+    assert_eq!(book.state_of(&wide, None).unwrap(), ContactState::Verified);
+}
+
+#[test]
+fn floors_only_rise_and_belong_to_a_restore_epoch() {
+    let mut book = ContactBook::empty();
+    assert_eq!(book.floors_epoch(), 0);
+    assert!(book.set_floor(sharer(1), item(1), 5, 3).unwrap());
+    assert_eq!(book.floors_epoch(), 3);
+    assert_eq!(book.floor(&sharer(1), &item(1), 3), Some(5));
+    // Never lowered.
+    assert!(book.set_floor(sharer(1), item(1), 4, 3).unwrap());
+    assert_eq!(book.floor(&sharer(1), &item(1), 3), Some(5));
+    assert!(book.set_floor(sharer(1), item(1), 9, 3).unwrap());
+    assert_eq!(book.floor(&sharer(1), &item(1), 3), Some(9));
+    assert!(book.set_floor(sharer(1), item(2), 1, 3).unwrap());
+    assert!(book.set_floor(sharer(2), item(1), 1, 3).unwrap());
+    assert_eq!(book.floor_count(), 3);
+    // A device that has not accepted the book's epoch writes no floors and
+    // still sees them hold.
+    assert!(!book.set_floor(sharer(1), item(3), 1, 2).unwrap());
+    assert_eq!(book.floor(&sharer(1), &item(1), 2), Some(9));
+    // After a newer accepted epoch the older floors no longer hold an item
+    // back, and the first floor of the new epoch starts the list again.
+    assert_eq!(book.floor(&sharer(1), &item(1), 4), None);
+    assert!(book.set_floor(sharer(1), item(1), 2, 4).unwrap());
+    assert_eq!(book.floors_epoch(), 4);
+    assert_eq!(book.floor(&sharer(1), &item(1), 4), Some(2));
+    assert_eq!(book.floor_count(), 1);
+}
+
+#[test]
+fn a_merge_takes_the_floors_of_the_higher_epoch_as_a_whole() {
+    let mut old = ContactBook::empty();
+    old.set_floor(sharer(1), item(1), 50, 3).unwrap();
+    old.set_floor(sharer(1), item(2), 60, 3).unwrap();
+    let mut new = ContactBook::empty();
+    new.set_floor(sharer(1), item(1), 2, 4).unwrap();
+
+    // The newer epoch wins as a whole, never per item by maximum.
+    let mut merged = new.clone();
+    merged.merge_floors(&old);
+    assert_eq!(merged.floors_epoch(), 4);
+    assert_eq!(merged.floor(&sharer(1), &item(1), 4), Some(2));
+    assert_eq!(merged.floor(&sharer(1), &item(2), 4), None);
+    let mut merged = old.clone();
+    merged.merge_floors(&new);
+    assert_eq!(merged.floors_epoch(), 4);
+    assert_eq!(merged.floor(&sharer(1), &item(1), 4), Some(2));
+    assert_eq!(merged.floor_count(), 1);
+
+    // Inside one epoch the higher floor of each item wins.
+    let mut a = ContactBook::empty();
+    a.set_floor(sharer(1), item(1), 10, 3).unwrap();
+    a.set_floor(sharer(2), item(1), 1, 3).unwrap();
+    let mut b = ContactBook::empty();
+    b.set_floor(sharer(1), item(1), 20, 3).unwrap();
+    b.set_floor(sharer(1), item(2), 5, 3).unwrap();
+    a.merge_floors(&b);
+    assert_eq!(a.floor(&sharer(1), &item(1), 3), Some(20));
+    assert_eq!(a.floor(&sharer(1), &item(2), 3), Some(5));
+    assert_eq!(a.floor(&sharer(2), &item(1), 3), Some(1));
+    assert_eq!(a.floor_count(), 3);
+}
+
+/// A book in CBOR with unknown keys at every level that keeps them.
+fn book_with_unknown_keys() -> Vec<u8> {
+    let anna = other_keys(0x31, 3, "anna");
+    let contact = Cbor::Map(vec![
+        ("zz".into(), Cbor::text("before the known keys")),
+        ("a".into(), Cbor::Bytes(anna.account_id.as_bytes().to_vec())),
+        ("e".into(), Cbor::text("anna@example.test")),
+        ("s".into(), Cbor::Bytes(anna.sign_public.to_vec())),
+        ("x".into(), Cbor::Bytes(anna.seal_public.to_vec())),
+        ("g".into(), Cbor::uint(3)),
+        ("v".into(), Cbor::uint(1_700_000_000_000)),
+        ("nick".into(), Cbor::text("A")),
+    ]);
+    let mut f = item(1).as_bytes().to_vec();
+    f.extend(41u64.to_be_bytes());
+    let floors = Cbor::Map(vec![
+        ("a".into(), Cbor::Bytes(sharer(1).as_bytes().to_vec())),
+        ("f".into(), Cbor::Array(vec![Cbor::Bytes(f)])),
+        ("note".into(), Cbor::Bool(true)),
+    ]);
+    cbor::encode(&Cbor::Map(vec![
+        ("schema".into(), Cbor::uint(1)),
+        ("contacts".into(), Cbor::Array(vec![contact])),
+        ("floors_epoch".into(), Cbor::uint(6)),
+        ("floors".into(), Cbor::Array(vec![floors])),
+        ("later".into(), Cbor::Array(vec![Cbor::uint(1)])),
+    ]))
+    .unwrap()
+}
+
+#[test]
+fn contacts_round_trip_keep_unknown_keys_and_refuse_a_lower_or_other_rev() {
+    let v = my_vault();
+    let book = ContactBook::from_cbor(&book_with_unknown_keys()).unwrap();
+    assert_eq!(book.contacts().len(), 1);
+    assert_eq!(book.contacts()[0].extra.len(), 2);
+    assert_eq!(book.floor(&sharer(1), &item(1), 6), Some(41));
+    // Written back: the known keys first in schema order, then the unknown
+    // keys in the order they were read.
+    let written = cbor::decode(&book.to_cbor().unwrap()).unwrap();
+    let keys = |v: &Cbor| -> Vec<String> {
+        match v {
+            Cbor::Map(m) => m.iter().map(|(k, _)| k.clone()).collect(),
+            _ => panic!(),
+        }
+    };
+    assert_eq!(
+        keys(&written),
+        ["schema", "contacts", "floors_epoch", "floors", "later"]
+    );
+    let Some(Cbor::Array(cs)) = written.get("contacts") else {
+        panic!()
+    };
+    assert_eq!(keys(&cs[0]), ["a", "e", "s", "x", "g", "v", "zz", "nick"]);
+    let Some(Cbor::Array(fs)) = written.get("floors") else {
+        panic!()
+    };
+    assert_eq!(keys(&fs[0]), ["a", "f", "note"]);
+
+    let blob = seal_contacts(&mut rng("book"), &v, &book, 12).unwrap();
+    assert_eq!(blob.len(), 24 + 256 + 16 + 256);
+    let opened = open_contacts(&v, 12, &blob).unwrap();
+    assert_eq!(opened, book);
+    assert_eq!(opened.to_cbor().unwrap(), book.to_cbor().unwrap());
+    // `rev` is in the AAD: a lower or another revision does not open.
+    for rev in [11, 13, 0, u64::MAX] {
+        assert_eq!(
+            open_contacts(&v, rev, &blob).err(),
+            Some(Error::Decrypt),
+            "{rev}"
+        );
+    }
+    // Neither does another account, vault, epoch or vault key.
+    for c in [
+        VaultContext {
+            account_id: account(0x12),
+            ..ctx()
+        },
+        VaultContext {
+            vault_id: vault(0x23),
+            ..ctx()
+        },
+        VaultContext {
+            vk_epoch: 2,
+            ..ctx()
+        },
+    ] {
+        assert_eq!(
+            open_contacts(&unlocked(c, 7), 12, &blob).err(),
+            Some(Error::Decrypt)
+        );
+    }
+    assert_eq!(
+        open_contacts(&unlocked(ctx(), 8), 12, &blob).err(),
+        Some(Error::Decrypt)
+    );
+    // Nor the sharing record's key: K_contacts and K_record differ.
+    assert_eq!(open_sharing_record(&v, &blob).err(), Some(Error::Decrypt));
+    // More than the server stores is too large before any decryption.
+    assert_eq!(
+        open_contacts(&v, 12, &vec![0; 65_537]).err(),
+        Some(Error::TooLarge)
+    );
+}
+
+#[test]
+fn the_contacts_aad_is_the_specified_tlv() {
+    let v = my_vault();
+    let book = ContactBook::empty();
+    let blob = seal_contacts(&mut ReplayRng::new(vec![vec![5; 24]]), &v, &book, 9).unwrap();
+    let mut aad = label("ferret/v1/contacts");
+    aad.extend(t(0x03, &[1]));
+    aad.extend(t(0x10, ctx().account_id.as_bytes()));
+    aad.extend(t(0x11, ctx().vault_id.as_bytes()));
+    aad.extend(t(0x20, &1u64.to_be_bytes()));
+    aad.extend(t(0x22, &9u64.to_be_bytes()));
+    let k = derived_keys(&ctx(), &vk(7)).unwrap();
+    let padded = ferret_core::testing::prim::aead_open(&k.k_contacts, &aad, &blob).unwrap();
+    assert_eq!(padded.len(), 256);
+    let len = ferret_core::item::pad::unpad(&padded).unwrap();
+    assert_eq!(&padded[..len], book.to_cbor().unwrap().as_slice());
+    let empty = cbor::decode(&book.to_cbor().unwrap()).unwrap();
+    assert_eq!(empty.get("schema"), Some(&Cbor::uint(1)));
+    assert_eq!(empty.get("contacts"), Some(&Cbor::Array(vec![])));
+    assert_eq!(empty.get("floors_epoch"), Some(&Cbor::uint(0)));
+    assert_eq!(empty.get("floors"), Some(&Cbor::Array(vec![])));
+}
+
+#[test]
+fn a_malformed_book_is_refused() {
+    let anna = other_keys(0x31, 1, "anna");
+    let entry = |acct: &[u8], email: &str, g: u64| {
+        Cbor::Map(vec![
+            ("a".into(), Cbor::Bytes(acct.to_vec())),
+            ("e".into(), Cbor::text(email)),
+            ("s".into(), Cbor::Bytes(anna.sign_public.to_vec())),
+            ("x".into(), Cbor::Bytes(anna.seal_public.to_vec())),
+            ("g".into(), Cbor::uint(g)),
+            ("v".into(), Cbor::uint(1)),
+        ])
+    };
+    let book = |contacts: Vec<Cbor>, floors: Vec<Cbor>| {
+        cbor::encode(&Cbor::Map(vec![
+            ("schema".into(), Cbor::uint(1)),
+            ("contacts".into(), Cbor::Array(contacts)),
+            ("floors_epoch".into(), Cbor::uint(0)),
+            ("floors".into(), Cbor::Array(floors)),
+        ]))
+        .unwrap()
+    };
+    let a = anna.account_id.as_bytes();
+    let bad = Error::Malformed(MalformedKind::ContactBook);
+    // Two entries for one account, a short account id, an empty or too long
+    // e-mail, a generation of 0.
+    for bytes in [
+        book(vec![entry(a, "a@b", 1), entry(a, "c@d", 1)], vec![]),
+        book(vec![entry(&a[..15], "a@b", 1)], vec![]),
+        book(vec![entry(a, "", 1)], vec![]),
+        book(vec![entry(a, &"x".repeat(255), 1)], vec![]),
+        book(vec![entry(a, "a@b", 0)], vec![]),
+        book(vec![entry(a, "a@b", MAX_KEY_GENERATION + 1)], vec![]),
+        // A floor entry that is not 24 bytes, and one sharer listed twice.
+        book(
+            vec![],
+            vec![Cbor::Map(vec![
+                ("a".into(), Cbor::Bytes(a.to_vec())),
+                ("f".into(), Cbor::Array(vec![Cbor::Bytes(vec![0; 23])])),
+            ])],
+        ),
+        book(
+            vec![],
+            vec![
+                Cbor::Map(vec![
+                    ("a".into(), Cbor::Bytes(a.to_vec())),
+                    ("f".into(), Cbor::Array(vec![])),
+                ]),
+                Cbor::Map(vec![
+                    ("a".into(), Cbor::Bytes(a.to_vec())),
+                    ("f".into(), Cbor::Array(vec![])),
+                ]),
+            ],
+        ),
+    ] {
+        assert_eq!(ContactBook::from_cbor(&bytes).err(), Some(bad));
+    }
+    // 101 contacts.
+    let many: Vec<Cbor> = (0..=MAX_CONTACTS)
+        .map(|n| entry(sharer(u32::try_from(n).unwrap()).as_bytes(), "a@b", 1))
+        .collect();
+    assert_eq!(ContactBook::from_cbor(&book(many, vec![])).err(), Some(bad));
+    // More than 1 000 floors.
+    let floors: Vec<Cbor> = (0..=u32::try_from(MAX_FLOORS).unwrap())
+        .map(|n| {
+            let mut f = item(n).as_bytes().to_vec();
+            f.extend(1u64.to_be_bytes());
+            Cbor::Map(vec![
+                ("a".into(), Cbor::Bytes(sharer(n).as_bytes().to_vec())),
+                ("f".into(), Cbor::Array(vec![Cbor::Bytes(f)])),
+            ])
+        })
+        .collect();
+    assert_eq!(
+        ContactBook::from_cbor(&book(vec![], floors)).err(),
+        Some(bad)
+    );
+    // Another schema is not read.
+    let other = cbor::encode(&Cbor::Map(vec![("schema".into(), Cbor::uint(2))])).unwrap();
+    assert_eq!(
+        ContactBook::from_cbor(&other).err(),
+        Some(Error::Unsupported)
+    );
+}
+
+// ------------------------------------------------------ sharing record
+
+#[test]
+fn the_sharing_record_round_trips_under_k_record_only() {
+    let v = my_vault();
+    let mut r = SharingRecord::empty();
+    let (_, own) = new_user_keys(&mut rng("own"), &v, 2).unwrap();
+    r.pin_own_keys(&own.public, 4).unwrap();
+    r.book_floor = Some(BookFloor {
+        rev: 17,
+        restore_epoch: 4,
+    });
+    r.confirm_contact(other_keys(0x31, 1, "anna").pinned());
+    r.note_contact(&other_keys(0x32, 3, "bert").pinned())
+        .unwrap();
+    r.note_item(item(1), 5, [0xab; 32]);
+    r.note_item(item(1), 4, [0xcd; 32]);
+    assert_eq!(r.item(&item(1)), Some((5, [0xab; 32])));
+    r.note_item(item(1), 6, [0xcd; 32]);
+    assert_eq!(r.item(&item(1)), Some((6, [0xcd; 32])));
+    r.extra.push(("later".into(), Cbor::uint(3)));
+
+    let blob = seal_sharing_record(&mut rng("record"), &v, &r).unwrap();
+    let opened = open_sharing_record(&v, &blob).unwrap();
+    assert_eq!(opened, r);
+    assert_eq!(opened.to_cbor().unwrap(), r.to_cbor().unwrap());
+
+    // The AAD binds account, vault and epoch; K_record is not K_contacts.
+    for c in [
+        VaultContext {
+            account_id: account(0x12),
+            ..ctx()
+        },
+        VaultContext {
+            vault_id: vault(0x23),
+            ..ctx()
+        },
+        VaultContext {
+            vk_epoch: 2,
+            ..ctx()
+        },
+    ] {
+        assert_eq!(
+            open_sharing_record(&unlocked(c, 7), &blob).err(),
+            Some(Error::Decrypt)
+        );
+    }
+    assert_eq!(open_contacts(&v, 0, &blob).err(), Some(Error::Decrypt));
+    let mut aad = label("ferret/v1/sharing-record");
+    aad.extend(t(0x03, &[1]));
+    aad.extend(t(0x10, ctx().account_id.as_bytes()));
+    aad.extend(t(0x11, ctx().vault_id.as_bytes()));
+    aad.extend(t(0x20, &1u64.to_be_bytes()));
+    let k = derived_keys(&ctx(), &vk(7)).unwrap();
+    ferret_core::testing::prim::aead_open(&k.k_record, &aad, &blob).unwrap();
+    assert_ne!(k.k_record, k.k_contacts);
+}
+
+#[test]
+fn the_record_holds_the_floor_of_the_book() {
+    let mut r = SharingRecord::empty();
+    r.check_book(1, 3).unwrap();
+    r.note_book(5, 3);
+    r.check_book(5, 3).unwrap();
+    r.check_book(6, 3).unwrap();
+    assert_eq!(r.check_book(4, 3).err(), Some(Error::ContactsOlder));
+    // An older accepted epoch than the floor's does not lower it either.
+    assert_eq!(r.check_book(4, 2).err(), Some(Error::ContactsOlder));
+    // After a newer accepted restore the floor starts again.
+    r.check_book(1, 4).unwrap();
+    r.note_book(2, 4);
+    assert_eq!(
+        r.book_floor,
+        Some(BookFloor {
+            rev: 2,
+            restore_epoch: 4
+        })
+    );
+    // Never lowered by a note.
+    r.note_book(1, 4);
+    assert_eq!(
+        r.book_floor,
+        Some(BookFloor {
+            rev: 2,
+            restore_epoch: 4
+        })
+    );
+}
+
+// --------------------------------------------------------------- ids, keys
+
+#[test]
+fn share_ids_are_16_raw_bytes() {
+    let id = ShareId::from_bytes([3; 16]);
+    assert_eq!(ShareId::LEN, 16);
+    assert_eq!(id.as_bytes(), &[3; 16]);
+    assert_ne!(id, ShareId::from_bytes([4; 16]));
+}
+
+#[test]
+fn k_contacts_and_k_record_are_vk_derive_of_their_names() {
+    let k = derived_keys(&ctx(), &vk(7)).unwrap();
+    let mut salt = label("ferret/v1/vk-derive");
+    salt.extend(t(0x10, ctx().account_id.as_bytes()));
+    salt.extend(t(0x11, ctx().vault_id.as_bytes()));
+    salt.extend(t(0x20, &1u64.to_be_bytes()));
+    let mut want = [0u8; 32];
+    ferret_core::testing::prim::hkdf_sha256(&salt, &[7; 32], b"ferret/v1/contacts", &mut want)
+        .unwrap();
+    assert_eq!(k.k_contacts, want);
+    ferret_core::testing::prim::hkdf_sha256(
+        &salt,
+        &[7; 32],
+        b"ferret/v1/sharing-record",
+        &mut want,
+    )
+    .unwrap();
+    assert_eq!(k.k_record, want);
+    let all: BTreeSet<[u8; 32]> = [
+        k.k_head,
+        k.k_del,
+        k.k_meta,
+        k.seed_a,
+        k.k_contacts,
+        k.k_record,
+    ]
+    .into();
+    assert_eq!(all.len(), 6);
+}
+
+// ---------------------------------------------------------------- vectors
+
+fn sharing_vectors() -> vector::VectorFile {
+    vector::load(&vectors_dir().join("internal/sharing_keys.json")).unwrap()
+}
+
+fn ctx_of(i: &Value) -> VaultContext {
+    VaultContext {
+        account_id: AccountId::from_bytes(hexn(&i["account_id"])),
+        vault_id: VaultId::from_bytes(hexn(&i["vault_id"])),
+        vk_epoch: u64s(&i["vk_epoch"]),
+    }
+}
+
+fn vault_of(i: &Value) -> UnlockedVault {
+    UnlockedVault::from_vault_key(ctx_of(i), VaultKey::from_test_bytes(hexn(&i["vk"]))).unwrap()
+}
+
+fn public_of(p: &Value) -> UserKeysPublic {
+    UserKeysPublic {
+        account_id: AccountId::from_bytes(hexn(&p["account_id"])),
+        key_generation: u64s(&p["key_generation"]),
+        sign_public: hexn(&p["sign_public"]),
+        seal_public: hexn(&p["seal_public"]),
+        self_sig: hexn(&p["self_sig"]),
+    }
+}
+
+fn run_sharing_case(case: &Case, rng: &mut ReplayRng) -> Result<Outcome, Error> {
+    let i = &case.input;
+    let output = match case.op.as_str() {
+        "sharing.vk_derive" => {
+            let k = derived_keys(&ctx_of(i), &VaultKey::from_test_bytes(hexn(&i["vk"])))?;
+            json!({ "k_contacts": he(&k.k_contacts), "k_record": he(&k.k_record) })
+        }
+        "sharing.user_keys.seal" => {
+            let (_, s) = new_user_keys(rng, &vault_of(i), u64s(&i["key_generation"]))?;
+            json!({
+                "sign_public": he(&s.public.sign_public),
+                "seal_public": he(&s.public.seal_public),
+                "self_sig": he(&s.public.self_sig),
+                "keys_wrap": he(&s.keys_wrap),
+            })
+        }
+        "sharing.user_keys.open" => {
+            let sealed = SealedUserKeys {
+                public: public_of(&i["public"]),
+                vk_epoch: u64s(&i["sealed_vk_epoch"]),
+                keys_wrap: hexn(&i["keys_wrap"]),
+            };
+            let keys = open_user_keys(&vault_of(i), &sealed)?;
+            json!({ "sign_public": he(&keys.sign_public()), "seal_public": he(&keys.seal_public()) })
+        }
+        "sharing.user_keys.verify" => {
+            verify_user_keys_public(&public_of(&i["public"]))?;
+            json!({})
+        }
+        "sharing.code" => {
+            let p = UserKeysPublic {
+                account_id: AccountId::from_bytes(hexn(&i["account_id"])),
+                key_generation: 1,
+                sign_public: hexn(&i["sign_public"]),
+                seal_public: hexn(&i["seal_public"]),
+                self_sig: [0; 64],
+            };
+            json!({ "fingerprint": he(&user_key_fingerprint(&p)), "code": sharing_code(&p) })
+        }
+        "sharing.contacts.seal" => {
+            let book = ContactBook::from_cbor(&hex(&i["book"]))?;
+            json!({ "blob": he(&seal_contacts(rng, &vault_of(i), &book, u64s(&i["rev"]))?) })
+        }
+        "sharing.contacts.open" => {
+            let book = open_contacts(&vault_of(i), u64s(&i["rev"]), &hex(&i["blob"]))?;
+            json!({ "book": he(&book.to_cbor()?) })
+        }
+        "sharing.record.seal" => {
+            let record = SharingRecord::from_cbor(&hex(&i["record"]))?;
+            json!({ "blob": he(&seal_sharing_record(rng, &vault_of(i), &record)?) })
+        }
+        "sharing.record.open" => {
+            let record = open_sharing_record(&vault_of(i), &hex(&i["blob"]))?;
+            json!({ "record": he(&record.to_cbor()?) })
+        }
+        other => panic!("unexpected op {other}"),
+    };
+    Ok(Outcome {
+        output,
+        intermediate: None,
+    })
+}
+
+#[test]
+fn the_internal_vectors_reproduce() {
+    let file = sharing_vectors();
+    assert_eq!(file.group, "sharing_keys");
+    let ops: BTreeSet<&str> = file.cases.iter().map(|c| c.op.as_str()).collect();
+    for op in [
+        "sharing.vk_derive",
+        "sharing.user_keys.seal",
+        "sharing.user_keys.open",
+        "sharing.user_keys.verify",
+        "sharing.code",
+        "sharing.contacts.seal",
+        "sharing.contacts.open",
+        "sharing.record.seal",
+        "sharing.record.open",
+    ] {
+        assert!(ops.contains(op), "no cases for {op}");
+    }
+    assert!(
+        file.cases
+            .iter()
+            .any(|c| c.status == vector::Status::Invalid)
+    );
+    let report = vector::run_all(&file, run_sharing_case);
+    assert!(report.failures.is_empty(), "{:?}", report.failures);
+    assert_eq!(report.passed, file.cases.len());
+}
