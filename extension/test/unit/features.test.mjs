@@ -1,5 +1,7 @@
 // The build flags. `save` (saving and updating passwords from the extension, and the
-// generator), `unlock` (PIN and passkey unlock) and `passkeys` (Ferret as a passkey provider): all on in a release and in the test variant. A test build can turn
+// generator), `unlock` (PIN and passkey unlock) and `passkeys` (Ferret as a passkey provider): all on in a release and in the test variant.
+// `edit` (editing, making and deleting items in the popup): on in the test variant, off in a release until its gate, and only
+// with `save`. A test build can turn
 // any of them off (`--features none`), and "off" means that no path of the feature is there. A package built with `save` off holds no capture script,
 // serves none of the feature's messages (a handler for one only refuses), and
 // shows none of its controls.
@@ -27,7 +29,7 @@ import { PASSKEY_SCRIPT_IDS, removePasskeyScripts } from "../../src/background/p
 import { CONTENT_TYPES, UI_TYPES } from "../../src/shared/protocol.mjs";
 import { readGraph } from "./importGraph.mjs";
 import {
-  build, DEFAULT_FEATURES, FEATURE_FILES, FEATURES, FEATURES_FILE, featuresModule, featureProblems, isTestOnlyPath, PAGE_WORLD_PATTERN, PASSKEY_CLEANUP_FILE, PASSKEY_FILES,
+  build, DEFAULT_FEATURES, EDIT_FILES, EDIT_GEN_EXPORTS, EDIT_GEN_FILE, EDIT_PAGES_GEN_FILE, editGenModule, FEATURE_FILES, FEATURE_NEEDS, FEATURES, FEATURES_FILE, featuresModule, featureProblems, isTestOnlyPath, PAGE_WORLD_PATTERN, PASSKEY_CLEANUP_FILE, PASSKEY_FILES,
   PASSKEY_SCRIPT_ID_PREFIX, PASSKEY_WASM_EXPORTS, parseFeatures, RELEASE_FEATURES, releaseProblems, readInternalHosts, SAVE_FILES, sha256, UNLOCK_FILES, UNLOCK_STORE_FILE, UNLOCK_WASM_EXPORTS, unlockStoreModule, WASM_FILES,
   WasmLacksPasskeysError, WasmLacksUnlockError, wasmPasskeyProblems, wasmUnlockProblems,
 } from "../../scripts/build.mjs";
@@ -91,6 +93,25 @@ const PASSKEY_PATHS = Object.freeze({
   /** The prefix of the ids of the scripts it registers, and the one module that may name them with the feature off. */
   scriptIds: PASSKEY_SCRIPT_ID_PREFIX,
   cleanup: PASSKEY_CLEANUP_FILE,
+});
+
+/**
+ * What belongs to the `edit` feature (editing, making and deleting items in the popup). It follows the rules of the other
+ * features, with `data-feature="edit"`. A package with the feature off holds none of its files, serves none of its types
+ * (a handler that stays refuses them), shows none of its controls, and its generated modules import nothing.
+ */
+const EDIT_PATHS = Object.freeze({
+  /** Package files of the feature: the one list, `EDIT_FILES` of the build (the guard test below finds a file that is missing from it). */
+  files: EDIT_FILES,
+  /** Message types of the feature: each change that adds a type adds it here. */
+  types: /** @type {readonly string[]} */ (Object.freeze(["item_edit_open", "item_save", "item_new_prefill", "item_delete", "item_undo", "totp_preview"])),
+  /** The attribute every control of the feature carries. */
+  control: 'data-feature="edit"',
+  controlInCode: /["']data-feature["']\s*:\s*["']edit["']|data-feature=\\?["']edit/,
+  /** The generated modules through which code outside the feature reaches it. */
+  gens: Object.freeze([EDIT_GEN_FILE, EDIT_PAGES_GEN_FILE]),
+  /** The names of the files of the feature, for the guard over the tree (a handler of the feature stays in every package). */
+  named: /(?:^|\/)(?:itemWrite|editFlow|itemForm\w*|trashToast)\.(?:mjs|html)$/,
 });
 
 /** The refusal of a handler whose feature is off (the router's own `not_available`): for each of the types it serves. */
@@ -216,13 +237,13 @@ async function savePathsIn(dir, files) {
   return found;
 }
 
-/** @param {string} dir @returns {Promise<{ save: boolean, unlock: boolean, passkeys: boolean }>} */
+/** @param {string} dir @returns {Promise<{ save: boolean, unlock: boolean, passkeys: boolean, edit: boolean }>} */
 const featuresOf = async (dir) => (await import(pathToFileURL(join(dir, ...FEATURES_FILE.split("/"))).href)).FEATURES;
 
 test("the_save_feature_is_on_in_release_and_in_test", async () => {
-  assert.deepEqual([...FEATURES], ["save", "unlock", "passkeys"]);
+  assert.deepEqual([...FEATURES], ["save", "unlock", "passkeys", "edit"]);
   assert.deepEqual([...DEFAULT_FEATURES.release], ["save", "unlock", "passkeys"]);
-  assert.deepEqual([...DEFAULT_FEATURES.test], ["save", "unlock", "passkeys"]);
+  assert.deepEqual([...DEFAULT_FEATURES.test], ["save", "unlock", "passkeys", "edit"]);
   assert.deepEqual([...RELEASE_FEATURES], ["save", "unlock", "passkeys"], "a release has save on");
   assert.deepEqual([...SAVE_FILES], [...SAVE_PATHS.files]);
 
@@ -233,12 +254,12 @@ test("the_save_feature_is_on_in_release_and_in_test", async () => {
       const release = await build({ ...options, out: join(env.out, `r-${manifest}`), manifest, variant: "release" });
       const testBuild = await build({ ...options, out: join(env.out, `t-${manifest}`), manifest, variant: "test" });
       assert.deepEqual(release.features, ["passkeys", "save", "unlock"]);
-      assert.deepEqual(testBuild.features, ["passkeys", "save", "unlock"]);
+      assert.deepEqual(testBuild.features, ["edit", "passkeys", "save", "unlock"]);
       // The generated module says so, in each package, and cannot be changed at run time.
       const releaseOn = await featuresOf(release.dir);
       const testOn = await featuresOf(testBuild.dir);
-      assert.deepEqual({ ...releaseOn }, { save: true, unlock: true, passkeys: true }, manifest);
-      assert.deepEqual({ ...testOn }, { save: true, unlock: true, passkeys: true }, manifest);
+      assert.deepEqual({ ...releaseOn }, { save: true, unlock: true, passkeys: true, edit: false }, manifest);
+      assert.deepEqual({ ...testOn }, { save: true, unlock: true, passkeys: true, edit: true }, manifest);
       assert.equal(Object.isFrozen(releaseOn), true);
       assert.equal(release.files.get(FEATURES_FILE)?.toString("utf8"), featuresModule(["save", "unlock", "passkeys"], new Map()));
       // The capture script and its sources are in the release, and no test-only code is.
@@ -248,7 +269,7 @@ test("the_save_feature_is_on_in_release_and_in_test", async () => {
 
     // --features overrides the variant's default: a test build with the feature off.
     const testOff = await build({ ...options, out: join(env.out, "t-off"), manifest: "mv2", variant: "test", features: [] });
-    assert.deepEqual({ ...(await featuresOf(testOff.dir)) }, { save: false, unlock: false, passkeys: false });
+    assert.deepEqual({ ...(await featuresOf(testOff.dir)) }, { save: false, unlock: false, passkeys: false, edit: false });
     // A release with it off is refused by the build's own release check.
     await assert.rejects(build({ ...options, out: join(env.out, "r-off"), manifest: "mv2", variant: "release", features: [] }), /the feature save is off, which a release must have on/);
     await assert.rejects(build({ ...options, out: join(env.out, "x"), variant: "test", features: ["autosave"] }), /unknown feature "autosave"/);
@@ -264,7 +285,9 @@ test("the_save_feature_is_on_in_release_and_in_test", async () => {
   assert.deepEqual(parseFeatures("save,unlock,passkeys"), ["passkeys", "save", "unlock"]);
   assert.deepEqual(parseFeatures("passkeys"), ["passkeys"]);
   assert.deepEqual(parseFeatures("none"), []);
-  for (const bad of ["", " ", "save,save", "save,", "Save", "all"]) assert.throws(() => parseFeatures(bad), /features/, JSON.stringify(bad));
+  assert.deepEqual(parseFeatures("save,edit"), ["edit", "save"]);
+  assert.deepEqual(parseFeatures("save,unlock,passkeys,edit"), ["edit", "passkeys", "save", "unlock"]);
+  for (const bad of ["", " ", "save,save", "save,", "Save", "all", "edit", "unlock,passkeys,edit"]) assert.throws(() => parseFeatures(bad), /features/, JSON.stringify(bad));
 
   // The module is the build's: a source file of that name fails the build.
   const planted = makeRoot({ "src/shared/features.mjs": "export const FEATURES = Object.freeze({ save: true, unlock: false });\n" });
@@ -285,7 +308,7 @@ test("a_package_with_save_off_has_no_capture_offer_or_generator_path", async () 
     const options = { root: env.root, webRoot: env.webRoot, wasmTar: env.tarPath };
     for (const manifest of ["mv2", "mv3"]) {
       const off = await build({ ...options, out: join(env.out, manifest), manifest, variant: "test", features: [] });
-      assert.deepEqual({ ...(await featuresOf(off.dir)) }, { save: false, unlock: false, passkeys: false });
+      assert.deepEqual({ ...(await featuresOf(off.dir)) }, { save: false, unlock: false, passkeys: false, edit: false });
       assert.deepEqual(await savePathsIn(off.dir, off.files), [], manifest);
     }
   } finally {
@@ -362,12 +385,14 @@ test("every_message_type_is_a_u1_type_or_listed_as_a_type_of_the_save_feature", 
     "sync_state", "unlock",
   ]);
   const all = [...Object.keys(UI_TYPES), ...Object.keys(CONTENT_TYPES)];
-  const unaccounted = all.filter((type) => !FIRST_RELEASE_TYPES.includes(type) && !SAVE_PATHS.types.includes(type) && !UNLOCK_PATHS.types.includes(type) && !PASSKEY_PATHS.types.includes(type));
+  const unaccounted = all.filter((type) => !FIRST_RELEASE_TYPES.includes(type) && !SAVE_PATHS.types.includes(type) && !UNLOCK_PATHS.types.includes(type) && !PASSKEY_PATHS.types.includes(type) && !EDIT_PATHS.types.includes(type));
   assert.deepEqual(unaccounted, [], "a type that is in no list");
   // And everything listed as the feature's that exists is a type of a table (a stale name is found).
-  for (const type of ["form_capture", "form_gone", "page_ready", "capture_settings", "sync_items", "item_conflict", "item_resolve", "item_discard"]) {
+  for (const type of ["form_capture", "form_gone", "page_ready", "capture_settings", "sync_items", "item_conflict", "item_resolve", "item_discard", ...EDIT_PATHS.types]) {
     assert.ok(all.includes(type), type);
   }
+  // The types of the `edit` feature are UI types only: no content script can ask for an edit.
+  for (const type of EDIT_PATHS.types) assert.equal(Object.hasOwn(CONTENT_TYPES, type), false, type);
 });
 
 // ------------------------------------------------------------------------------------------------ the `unlock` feature
@@ -411,12 +436,12 @@ async function unlockPathsIn(dir, files) {
 }
 
 test("the_unlock_feature_is_on_in_release_and_in_test", async () => {
-  assert.deepEqual([...FEATURES], ["save", "unlock", "passkeys"]);
+  assert.deepEqual([...FEATURES], ["save", "unlock", "passkeys", "edit"]);
   assert.deepEqual([...DEFAULT_FEATURES.release], ["save", "unlock", "passkeys"], "a release has unlock on");
-  assert.deepEqual([...DEFAULT_FEATURES.test], ["save", "unlock", "passkeys"], "the test variant has it on");
+  assert.deepEqual([...DEFAULT_FEATURES.test], ["save", "unlock", "passkeys", "edit"], "the test variant has it on");
   assert.deepEqual([...RELEASE_FEATURES], ["save", "unlock", "passkeys"]);
   assert.deepEqual([...UNLOCK_FILES], [...UNLOCK_PATHS.files]);
-  assert.deepEqual(Object.keys(FEATURE_FILES).sort(), ["passkeys", "save", "unlock"]);
+  assert.deepEqual(Object.keys(FEATURE_FILES).sort(), ["edit", "passkeys", "save", "unlock"]);
 
   const env = makeRoot({
     // A window page of the feature: in the package with the feature on, and left out with it off.
@@ -432,8 +457,8 @@ test("the_unlock_feature_is_on_in_release_and_in_test", async () => {
       const release = await build({ ...options, out: join(env.out, `r-${manifest}`), manifest, variant: "release" });
       const testBuild = await build({ ...options, out: join(env.out, `t-${manifest}`), manifest, variant: "test" });
       assert.deepEqual(release.features, ["passkeys", "save", "unlock"], manifest);
-      assert.deepEqual({ ...(await featuresOf(release.dir)) }, { save: true, unlock: true, passkeys: true }, manifest);
-      assert.deepEqual({ ...(await featuresOf(testBuild.dir)) }, { save: true, unlock: true, passkeys: true }, manifest);
+      assert.deepEqual({ ...(await featuresOf(release.dir)) }, { save: true, unlock: true, passkeys: true, edit: false }, manifest);
+      assert.deepEqual({ ...(await featuresOf(testBuild.dir)) }, { save: true, unlock: true, passkeys: true, edit: true }, manifest);
       assert.equal(release.files.get(FEATURES_FILE)?.toString("utf8"), featuresModule(["save", "unlock", "passkeys"], new Map()));
       for (const path of UNLOCK_PATHS.files) {
         assert.equal(release.files.has(path), true, `${manifest}: ${path} is in a release`);
@@ -443,11 +468,11 @@ test("the_unlock_feature_is_on_in_release_and_in_test", async () => {
     }
     // Each flag on its own: unlock alone leaves out the files of save, and save alone those of unlock.
     const unlockOnly = await build({ ...options, out: join(env.out, "u-only"), manifest: "mv2", variant: "test", features: ["unlock"] });
-    assert.deepEqual({ ...(await featuresOf(unlockOnly.dir)) }, { save: false, unlock: true, passkeys: false });
+    assert.deepEqual({ ...(await featuresOf(unlockOnly.dir)) }, { save: false, unlock: true, passkeys: false, edit: false });
     for (const path of SAVE_FILES) assert.equal(unlockOnly.files.has(path), false, path);
     for (const path of UNLOCK_PATHS.files) assert.equal(unlockOnly.files.has(path), true, path);
     const saveOnly = await build({ ...options, out: join(env.out, "s-only"), manifest: "mv2", variant: "test", features: ["save"] });
-    assert.deepEqual({ ...(await featuresOf(saveOnly.dir)) }, { save: true, unlock: false, passkeys: false });
+    assert.deepEqual({ ...(await featuresOf(saveOnly.dir)) }, { save: true, unlock: false, passkeys: false, edit: false });
     for (const path of UNLOCK_PATHS.files) assert.equal(saveOnly.files.has(path), false, path);
     for (const path of SAVE_FILES) assert.equal(saveOnly.files.has(path), true, path);
   } finally {
@@ -763,7 +788,7 @@ test("a_release_with_unlock_on_is_not_built_against_a_package_that_lacks_what_un
 
     // The same package is fine where the unlock feature is off, and in the test variant (which takes a package of the tree).
     const off = await build({ ...options, out: join(env.out, "old-test"), manifest: "mv2", variant: "test", features: ["save"] });
-    assert.deepEqual({ ...(await featuresOf(off.dir)) }, { save: true, unlock: false, passkeys: false });
+    assert.deepEqual({ ...(await featuresOf(off.dir)) }, { save: true, unlock: false, passkeys: false, edit: false });
 
     // A package that has them: the release is built.
     pin(current);
@@ -825,11 +850,11 @@ async function passkeyPathsIn(dir, files, extraTypes = []) {
 }
 
 test("the_passkeys_feature_is_on_in_release_and_in_test", async () => {
-  assert.deepEqual([...FEATURES], ["save", "unlock", "passkeys"]);
+  assert.deepEqual([...FEATURES], ["save", "unlock", "passkeys", "edit"]);
   assert.deepEqual([...DEFAULT_FEATURES.release], ["save", "unlock", "passkeys"], "a release has passkeys on");
-  assert.deepEqual([...DEFAULT_FEATURES.test], ["save", "unlock", "passkeys"], "the test variant has it on");
+  assert.deepEqual([...DEFAULT_FEATURES.test], ["save", "unlock", "passkeys", "edit"], "the test variant has it on");
   assert.deepEqual([...RELEASE_FEATURES], ["save", "unlock", "passkeys"]);
-  assert.deepEqual(Object.keys(FEATURE_FILES).sort(), ["passkeys", "save", "unlock"]);
+  assert.deepEqual(Object.keys(FEATURE_FILES).sort(), ["edit", "passkeys", "save", "unlock"]);
   assert.equal(PASSKEY_CLEANUP_FILE, "background/passkeyCleanup.mjs");
   assert.deepEqual([...PASSKEY_SCRIPT_IDS], ["ferret-passkey-main", "ferret-passkey-bridge"]);
   for (const id of PASSKEY_SCRIPT_IDS) assert.ok(id.startsWith(PASSKEY_SCRIPT_ID_PREFIX), id);
@@ -849,10 +874,10 @@ test("the_passkeys_feature_is_on_in_release_and_in_test", async () => {
       const release = await build({ ...options, out: join(env.out, `r-${manifest}`), manifest, variant: "release" });
       const testBuild = await build({ ...options, out: join(env.out, `t-${manifest}`), manifest, variant: "test" });
       assert.deepEqual([...release.features].sort(), ["passkeys", "save", "unlock"], manifest);
-      assert.deepEqual({ ...(await featuresOf(release.dir)) }, { save: true, unlock: true, passkeys: true }, manifest);
-      assert.deepEqual({ ...(await featuresOf(testBuild.dir)) }, { save: true, unlock: true, passkeys: true }, manifest);
+      assert.deepEqual({ ...(await featuresOf(release.dir)) }, { save: true, unlock: true, passkeys: true, edit: false }, manifest);
+      assert.deepEqual({ ...(await featuresOf(testBuild.dir)) }, { save: true, unlock: true, passkeys: true, edit: true }, manifest);
       assert.equal(release.files.get(FEATURES_FILE)?.toString("utf8"), featuresModule(["save", "unlock", "passkeys"], new Map()));
-      assert.equal(testBuild.files.get(FEATURES_FILE)?.toString("utf8"), featuresModule(["save", "unlock", "passkeys"], new Map()));
+      assert.equal(testBuild.files.get(FEATURES_FILE)?.toString("utf8"), featuresModule(["save", "unlock", "passkeys", "edit"], new Map()));
       for (const path of PASSKEY_PATHS.files) {
         // The test stand-in of the chooser page is test-only: a release leaves it out like any test-only file.
         assert.equal(release.files.has(path), !isTestOnlyPath(path), `${manifest}: ${path} in a release`);
@@ -865,11 +890,11 @@ test("the_passkeys_feature_is_on_in_release_and_in_test", async () => {
     }
     // Each flag on its own: passkeys alone leaves out the files of the others, and the others leave out those of passkeys.
     const passkeysOnly = await build({ ...options, out: join(env.out, "p-only"), manifest: "mv2", variant: "test", features: ["passkeys"] });
-    assert.deepEqual({ ...(await featuresOf(passkeysOnly.dir)) }, { save: false, unlock: false, passkeys: true });
+    assert.deepEqual({ ...(await featuresOf(passkeysOnly.dir)) }, { save: false, unlock: false, passkeys: true, edit: false });
     for (const path of [...SAVE_FILES, ...UNLOCK_FILES]) assert.equal(passkeysOnly.files.has(path), false, path);
     assert.equal(passkeysOnly.files.has("pages/passkey.html"), true);
     const others = await build({ ...options, out: join(env.out, "o-only"), manifest: "mv2", variant: "test", features: ["save", "unlock"] });
-    assert.deepEqual({ ...(await featuresOf(others.dir)) }, { save: true, unlock: true, passkeys: false });
+    assert.deepEqual({ ...(await featuresOf(others.dir)) }, { save: true, unlock: true, passkeys: false, edit: false });
     assert.deepEqual(await passkeyPathsIn(others.dir, others.files), []);
     // A package with nothing on holds nothing of the feature either.
     const none = await build({ ...options, out: join(env.out, "none"), manifest: "mv2", variant: "test", features: [] });
@@ -1017,9 +1042,9 @@ test("a_release_with_passkeys_on_is_not_built_against_a_package_that_lacks_what_
 
     // The same package is fine where the feature is off, and in the test variant (which takes the package of the tree).
     const off = await build({ ...options, out: join(env.out, "old-off"), manifest: "mv2", variant: "test", features: ["save", "unlock"] });
-    assert.deepEqual({ ...(await featuresOf(off.dir)) }, { save: true, unlock: true, passkeys: false });
+    assert.deepEqual({ ...(await featuresOf(off.dir)) }, { save: true, unlock: true, passkeys: false, edit: false });
     const oldTest = await build({ ...options, out: join(env.out, "old-test"), manifest: "mv2", variant: "test" });
-    assert.deepEqual({ ...(await featuresOf(oldTest.dir)) }, { save: true, unlock: true, passkeys: true });
+    assert.deepEqual({ ...(await featuresOf(oldTest.dir)) }, { save: true, unlock: true, passkeys: true, edit: true });
 
     // A package that has them: the release is built.
     pin(current, "0.12.0");
@@ -1236,4 +1261,278 @@ test("every_file_of_the_passkey_feature_in_the_tree_is_listed", () => {
   // The list holds each file once, and the joined scripts come as a pair with their sources.
   assert.equal(new Set(PASSKEY_FILES).size, PASSKEY_FILES.length);
   assert.ok(PASSKEY_FILES.includes("shared/webauthnWire.mjs"));
+});
+
+// ------------------------------------------------------------------------------------------------ the `edit` feature
+
+/**
+ * Every path of the `edit` feature that a package still has: a file of the feature, a handler of the register that serves
+ * one of its message types and does not refuse it, a page with one of its controls, a page module that builds such a
+ * control without asking FEATURES first, and a generated module of the feature that imports anything or gives anything
+ * but null.
+ * @param {string} dir the unpacked package
+ * @param {Map<string, Buffer>} files
+ * @param {{ types?: string[], files?: string[] }} [extra] probe types and files of the check's own test
+ * @returns {Promise<string[]>}
+ */
+async function editPathsIn(dir, files, extra = {}) {
+  /** @type {string[]} */
+  const found = [];
+  const types = [...EDIT_PATHS.types, ...(extra.types ?? [])];
+  for (const path of [...EDIT_PATHS.files, ...(extra.files ?? [])]) if (files.has(path)) found.push(`file ${path}`);
+  const register = files.get("background/handlers.gen.mjs")?.toString("utf8") ?? "";
+  const handlers = [...register.matchAll(/from "\.\/(handlers\/[^"]+)"/g)].map((m) => `background/${m[1]}`);
+  assert.ok(handlers.length > 0, "the register names the handlers");
+  for (const path of handlers) {
+    const handler = (await import(pathToFileURL(join(dir, ...path.split("/"))).href)).default;
+    const served = (handler?.types ?? []).filter((/** @type {string} */ type) => types.includes(type));
+    if (served.length > 0 && !(await refuses(handler, served))) found.push(`handler ${path} serves ${served.join(", ")}`);
+  }
+  for (const [path, bytes] of files) {
+    if (WASM_FILES.includes(path) || isTestOnlyPath(path)) continue;
+    const text = bytes.toString("utf8");
+    if (path.endsWith(".html") && text.includes(EDIT_PATHS.control)) found.push(`control in ${path}`);
+    if (path.startsWith("pages/") && path.endsWith(".mjs") && EDIT_PATHS.controlInCode.test(text) && !/from\s+["']\.\.\/shared\/features\.mjs["']/.test(text)) {
+      found.push(`control in ${path} without FEATURES`);
+    }
+  }
+  for (const gen of EDIT_PATHS.gens) {
+    const text = files.get(gen)?.toString("utf8");
+    if (text === undefined) continue;
+    if (/\bimport\b|\bfrom\b/.test(text.replace(/^\/\/.*$/gm, ""))) {
+      found.push(`import in ${gen}`);
+      continue;
+    }
+    const module = await import(pathToFileURL(join(dir, ...gen.split("/"))).href);
+    for (const [name, value] of Object.entries(module)) if (value !== null) found.push(`${gen} gives ${name}`);
+  }
+  return found;
+}
+
+test("the_edit_feature_is_on_in_test_and_off_in_release", async () => {
+  assert.deepEqual([...FEATURES], ["save", "unlock", "passkeys", "edit"]);
+  assert.deepEqual([...DEFAULT_FEATURES.test], ["save", "unlock", "passkeys", "edit"], "the test variant has edit on");
+  assert.deepEqual([...DEFAULT_FEATURES.release], ["save", "unlock", "passkeys"], "a release has edit off until the gate");
+  assert.deepEqual([...RELEASE_FEATURES], ["save", "unlock", "passkeys"], "the release check refuses edit");
+  assert.equal(FEATURE_FILES.edit, EDIT_FILES);
+  assert.deepEqual({ ...FEATURE_NEEDS }, { edit: "save" });
+  assert.equal(EDIT_GEN_FILE, "background/edit.gen.mjs");
+  assert.equal(EDIT_PAGES_GEN_FILE, "pages/edit.gen.mjs");
+  assert.deepEqual(Object.keys(EDIT_GEN_EXPORTS).sort(), [EDIT_GEN_FILE, EDIT_PAGES_GEN_FILE].sort());
+
+  const env = makeRoot();
+  try {
+    const options = { root: env.root, webRoot: env.webRoot, wasmTar: env.tarPath };
+    for (const manifest of ["mv2", "mv3"]) {
+      const release = await build({ ...options, out: join(env.out, `r-${manifest}`), manifest, variant: "release" });
+      const testBuild = await build({ ...options, out: join(env.out, `t-${manifest}`), manifest, variant: "test" });
+      assert.deepEqual(release.features, ["passkeys", "save", "unlock"], manifest);
+      assert.deepEqual(testBuild.features, ["edit", "passkeys", "save", "unlock"], manifest);
+      assert.equal((await featuresOf(release.dir)).edit, false, manifest);
+      assert.equal((await featuresOf(testBuild.dir)).edit, true, manifest);
+      // Both packages have the generated modules, each the one the build writes for its own features.
+      for (const gen of EDIT_PATHS.gens) {
+        assert.equal(release.files.get(gen)?.toString("utf8"), editGenModule(gen, release.features, new Map()), `${manifest}: ${gen}`);
+        assert.equal(testBuild.files.get(gen)?.toString("utf8"), editGenModule(gen, testBuild.features, new Map()), `${manifest}: ${gen}`);
+      }
+      for (const path of EDIT_FILES) {
+        assert.equal(release.files.has(path), false, `${manifest}: ${path} is not in a release`);
+        if (!isTestOnlyPath(path)) assert.equal(testBuild.files.has(path), true, `${manifest}: ${path} is in the test variant`);
+      }
+      assert.deepEqual(releaseProblems(release.files, readInternalHosts(env.root)), [], manifest);
+    }
+  } finally {
+    env.cleanup();
+  }
+
+  // The generated modules: with the feature on each re-exports its names, with it off each name is null and nothing is imported.
+  const probe = /** @type {const} */ ([["createItemWriter", "./itemWrite.mjs"], ["editableBy", "./itemWrite.mjs"]]);
+  assert.equal(
+    editGenModule(EDIT_GEN_FILE, ["save", "edit"], new Map(), probe),
+    '// Generated by scripts/build.mjs. Do not edit.\nexport { createItemWriter } from "./itemWrite.mjs";\nexport { editableBy } from "./itemWrite.mjs";\n',
+  );
+  assert.equal(
+    editGenModule(EDIT_GEN_FILE, ["save"], new Map(), probe),
+    "// Generated by scripts/build.mjs. Do not edit.\nexport const createItemWriter = null;\nexport const editableBy = null;\n",
+  );
+  assert.equal(editGenModule(EDIT_PAGES_GEN_FILE, ["save"], new Map(), []), "// Generated by scripts/build.mjs. Do not edit.\nexport {};\n");
+  assert.throws(() => editGenModule("background/other.gen.mjs", [], new Map()), /not a generated module of the edit feature/);
+  for (const bad of [[["a b", "./itemWrite.mjs"]], [["x", "../shared/protocol.mjs"]], [["x", "./item Write.mjs"]], [["x", "itemWrite.mjs"]]]) {
+    assert.throws(() => editGenModule(EDIT_GEN_FILE, ["save", "edit"], new Map(), /** @type {any} */ (bad)), /bad export/, JSON.stringify(bad));
+  }
+  // Every name a generated module gives comes from a file of the feature.
+  for (const [gen, names] of Object.entries(EDIT_GEN_EXPORTS)) {
+    for (const [, from] of names) assert.ok(EDIT_FILES.includes(`${dirname(gen)}/${from.slice(2)}`), `${gen}: ${from} is a file of the feature`);
+  }
+
+  // The modules are the build's: a source file of either name fails the build.
+  for (const gen of EDIT_PATHS.gens) {
+    const planted = makeRoot({ [`src/${gen}`]: "export {};\n" });
+    try {
+      await assert.rejects(
+        build({ root: planted.root, webRoot: planted.webRoot, out: planted.out, wasmTar: planted.tarPath, variant: "test" }),
+        new RegExp(`${gen.replace(/[./]/g, "\\$&")} is generated by the build`),
+      );
+    } finally {
+      planted.cleanup();
+    }
+  }
+});
+
+test("the_build_refuses_edit_without_save", async () => {
+  // The edit form generates passwords with the generator of `save`: a build that names `edit` without it would have a dead
+  // "Generate" button, and is refused before anything is built.
+  const env = makeRoot();
+  try {
+    const options = { root: env.root, webRoot: env.webRoot, wasmTar: env.tarPath, manifest: "mv2", variant: "test" };
+    for (const features of [["edit"], ["unlock", "passkeys", "edit"], ["unlock", "edit"]]) {
+      await assert.rejects(build({ ...options, out: join(env.out, features.join("-")), features }), /features: edit needs save/, features.join(","));
+    }
+    const both = await build({ ...options, out: join(env.out, "save-edit"), features: ["save", "edit"] });
+    assert.deepEqual({ ...(await featuresOf(both.dir)) }, { save: true, unlock: false, passkeys: false, edit: true });
+  } finally {
+    env.cleanup();
+  }
+  assert.throws(() => parseFeatures("edit"), /features: edit needs save/);
+  assert.throws(() => parseFeatures("passkeys,edit"), /features: edit needs save/);
+});
+
+test("the_release_check_refuses_a_release_build_with_edit_on", async () => {
+  const env = makeRoot();
+  try {
+    const options = { root: env.root, webRoot: env.webRoot, wasmTar: env.tarPath, manifest: "mv2" };
+    // The build's own release check refuses a release with the feature on.
+    await assert.rejects(
+      build({ ...options, out: join(env.out, "r-on"), variant: "release", features: [...RELEASE_FEATURES, "edit"] }),
+      /the feature edit is on, which a release may not have/,
+    );
+    const release = await build({ ...options, out: join(env.out, "r"), variant: "release" });
+    const hosts = readInternalHosts(env.root);
+    assert.deepEqual(releaseProblems(release.files, hosts), []);
+
+    // The check on a finished package: the features module with edit on, in every way it can be written.
+    for (const text of [
+      featuresModule([...RELEASE_FEATURES, "edit"], new Map()),
+      'export const FEATURES = Object.freeze({"save":true,"unlock":true,"passkeys":true,"edit":true});\n',
+      "export const FEATURES = Object.freeze({ save: true, unlock: true, passkeys: true, edit: true });\n",
+      "export const FEATURES = Object.freeze({ save: true, unlock: true, passkeys: true, 'edit': 1 });\n",
+      "export const FEATURES = Object.freeze({ save: true, unlock: true, passkeys: true, edit: !0 });\n",
+    ]) {
+      const files = new Map(release.files);
+      files.set(FEATURES_FILE, Buffer.from(text));
+      assert.ok(featureProblems(files).some((p) => /the feature edit is on, which a release may not have/.test(p)), text);
+    }
+    // A generated module of the feature that reaches its modules is refused too, whatever the features module says.
+    for (const gen of EDIT_PATHS.gens) {
+      const files = new Map(release.files);
+      files.set(gen, Buffer.from(editGenModule(gen, ["save", "edit"], new Map(), [["createItemWriter", "./itemWrite.mjs"]])));
+      assert.ok(featureProblems(files).includes(`${gen}: not the module the build writes without the edit feature, which a release may not have`), gen);
+    }
+    // A file of the feature in a release is refused (each file the feature adds to EDIT_FILES is checked here).
+    for (const path of EDIT_FILES) {
+      const files = new Map(release.files);
+      files.set(path, Buffer.from("export {};\n"));
+      if (isTestOnlyPath(path)) assert.ok(releaseProblems(files, hosts).some((p) => p.startsWith(`${path}: `)), path);
+      else assert.ok(featureProblems(files).includes(`${path}: belongs to the edit feature, which a release may not have`), path);
+    }
+
+    // The command the script runs (`scripts/check-ext-release.sh`) says no, with a non-zero status, to a package whose
+    // features module has the feature on, and yes to the real one.
+    const bad = join(env.out, "bad");
+    for (const [path, bytes] of release.files) {
+      const target = join(bad, ...path.split("/"));
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, path === FEATURES_FILE ? featuresModule([...RELEASE_FEATURES, "edit"], new Map()) : bytes);
+    }
+    const ran = spawnSync(process.execPath, [join(extensionRoot, "scripts", "build.mjs"), "--check-release", bad], { encoding: "utf8" });
+    assert.equal(ran.status, 1, ran.stdout + ran.stderr);
+    assert.match(ran.stderr, /the feature edit is on, which a release may not have/);
+    const good = spawnSync(process.execPath, [join(extensionRoot, "scripts", "build.mjs"), "--check-release", "--web-root", env.webRoot, release.dir], { encoding: "utf8" });
+    assert.equal(good.status, 0, good.stdout + good.stderr);
+  } finally {
+    env.cleanup();
+  }
+  // The script names the edit feature in its header, so a reader of it sees the rule.
+  assert.match(readFileSync(join(extensionRoot, "..", "scripts", "check-ext-release.sh"), "utf8"), /the `edit` feature/);
+});
+
+test("a_release_package_with_edit_off_has_no_edit_path", async () => {
+  // The repository's own sources: nothing of the feature in a release or in a test build with it off, in either manifest
+  // version: no file of EDIT_FILES, no handler that serves a type of the feature (one that stays refuses), no control, and
+  // generated modules that import nothing.
+  const env = makeRoot();
+  try {
+    const options = { root: env.root, webRoot: env.webRoot, wasmTar: env.tarPath };
+    for (const manifest of ["mv2", "mv3"]) {
+      const release = await build({ ...options, out: join(env.out, `r-${manifest}`), manifest, variant: "release" });
+      assert.deepEqual(await editPathsIn(release.dir, release.files), [], `release ${manifest}`);
+      const off = await build({ ...options, out: join(env.out, `t-${manifest}`), manifest, variant: "test", features: ["save", "unlock", "passkeys"] });
+      assert.deepEqual(await editPathsIn(off.dir, off.files), [], `test ${manifest}`);
+    }
+  } finally {
+    env.cleanup();
+  }
+
+  // The check finds each kind of path (so an empty answer above means something): a handler that serves a type of the
+  // feature, a page with a control of it, a page module that builds one without asking FEATURES, a file of the feature and
+  // a generated module that imports one.
+  const probe = makeRoot({
+    "src/background/handlers/editProbe.handler.mjs": 'export default { types: ["item_save"], channel: "ui", handle: async () => ({ ok: true }) };\n',
+    "src/background/handlers/editGatedProbe.handler.mjs": [
+      'import { FEATURES } from "../../shared/features.mjs";',
+      "export default {",
+      '  types: ["item_edit_open", "totp_preview"],',
+      '  channel: "ui",',
+      "  handle: async () => {",
+      '    if (!FEATURES.edit) throw Object.assign(new Error("not_available"), { code: "not_available" });',
+      "    return { ok: true };",
+      "  },",
+      "};",
+      "",
+    ].join("\n"),
+    "src/pages/editProbe.html": '<!doctype html><button data-feature="edit" data-role="probe">x</button>\n',
+    "src/pages/editView.mjs": 'export const control = { "data-feature": "edit" };\n',
+    "src/pages/editGated.mjs": 'import { FEATURES } from "../shared/features.mjs";\nexport const control = FEATURES.edit ? { "data-feature": "edit" } : null;\n',
+  });
+  try {
+    const options = { root: probe.root, webRoot: probe.webRoot, wasmTar: probe.tarPath, manifest: "mv2" };
+    const off = await build({ ...options, out: join(probe.out, "off"), variant: "test", features: ["save", "unlock", "passkeys"] });
+    off.files.set("background/itemWrite.mjs", Buffer.from("export {};\n"));
+    off.files.set(EDIT_GEN_FILE, Buffer.from(editGenModule(EDIT_GEN_FILE, ["save", "edit"], new Map(), [["createItemWriter", "./itemWrite.mjs"]])));
+    assert.deepEqual((await editPathsIn(off.dir, off.files, { files: ["background/itemWrite.mjs"] })).sort(), [
+      "control in pages/editProbe.html",
+      "control in pages/editView.mjs without FEATURES",
+      "file background/itemWrite.mjs",
+      "handler background/handlers/editProbe.handler.mjs serves item_save",
+      `import in ${EDIT_GEN_FILE}`,
+    ]);
+    // With the feature on, the gated handler serves its types: it refuses only because the feature is off.
+    const on = await build({ ...options, out: join(probe.out, "on"), variant: "test" });
+    const gated = (await import(pathToFileURL(join(on.dir, "background", "handlers", "editGatedProbe.handler.mjs")).href)).default;
+    assert.deepEqual(await gated.handle({}, {}), { ok: true });
+  } finally {
+    probe.cleanup();
+  }
+});
+
+test("every_file_of_the_edit_feature_in_the_tree_is_listed", () => {
+  // The guard over the real sources: a file whose name is one of the feature's (the writer, the edit references, the edit
+  // form and its logic, the line with "Undo", the test-only stand-in of the form) must be in EDIT_FILES, so a release leaves
+  // it out and the release check refuses it. The feature's message handler stays in every package and refuses while the
+  // feature is off (editPathsIn checks that it does). Only code and pages are scanned.
+  const src = join(extensionRoot, "src");
+  /** @param {string} dir @returns {string[]} */
+  const walk = (dir) =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((entry) => (entry.isDirectory() ? walk(join(dir, entry.name)) : [join(dir, entry.name)]));
+  const named = walk(src)
+    .map((file) => file.slice(src.length + 1).replace(/\\/g, "/"))
+    .filter((path) => /\.(?:mjs|html)$/.test(path) && EDIT_PATHS.named.test(path))
+    .filter((path) => !/^background\/handlers\/[A-Za-z]+\.handler\.mjs$/.test(path));
+  assert.deepEqual(named.filter((path) => !EDIT_FILES.includes(path)), [], "a file named for the edit feature that EDIT_FILES does not list");
+  assert.equal(new Set(EDIT_FILES).size, EDIT_FILES.length);
+  // The names the guard knows, so it is not a pattern that matches nothing, and names it leaves alone.
+  for (const path of ["background/itemWrite.mjs", "background/editFlow.mjs", "pages/itemForm.mjs", "pages/itemFormFlow.mjs", "pages/trashToast.mjs", "pages/test-only/itemFormPage.html"]) {
+    assert.ok(EDIT_PATHS.named.test(path), path);
+  }
+  for (const path of ["pages/popupList.mjs", "background/offerWrite.mjs", "pages/codeCard.mjs"]) assert.equal(EDIT_PATHS.named.test(path), false, path);
 });

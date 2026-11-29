@@ -4,6 +4,7 @@ import { test } from "node:test";
 import {
   CONTENT_TYPES,
   FORBIDDEN_KEYS,
+  MARK_KEYS,
   MAX_BYTES_BY_TYPE,
   MAX_MESSAGE_BYTES,
   PUSH_TYPES,
@@ -104,12 +105,22 @@ test("schemas_cap_every_string_and_array", () => {
   );
 });
 
-test("no_ui_or_content_type_can_carry_a_secret_field", () => {
+/**
+ * The one check of what a schema may carry, for every schema it is given: what the user types goes up from an extension
+ * page only (TYPED_CREDENTIAL_KEYS), a forbidden name only where SECRET_KEY_EXCEPTIONS says so and in the direction it may
+ * travel, a mark whose name looks like a secret only in its reply (MARK_KEYS), and no other key that looks like a secret.
+ * @param {{ type: string, channel: string, direction: string, schema: any }[]} schemas
+ * @returns {{ problems: string[], seenTyped: Set<string>, seenMarks: Set<string> }}
+ */
+function secretKeyProblems(schemas) {
   const typed = new Map(
     Object.entries(TYPED_CREDENTIAL_KEYS).map(([type, keys]) => [type, new Set(keys)]),
   );
+  /** @type {string[]} */
+  const problems = [];
   const seenTyped = new Set();
-  for (const { type, channel, direction, schema } of allSchemas()) {
+  const seenMarks = new Set();
+  for (const { type, channel, direction, schema } of schemas) {
     const allowed = new Set(
       /** @type {Record<string, readonly string[]>} */ (SECRET_KEY_EXCEPTIONS)[type] ?? [],
     );
@@ -118,35 +129,57 @@ test("no_ui_or_content_type_can_carry_a_secret_field", () => {
       if (typed.get(type)?.has(key)) {
         // What the user types goes one way: an extension page to the background. (A typed key may be a forbidden name,
         // `password` and `pin`, and then SECRET_KEY_EXCEPTIONS names exactly this type for it.)
-        assert.equal(channel, "ui", `${where}: typed in a page only`);
-        assert.equal(direction, "request", `${where}: never in a reply`);
-        if (FORBIDDEN_KEYS.includes(key)) assert.ok(allowed.has(key), `${where}: a forbidden name needs its exception`);
+        if (channel !== "ui") problems.push(`${where}: typed in a page only`);
+        if (direction !== "request") problems.push(`${where}: never in a reply`);
+        if (FORBIDDEN_KEYS.includes(key) && !allowed.has(key)) problems.push(`${where}: a forbidden name needs its exception`);
         seenTyped.add(`${type}.${key}`);
         continue;
       }
       if (allowed.has(key)) {
         // The fill value goes down to a page (push); what the person typed into a form goes up (content); the generator's
-        // reply carries the value the core has just made. Nothing else.
+        // reply carries the value the core has just made, the offer's "Show" the password of one offer, the one-time code
+        // its code, and the preview of a one-time code that is not saved yet its code. Nothing else.
         const generatorReply = channel === "ui" && type === "generate" && direction === "reply";
         const revealReply = channel === "ui" && type === "offer_reveal" && direction === "reply";
-        const codeReply = channel === "ui" && type === "item_code" && direction === "reply";
-        assert.equal(generatorReply || revealReply || codeReply || channel === (type === "form_capture" ? "content" : "push"), true, `${where}: only the push type, the generator's, the offer's and the one-time code's replies and the capture's typed password carry a value`);
-        if (type === "form_capture") assert.equal(direction, "request", `${where}: never in a reply`);
+        const codeReply = channel === "ui" && (type === "item_code" || type === "totp_preview") && direction === "reply" && key === "code";
+        if (!(generatorReply || revealReply || codeReply || channel === (type === "form_capture" ? "content" : "push"))) {
+          problems.push(`${where}: only the push type, the generator's, the offer's, the one-time code's and the preview's replies and the capture's typed password carry a value`);
+        }
+        if (type === "form_capture" && direction !== "request") problems.push(`${where}: never in a reply`);
         continue;
       }
-      assert.ok(!FORBIDDEN_KEYS.includes(key), `${where}: forbidden key`);
-      assert.ok(!/pass|secret|token|seed|^vk$|^ik$|totp_|key$/i.test(key), `${where}: secret-like name`);
-      assert.ok(!/^(mp|sk|qr_text|secret_key)$/.test(key), `${where}: typed credential outside its type`);
+      if (/** @type {Record<string, readonly string[]>} */ (MARK_KEYS)[type]?.includes(key)) {
+        if (channel !== "ui" || direction !== "reply") problems.push(`${where}: a mark of an extension page's reply only`);
+        seenMarks.add(`${type}.${key}`);
+        continue;
+      }
+      if (FORBIDDEN_KEYS.includes(key)) problems.push(`${where}: forbidden key`);
+      if (/pass|secret|token|seed|^vk$|^ik$|totp_|key$|card_(?:number|code)/i.test(key)) problems.push(`${where}: secret-like name`);
+      if (/^(mp|sk|qr_text|secret_key)$/.test(key)) problems.push(`${where}: typed credential outside its type`);
     }
   }
+  return { problems, seenTyped, seenMarks };
+}
+
+test("no_ui_or_content_type_can_carry_a_secret_field", () => {
+  const { problems, seenTyped, seenMarks } = secretKeyProblems(allSchemas());
+  assert.deepEqual(problems, []);
   assert.deepEqual(
     [...seenTyped].sort(),
     [
+      "item_save.card_code", "item_save.card_number", "item_save.password", "item_save.totp_secret",
       "passkey_verify.mp", "passkey_verify.pin", "passkey_verify.prf_output", "passkey_verify.sk",
-      "pin_set.mp", "pin_set.pin", "pin_set.sk", "pin_unlock.pin", "prf_unlock.prf_output", "sign_in.mp", "sign_in.qr_text", "sign_in.sk", "unlock.mp", "unlock.sk",
+      "pin_set.mp", "pin_set.pin", "pin_set.sk", "pin_unlock.pin", "prf_unlock.prf_output", "sign_in.mp", "sign_in.qr_text", "sign_in.sk",
+      "totp_preview.totp_secret", "unlock.mp", "unlock.sk",
     ],
   );
-  assert.deepEqual(FORBIDDEN_KEYS, ["password", "current_password", "value", "secret", "totp_secret", "code", "vk", "pin", "prf_output"]);
+  // Every mark of the allow-list is a key of its reply (a stale entry is found), and the list is exactly this.
+  assert.deepEqual(JSON.parse(JSON.stringify(MARK_KEYS)), {
+    item_edit_open: ["has_password", "passkey_site", "has_card_number", "has_card_code"],
+    item_delete: ["has_passkey"],
+  });
+  assert.deepEqual([...seenMarks].sort(), ["item_delete.has_passkey", "item_edit_open.has_card_code", "item_edit_open.has_card_number", "item_edit_open.has_password", "item_edit_open.passkey_site"]);
+  assert.deepEqual(FORBIDDEN_KEYS, ["password", "current_password", "value", "secret", "totp_secret", "code", "vk", "pin", "prf_output", "card_number", "card_code"]);
 
   // And the decoder refuses them where they are not in the schema.
   const raw = (/** @type {string} */ type, /** @type {unknown} */ body) =>
@@ -183,6 +216,80 @@ test("no_ui_or_content_type_can_carry_a_secret_field", () => {
       { reply: true },
     ),
   );
+});
+
+test("no_reply_schema_can_carry_a_stored_secret", () => {
+  // Every reply of every table goes through the one check above. A stored secret in a reply is found wherever it is
+  // planted (a positive control for each way it can be written), so the empty answer for the real tables means something.
+  /** @param {string} type @param {Record<string, any>} extra */
+  const planted = (type, extra) => {
+    const reply = /** @type {any} */ (UI_TYPES)[type].reply;
+    return { type, channel: "ui", direction: "reply", schema: object({ ...reply.shape, ...extra }, { optional: [...Object.keys(reply.shape), ...Object.keys(extra)] }) };
+  };
+  const replies = allSchemas().filter((s) => s.direction === "reply");
+  assert.ok(replies.length > 50, "every reply is checked");
+  assert.deepEqual(secretKeyProblems(replies).problems, []);
+  const cases = /** @type {const} */ ([
+    ["item_edit_open", "password", "ui/item_edit_open reply: password: forbidden key"],
+    ["item_edit_open", "totp_secret", "ui/item_edit_open reply: totp_secret: forbidden key"],
+    ["item_edit_open", "card_number", "ui/item_edit_open reply: card_number: forbidden key"],
+    ["item_edit_open", "card_code", "ui/item_edit_open reply: card_code: forbidden key"],
+    ["item_edit_open", "code", "ui/item_edit_open reply: code: forbidden key"],
+    ["item", "password", "ui/item reply: password: forbidden key"],
+    ["item", "card_number", "ui/item reply: card_number: forbidden key"],
+    ["copy", "value", "ui/copy reply: value: forbidden key"],
+    ["item_save", "password", "ui/item_save reply: password: never in a reply"],
+    ["item_save", "card_code", "ui/item_save reply: card_code: never in a reply"],
+    ["totp_preview", "totp_secret", "ui/totp_preview reply: totp_secret: never in a reply"],
+    ["item_delete", "stored_password", "ui/item_delete reply: stored_password: secret-like name"],
+    ["item_new_prefill", "card_number_last4", "ui/item_new_prefill reply: card_number_last4: secret-like name"],
+    ["item", "has_password", "ui/item reply: has_password: secret-like name"],
+  ]);
+  for (const [type, key, problem] of cases) {
+    const { problems } = secretKeyProblems([planted(type, { [key]: string({ max: 8 }) })]);
+    assert.ok(problems.includes(problem), `${type}.${key}: ${problems.join("; ")}`);
+  }
+  // A mark of the allow-list in a request is found too: the marks go down only.
+  const request = { type: "item_edit_open", channel: "ui", direction: "request", schema: object({ ref: string({ max: 8 }), has_password: boolean() }) };
+  assert.deepEqual(secretKeyProblems([request]).problems, ["ui/item_edit_open request: has_password: a mark of an extension page's reply only"]);
+});
+
+test("item_save_and_totp_preview_are_the_only_new_types_that_carry_a_secret", () => {
+  // The types of the edit feature: two carry what the user typed (up), and the preview's reply its code (down). No other
+  // carries a forbidden name, a typed key or an exception.
+  const EDIT_TYPES = ["item_edit_open", "item_save", "item_new_prefill", "item_delete", "item_undo", "totp_preview"];
+  for (const type of EDIT_TYPES) assert.ok(Object.hasOwn(UI_TYPES, type), type);
+  assert.deepEqual([...SECRET_KEY_EXCEPTIONS.item_save], ["password", "totp_secret", "card_number", "card_code"]);
+  assert.deepEqual([...SECRET_KEY_EXCEPTIONS.totp_preview], ["totp_secret", "code"]);
+  assert.deepEqual([...TYPED_CREDENTIAL_KEYS.item_save], ["password", "totp_secret", "card_number", "card_code"]);
+  assert.deepEqual([...TYPED_CREDENTIAL_KEYS.totp_preview], ["totp_secret"]);
+  /** @type {string[]} */
+  const holders = [];
+  for (const { type, channel, direction, schema } of allSchemas()) {
+    if (!EDIT_TYPES.includes(type)) continue;
+    for (const key of keysOf(schema)) {
+      const typedKey = /** @type {Record<string, readonly string[]>} */ (TYPED_CREDENTIAL_KEYS)[type]?.includes(key);
+      if (FORBIDDEN_KEYS.includes(key) || typedKey) holders.push(`${channel}/${type}/${direction}/${key}`);
+    }
+  }
+  assert.deepEqual(holders.sort(), [
+    "ui/item_save/request/card_code",
+    "ui/item_save/request/card_number",
+    "ui/item_save/request/password",
+    "ui/item_save/request/totp_secret",
+    "ui/totp_preview/reply/code",
+    "ui/totp_preview/request/totp_secret",
+  ]);
+  for (const type of ["item_edit_open", "item_new_prefill", "item_delete", "item_undo"]) {
+    assert.equal(Object.hasOwn(SECRET_KEY_EXCEPTIONS, type), false, type);
+    assert.equal(Object.hasOwn(TYPED_CREDENTIAL_KEYS, type), false, type);
+  }
+  // The preview's code is digits only, as the one-time code of a stored item: never the secret it came from.
+  const raw = (/** @type {unknown} */ body) => JSON.stringify({ v: 1, id: "a", type: "totp_preview", body });
+  assert.equal(decode(raw({ ok: true, code: "482913", seconds_left: 21 }), UI_TYPES, { reply: true }).body.code, "482913");
+  for (const code of ["JBSWY3DPEHPK3PXP", "48291", "482913000", "otpauth://totp/x?secret=JBSWY3DP"]) {
+    refusesShape(() => decode(raw({ ok: true, code }), UI_TYPES, { reply: true }));
+  }
 });
 
 test("the checker copies what it keeps and refuses what it does not know", () => {
@@ -256,7 +363,7 @@ test("every UI request and reply round-trips with a sample body", () => {
     fill: [{ ref: "h1", tab_id: 1, frame_id: 0, only: "totp" }, { ok: true }],
     item_code: [{ ref: "h1", automatic: true }, { ok: true, code: "081804", seconds_left: 21 }],
     copy: [{ ref: "h1", field: "totp" }, { ok: true }],
-    item: [{ ref: "h1" }, { ok: true, name: "Example", username: "me", type: "login", favorite: false, urls: ["https://example.com/login"], copyable: ["username", "password", "totp"] }],
+    item: [{ ref: "h1" }, { ok: true, name: "Example", username: "me", type: "login", favorite: false, urls: ["https://example.com/login"], copyable: ["username", "password", "totp"], editable: false, edit_reason: "conflict" }],
     open_site: [{ ref: "h1" }, { ok: false, reason: "no_site" }],
     settings: [{ lock_seconds: 900 }, { lock_seconds: 900 }],
     sync_state: [{}, { running: true, status: "idle", live: "live", halted: "server_restored", warnings: ["rev_lower_than_local"], pending: 2, blocked: 1, conflicts: 1 }],
@@ -378,6 +485,24 @@ test("every UI request and reply round-trips with a sample body", () => {
       { ok: true, targets: [{ item_id: "b2".repeat(16), name: "Example", user_name: "anna", same_user: true }], existing: null, folders: [{ id: "c3".repeat(16), name: "Work" }] },
     ],
     passkey_choose: [{ request_id: "a1".repeat(16), kind: "create", mode: "new", name: "example.com", folder_id: "c3".repeat(16) }, { ok: false, reason: "network" }],
+    item_edit_open: [
+      { ref: "h1" },
+      {
+        ok: true, edit_id: "e1", type: "login", name: "Netflix", username: "ferdinand", email: "ferdinand@example.test", url: "https://netflix.com",
+        has_password: true, has_totp: true, passkey_site: "netflix.com", editable: true, notes: "Family plan",
+      },
+    ],
+    item_save: [
+      { edit_id: "e1", type: "login", name: "Netflix", username: "ferdinand", email: "ferdinand@example.test", password: "vK7#pQ2!rL9m", url: "https://netflix.com", totp_secret: "JBSWY3DPEHPK3PXP", notes: "" },
+      { ok: true, pending: true },
+    ],
+    item_new_prefill: [{ tab_id: 7 }, { ok: true, name: "github.com", url: "https://github.com", host: "github.com" }],
+    item_delete: [{ edit_id: "e1" }, { ok: true, undo_id: "u1", pending: true, has_passkey: false }],
+    item_undo: [{ undo_id: "u1" }, { ok: false, reason: "undo_offline" }],
+    totp_preview: [
+      { totp_secret: "otpauth://totp/GitHub:ferdinand?secret=JBSWY3DPEHPK3PXP&issuer=GitHub", name: "GitHub" },
+      { ok: true, issuer: "GitHub", label: "GitHub:ferdinand", digits: 6, period: 30, algorithm: "SHA1", code: "482913", seconds_left: 21, own_host: false },
+    ],
   };
   assert.deepEqual(Object.keys(samples).sort(), Object.keys(UI_TYPES).sort());
   for (const [type, [request, reply]] of Object.entries(samples)) {
@@ -394,6 +519,7 @@ test("content_to_background_secrets_are_allowed_only_in_form_capture", () => {
   assert.deepEqual({ ...SECRET_KEY_EXCEPTIONS }, {
     fill_field: ["value"], generate: ["value"], form_capture: ["password", "current_password"], offer_reveal: ["value"], item_code: ["code"],
     pin_set: ["pin"], pin_unlock: ["pin"], prf_unlock: ["prf_output"], passkey_verify: ["pin", "prf_output"],
+    item_save: ["password", "totp_secret", "card_number", "card_code"], totp_preview: ["totp_secret", "code"],
   });
   // The name `pin` has three exceptions, all requests from an extension page to the background: `pin_set` and `pin_unlock`, and
   // `passkey_verify`, the verification step of the passkey chooser window (the PIN checked like an unlock, for a page's passkey
@@ -422,12 +548,18 @@ test("content_to_background_secrets_are_allowed_only_in_form_capture", () => {
     "push/fill_field/request/value",
     "ui/generate/reply/value",
     "ui/item_code/reply/code",
+    "ui/item_save/request/card_code",
+    "ui/item_save/request/card_number",
+    "ui/item_save/request/password",
+    "ui/item_save/request/totp_secret",
     "ui/offer_reveal/reply/value",
     "ui/passkey_verify/request/pin",
     "ui/passkey_verify/request/prf_output",
     "ui/pin_set/request/pin",
     "ui/pin_unlock/request/pin",
     "ui/prf_unlock/request/prf_output",
+    "ui/totp_preview/reply/code",
+    "ui/totp_preview/request/totp_secret",
   ]);
   // Not a UI type and not a push type: the capture is accepted on the content channel only, and has no reply.
   const raw = (/** @type {string} */ type, /** @type {unknown} */ body) => JSON.stringify({ v: 1, id: "a", type, body });

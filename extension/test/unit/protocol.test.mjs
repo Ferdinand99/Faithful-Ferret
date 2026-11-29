@@ -3,6 +3,9 @@ import { test } from "node:test";
 
 import {
   CONTENT_TYPES,
+  EDIT_LIMITS,
+  EDIT_REASONS,
+  FORBIDDEN_KEYS,
   MAX_MESSAGE_BYTES,
   PROTOCOL_VERSION,
   ProtocolError,
@@ -276,4 +279,159 @@ test("the_frame_id_bounds_are_exact_and_only_whole_numbers_pass", () => {
   refuses(() => decode(wire("17179869185.5"), UI_TYPES), "bad_shape");
   // The tab id keeps its 32-bit bound: Firefox tab ids are small counters.
   refuses(() => encode("candidates", { tab_id: 2_147_483_648, frame_id: 0 }), "bad_shape");
+});
+
+// ------------------------------------------------------------------------- the `edit` feature: editing items in the popup
+
+/** A raw UI message of `type` with `body`, for decode. @param {string} type @param {unknown} body */
+const ui = (type, body) => JSON.stringify({ v: 1, id: "a", type, body });
+
+test("limits_refuse_a_name_url_or_note_that_is_too_long", () => {
+  // The limits of the form (design document, section 10.11): what the user typed goes up within them, and what the
+  // background sends down for editing too. One over is refused, the limit itself passes.
+  assert.deepEqual({ ...EDIT_LIMITS }, { name: 512, email: 512, username: 512, password: 1024, url: 2048, totp: 2048, notes: 16_384, card: 64 });
+  const save = { type: "login", name: "Netflix" };
+  /** @type {[string, number][]} */
+  const fields = [
+    ["name", EDIT_LIMITS.name], ["email", EDIT_LIMITS.email], ["username", EDIT_LIMITS.username], ["password", EDIT_LIMITS.password],
+    ["url", EDIT_LIMITS.url], ["totp_secret", EDIT_LIMITS.totp], ["notes", EDIT_LIMITS.notes],
+    ["card_holder", EDIT_LIMITS.card], ["card_brand", EDIT_LIMITS.card], ["card_number", EDIT_LIMITS.card],
+    ["card_exp_month", EDIT_LIMITS.card], ["card_exp_year", EDIT_LIMITS.card], ["card_code", EDIT_LIMITS.card],
+  ];
+  for (const [key, max] of fields) {
+    const type = key.startsWith("card_") ? "card" : "login";
+    assert.equal(decode(ui("item_save", { ...save, type, [key]: "x".repeat(max) }), UI_TYPES).body[key].length, max, key);
+    refuses(() => decode(ui("item_save", { ...save, type, [key]: "x".repeat(max + 1) }), UI_TYPES), "bad_shape");
+  }
+  // A typed secret is never empty: an empty field is left out and keeps the stored one.
+  for (const key of ["password", "totp_secret", "card_number", "card_code"]) {
+    refuses(() => decode(ui("item_save", { ...save, [key]: "" }), UI_TYPES), "bad_shape");
+  }
+  // A shown field may be emptied (the user cleared it): the empty text is a change.
+  for (const key of ["email", "username", "url", "notes", "card_holder", "card_brand", "card_exp_month", "card_exp_year"]) {
+    assert.equal(decode(ui("item_save", { ...save, [key]: "" }), UI_TYPES).body[key], "", key);
+  }
+  // Only the three types the popup makes or edits, and no other key.
+  for (const type of ["identity", "other", "Login", ""]) refuses(() => decode(ui("item_save", { ...save, type }), UI_TYPES), "bad_shape");
+  for (const key of ["id", "item_id", "rev", "folders", "favorite", "passkey", "fields", "value", "secret"]) {
+    refuses(() => decode(ui("item_save", { ...save, [key]: "x" }), UI_TYPES), "bad_shape");
+  }
+  refuses(() => decode(ui("item_save", { type: "login" }), UI_TYPES), "bad_shape");
+  // The preview: the pasted text and the name it is labelled with.
+  assert.equal(decode(ui("totp_preview", { totp_secret: "x".repeat(EDIT_LIMITS.totp), name: "n".repeat(EDIT_LIMITS.name) }), UI_TYPES).type, "totp_preview");
+  refuses(() => decode(ui("totp_preview", { totp_secret: "x".repeat(EDIT_LIMITS.totp + 1), name: "n" }), UI_TYPES), "bad_shape");
+  refuses(() => decode(ui("totp_preview", { totp_secret: "x", name: "n".repeat(EDIT_LIMITS.name + 1) }), UI_TYPES), "bad_shape");
+  refuses(() => decode(ui("totp_preview", { totp_secret: "", name: "n" }), UI_TYPES), "bad_shape");
+  // What goes down for editing has the same limits.
+  /** @type {[string, number][]} */
+  const shown = [["name", EDIT_LIMITS.name], ["email", EDIT_LIMITS.email], ["username", EDIT_LIMITS.username], ["url", EDIT_LIMITS.url], ["notes", EDIT_LIMITS.notes],
+    ["card_holder", EDIT_LIMITS.card], ["card_brand", EDIT_LIMITS.card], ["card_exp_month", EDIT_LIMITS.card], ["card_exp_year", EDIT_LIMITS.card]];
+  for (const [key, max] of shown) {
+    assert.equal(decode(ui("item_edit_open", { ok: true, [key]: "x".repeat(max) }), UI_TYPES, { reply: true }).body[key].length, max, key);
+    refuses(() => decode(ui("item_edit_open", { ok: true, [key]: "x".repeat(max + 1) }), UI_TYPES, { reply: true }), "bad_shape");
+  }
+  // The prefill from the tab: a name and an address within the same limits.
+  assert.equal(decode(ui("item_new_prefill", { ok: true, name: "n".repeat(EDIT_LIMITS.name), url: "u".repeat(EDIT_LIMITS.url) }), UI_TYPES, { reply: true }).type, "item_new_prefill");
+  refuses(() => decode(ui("item_new_prefill", { ok: true, url: "u".repeat(EDIT_LIMITS.url + 1) }), UI_TYPES, { reply: true }), "bad_shape");
+  // A note at its limit fits in one message.
+  assert.ok(encode("item_save", { type: "note", name: "n".repeat(EDIT_LIMITS.name), notes: "x".repeat(EDIT_LIMITS.notes) }).length < MAX_MESSAGE_BYTES);
+});
+
+test("an_edit_id_and_an_undo_id_have_the_shape_of_a_ref", () => {
+  for (const [type, key] of [["item_save", "edit_id"], ["item_delete", "edit_id"], ["item_undo", "undo_id"]]) {
+    const base = type === "item_save" ? { type: "login", name: "n" } : {};
+    assert.equal(decode(ui(type, { ...base, [key]: "a".repeat(64) }), UI_TYPES).body[key], "a".repeat(64), type);
+    assert.equal(decode(ui(type, { ...base, [key]: "Ab_-9" }), UI_TYPES).body[key], "Ab_-9", type);
+    for (const bad of ["", "a".repeat(65), "has space", "a/b", 1, null]) refuses(() => decode(ui(type, { ...base, [key]: bad }), UI_TYPES), "bad_shape");
+  }
+  // A new item carries no reference; a delete and an Undo always do.
+  assert.equal(decode(ui("item_save", { type: "note", name: "n" }), UI_TYPES).body.edit_id, undefined);
+  refuses(() => decode(ui("item_delete", {}), UI_TYPES), "bad_shape");
+  refuses(() => decode(ui("item_undo", {}), UI_TYPES), "bad_shape");
+  // The replies hand out the same shape, and an edit reference never travels in the open reply of an Undo.
+  assert.equal(decode(ui("item_edit_open", { ok: true, edit_id: "e".repeat(64) }), UI_TYPES, { reply: true }).body.edit_id.length, 64);
+  assert.equal(decode(ui("item_delete", { ok: true, undo_id: "u".repeat(64) }), UI_TYPES, { reply: true }).body.undo_id.length, 64);
+  refuses(() => decode(ui("item_undo", { ok: true, undo_id: "u1" }), UI_TYPES, { reply: true }), "bad_shape");
+  refuses(() => decode(ui("item_edit_open", { ok: true, edit_id: "e".repeat(65) }), UI_TYPES, { reply: true }), "bad_shape");
+});
+
+test("the_edit_reply_carries_note_text_and_card_facts_but_never_number_or_code", () => {
+  // What the popup gets to edit (design document, section 10.11): names, the first address, marks, a note's text and a
+  // login's notes, and a card's holder, brand and expiry. Never a stored password, one-time code secret, card number or
+  // security code: those are write-only, and only marks say that they exist.
+  assert.deepEqual(keysOf(UI_TYPES.item_edit_open.reply).sort(), [
+    "card_brand", "card_exp_month", "card_exp_year", "card_holder", "edit_id", "edit_reason", "editable", "email",
+    "has_card_code", "has_card_number", "has_password", "has_totp", "name", "notes", "ok", "passkey_site", "reason", "type", "url", "username",
+  ]);
+  const card = {
+    ok: true, edit_id: "e1", type: "card", name: "Visa", card_holder: "Ferdinand", card_brand: "Visa", card_exp_month: "04", card_exp_year: "2029",
+    has_card_number: true, has_card_code: true, editable: true,
+  };
+  assert.deepEqual(decode(ui("item_edit_open", card), UI_TYPES, { reply: true }).body, card);
+  const note = { ok: true, edit_id: "e2", type: "note", name: "Wi-Fi", notes: "Door code is on the fridge.\nGuest network: Ferret.", editable: true };
+  assert.deepEqual(decode(ui("item_edit_open", note), UI_TYPES, { reply: true }).body, note);
+  // Positive control: a planted stored value is refused, in each spelling it could have.
+  for (const key of ["card_number", "card_code", "number", "code", "password", "totp_secret", "totp", "value", "secret", "cvv", "pin"]) {
+    refuses(() => decode(ui("item_edit_open", { ...card, [key]: "4111111111111111" }), UI_TYPES, { reply: true }), "bad_shape");
+  }
+  // The marks are marks: a value in their place is refused.
+  for (const key of ["has_card_number", "has_card_code", "has_password", "has_totp", "editable"]) {
+    for (const bad of ["4111111111111111", "123", 1, null]) refuses(() => decode(ui("item_edit_open", { ...card, [key]: bad }), UI_TYPES, { reply: true }), "bad_shape");
+  }
+  // Why an item is not editable, from a fixed list (`shared` is kept for sharing and not used before it).
+  assert.deepEqual([...EDIT_REASONS], ["read_only", "damaged", "quarantined", "blocked", "conflict", "missing", "web_only", "too_long", "shared"]);
+  for (const why of EDIT_REASONS) {
+    assert.equal(decode(ui("item_edit_open", { ok: true, editable: false, edit_reason: why }), UI_TYPES, { reply: true }).body.edit_reason, why);
+    assert.equal(decode(ui("item", { ok: true, editable: false, edit_reason: why }), UI_TYPES, { reply: true }).body.edit_reason, why);
+  }
+  for (const why of ["readonly", "locked", "", "not_found"]) {
+    refuses(() => decode(ui("item_edit_open", { ok: true, editable: false, edit_reason: why }), UI_TYPES, { reply: true }), "bad_shape");
+    refuses(() => decode(ui("item", { ok: true, editable: false, edit_reason: why }), UI_TYPES, { reply: true }), "bad_shape");
+  }
+});
+
+test("no_item_or_copy_reply_carries_a_hidden_field", () => {
+  // The view of an item and the answer of a copy carry names and marks only (design document, section 10.1): no stored
+  // password, code, card number or security code, and no note text either (that goes down only in the reply of
+  // `item_edit_open`, after the click on Edit).
+  assert.deepEqual(keysOf(UI_TYPES.item.reply).sort(), ["copyable", "edit_reason", "editable", "favorite", "name", "ok", "reason", "type", "urls", "username"]);
+  assert.deepEqual(keysOf(UI_TYPES.copy.reply).sort(), ["ok", "reason"]);
+  const view = { ok: true, name: "Netflix", username: "ferdinand", type: "login", favorite: false, urls: ["https://netflix.com"], copyable: ["username", "password"], editable: true };
+  assert.deepEqual(decode(ui("item", view), UI_TYPES, { reply: true }).body, view);
+  for (const key of ["password", "value", "code", "totp_secret", "card_number", "card_code", "number", "notes", "fields", "secret", "has_password"]) {
+    refuses(() => decode(ui("item", { ...view, [key]: "x" }), UI_TYPES, { reply: true }), "bad_shape");
+    refuses(() => decode(ui("copy", { ok: true, [key]: "x" }), UI_TYPES, { reply: true }), "bad_shape");
+  }
+});
+
+test("card_number_and_card_code_are_forbidden_elsewhere", () => {
+  // Both names are forbidden in every schema, and the one place that may carry them is the request of `item_save`: what the
+  // user typed into a card's form, up to the background, never down.
+  assert.ok(FORBIDDEN_KEYS.includes("card_number") && FORBIDDEN_KEYS.includes("card_code"));
+  /** @type {string[]} */
+  const holders = [];
+  for (const [channel, table] of Object.entries({ ui: UI_TYPES, content: CONTENT_TYPES, push: PUSH_TYPES })) {
+    for (const [type, def] of Object.entries(table)) {
+      for (const [direction, schema] of [["request", def.request], ["reply", def.reply]]) {
+        if (!schema) continue;
+        for (const key of keysOf(schema)) if (key === "card_number" || key === "card_code") holders.push(`${channel}/${type}/${direction}/${key}`);
+      }
+    }
+  }
+  assert.deepEqual(holders.sort(), ["ui/item_save/request/card_code", "ui/item_save/request/card_number"]);
+  const card = { type: "card", name: "Visa", card_number: "4111111111111111", card_code: "123" };
+  assert.deepEqual(decode(ui("item_save", card), UI_TYPES).body, card);
+  for (const key of ["card_number", "card_code"]) {
+    refuses(() => decode(ui("item_save", { ok: true, [key]: "4111" }), UI_TYPES, { reply: true }), "bad_shape");
+    refuses(() => decode(ui("item_new_prefill", { tab_id: 1, [key]: "4111" }), UI_TYPES), "bad_shape");
+    refuses(() => decode(ui("totp_preview", { totp_secret: "JBSWY3DP", name: "n", [key]: "4111" }), UI_TYPES), "bad_shape");
+    refuses(() => decode(ui("item_delete", { ok: true, [key]: "4111" }), UI_TYPES, { reply: true }), "bad_shape");
+    refuses(() => decode(ui("search", { query: "q", [key]: "4111" }), UI_TYPES), "bad_shape");
+    refuses(() => decode(JSON.stringify({ v: 1, id: "a", type: "frame_report", body: { request_id: "r", self_origin: "https://a.example", fields: [], [key]: "4111" } }), CONTENT_TYPES), "bad_shape");
+  }
+  // A content script has no type of the feature at all: an edit is asked for from Ferret's own pages only.
+  for (const type of ["item_edit_open", "item_save", "item_new_prefill", "item_delete", "item_undo", "totp_preview"]) {
+    refuses(() => decode(ui(type, {}), CONTENT_TYPES), "unknown_type");
+    refuses(() => decode(ui(type, {}), PUSH_TYPES), "unknown_type");
+  }
 });
