@@ -4,8 +4,8 @@
 //! serve different routes, chosen by which listener (port) a request came in on
 //! and never by its `Host` header:
 //!
-//! * the vault router: the vault API, the OPAQUE routes and the files of the
-//!   web vault; nothing of the kit's pages;
+//! * the vault router: the vault API, the sharing routes, the OPAQUE routes
+//!   and the files of the web vault; nothing of the kit's pages;
 //! * the admin router: the kit's pages behind the admin session guard, Ferret's
 //!   own open routes (redirects, hand-over, sign-out); nothing of the vault.
 
@@ -22,7 +22,7 @@ use vole_kit::auth::{guard, pages as kit_pages};
 use crate::config::Config;
 use crate::error::{ApiError, StartError, StoreError};
 use crate::state::{FerretState, VaultDb, spawn_background};
-use crate::{admin, auth, http, vault};
+use crate::{admin, auth, http, sharing, vault};
 
 /// `GET /healthz` on both listeners: `ok` when the database answers.
 async fn healthz(State(db): State<VaultDb>) -> Result<&'static str, ApiError> {
@@ -39,12 +39,14 @@ async fn not_found() -> ApiError {
     ApiError::not_found()
 }
 
-/// The vault listener: `vault::routes()`, `auth::routes_vault()` and the files
-/// of the web vault, with the vault layers around them.
+/// The vault listener: `vault::routes()`, `sharing::routes()`,
+/// `auth::routes_vault()` and the files of the web vault, with the vault
+/// layers around them.
 pub fn vault_router(state: FerretState) -> Router {
     let routes: Router<FerretState> = Router::new()
         .route("/healthz", get(healthz))
         .merge(vault::routes())
+        .merge(sharing::routes())
         .merge(auth::routes_vault())
         .merge(http::static_files::vault_routes_with_admin(
             http::static_files::default_source(),

@@ -31,6 +31,8 @@
 //! * [`backup`]: the backup sets, their schedule and the restore.
 //! * [`accounts`]: several accounts on one server: the account log and the
 //!   actions on another account.
+//! * [`sharing`]: sharing between accounts (delivery 2): the user keys, the
+//!   lookup by e-mail and the contact book. Narrow state, as in [`vault`].
 //!
 //! Many modules are still stubs: each has its documentation and, where it has
 //! routes, a `routes()` that serves nothing yet.
@@ -54,6 +56,7 @@ pub mod ids;
 pub mod product;
 pub mod secret;
 pub mod server;
+pub mod sharing;
 pub mod state;
 pub mod vault;
 pub mod wire;

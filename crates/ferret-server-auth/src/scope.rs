@@ -83,6 +83,10 @@ pub enum Capability {
     DeviceManage,
     /// Read or change account settings.
     AccountSettings,
+    /// Publish or rotate the account's user keys for sharing
+    /// (`user-keys.put`, delivery 2): a signed operation that is not
+    /// sensitive. The full scope only; a reset session never reaches it.
+    UserKeysWrite,
 }
 
 impl Capability {
@@ -104,6 +108,7 @@ impl Capability {
         Capability::SyncWrite,
         Capability::DeviceManage,
         Capability::AccountSettings,
+        Capability::UserKeysWrite,
     ];
 }
 
@@ -188,7 +193,8 @@ const fn decide(scope: SessionScope, cap: Capability) -> bool {
             | Capability::SyncRead
             | Capability::SyncWrite
             | Capability::DeviceManage
-            | Capability::AccountSettings => true,
+            | Capability::AccountSettings
+            | Capability::UserKeysWrite => true,
         },
         SessionScope::Pending2fa => match cap {
             Capability::SecondFactor | Capability::Logout => true,
@@ -205,7 +211,8 @@ const fn decide(scope: SessionScope, cap: Capability) -> bool {
             | Capability::SyncRead
             | Capability::SyncWrite
             | Capability::DeviceManage
-            | Capability::AccountSettings => false,
+            | Capability::AccountSettings
+            | Capability::UserKeysWrite => false,
         },
         SessionScope::AccountReset => match cap {
             Capability::Challenge
@@ -223,7 +230,8 @@ const fn decide(scope: SessionScope, cap: Capability) -> bool {
             | Capability::SyncRead
             | Capability::SyncWrite
             | Capability::DeviceManage
-            | Capability::AccountSettings => false,
+            | Capability::AccountSettings
+            | Capability::UserKeysWrite => false,
         },
         SessionScope::Unverified => match cap {
             Capability::Logout => true,
@@ -241,7 +249,8 @@ const fn decide(scope: SessionScope, cap: Capability) -> bool {
             | Capability::SyncRead
             | Capability::SyncWrite
             | Capability::DeviceManage
-            | Capability::AccountSettings => false,
+            | Capability::AccountSettings
+            | Capability::UserKeysWrite => false,
         },
     }
 }
@@ -272,9 +281,10 @@ mod tests {
                 Capability::SyncWrite => 13,
                 Capability::DeviceManage => 14,
                 Capability::AccountSettings => 15,
+                Capability::UserKeysWrite => 16,
             }
         }
-        const COUNT: usize = 16;
+        const COUNT: usize = 17;
         assert_eq!(Capability::ALL.len(), COUNT);
         for (position, cap) in Capability::ALL.iter().enumerate() {
             assert_eq!(index(*cap), position, "{cap:?} is out of place in ALL");

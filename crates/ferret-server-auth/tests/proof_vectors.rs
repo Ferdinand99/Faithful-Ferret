@@ -9,10 +9,10 @@ use std::sync::OnceLock;
 
 use ferret_core::testing::hex_decode;
 use ferret_core::{AccountId, AuthPublicKey, MutationOp, RecoveryPublicKey};
-use ferret_server_auth::testing::{LoginFixture, put_nonce, take_nonce};
+use ferret_server_auth::testing::{LoginFixture, put_nonce};
 use ferret_server_auth::{
-    AccountAuthState, AuthError, ConsumeOutcome, DenyReason, InMemoryChallengeStore, ReplaceFields,
-    ReplaceKind, ReplaceRequest, SessionBinding, SessionScope, SignedAccount, SignedRequest,
+    AccountAuthState, AuthError, DenyReason, InMemoryChallengeStore, ReplaceFields, ReplaceKind,
+    ReplaceRequest, SessionBinding, SessionScope, SignedAccount, SignedRequest,
     authorize_replacement, authorize_signed,
 };
 
@@ -112,11 +112,32 @@ fn the_fixed_proofs_decide_the_same_way_through_the_server() {
                 };
                 authorize_replacement(&cx, &store, &state, &request, parser).map(|_| ())
             }
-            // `user-keys.put` (delivery 2) has no capability in this library
-            // yet: until the sharing routes give it one, the library refuses
-            // it before any nonce is spent, whatever the proof.
+            // `user-keys.put` (delivery 2) has the capability `UserKeysWrite`,
+            // which only the full scope has: a reset session is refused
+            // before the nonce is spent, whatever the proof, and the full
+            // session below then decides as the vector says.
             MutationOp::UserKeysPut => {
                 let refused = authorize_signed(
+                    &cx,
+                    &store,
+                    &account,
+                    &SignedRequest {
+                        caller: LoginFixture::caller(),
+                        op,
+                        scope: SessionScope::AccountReset,
+                        session: SESSION,
+                        nonce: &nonce,
+                        proof: &proof,
+                        body: &body,
+                    },
+                )
+                .map(|_| ());
+                assert_eq!(
+                    refused,
+                    Err(AuthError::Denied(DenyReason::ScopeForbids)),
+                    "{id}"
+                );
+                authorize_signed(
                     &cx,
                     &store,
                     &account,
@@ -130,20 +151,7 @@ fn the_fixed_proofs_decide_the_same_way_through_the_server() {
                         body: &body,
                     },
                 )
-                .map(|_| ());
-                assert_eq!(
-                    refused,
-                    Err(AuthError::Denied(DenyReason::ScopeForbids)),
-                    "{id}"
-                );
-                // The refusal comes before the nonce is used: it is still
-                // there to be taken.
-                assert_eq!(
-                    take_nonce(&store, &SESSION, &nonce, LoginFixture::START),
-                    ConsumeOutcome::Consumed,
-                    "{id}: the nonce was spent"
-                );
-                continue;
+                .map(|_| ())
             }
             _ => authorize_signed(
                 &cx,

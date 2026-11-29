@@ -5,7 +5,10 @@
 //!   kit's core state, its cookie key or its crypto, nor the server's secrets,
 //!   and take their state only through `FromRef` (a deny-list of names, not an
 //!   allow-list of crates);
-//! * the vault routes are generic over the state and never apply one;
+//! * the sharing modules (`src/sharing/**`, delivery 2) are held to the same
+//!   rules as the vault modules, by the same scan;
+//! * the vault and sharing routes are generic over the state and never apply
+//!   one;
 //! * the types that carry ciphertext, tags, messages or proofs have no derived
 //!   `Debug`, so a stray `{:?}` cannot print them.
 //!
@@ -114,6 +117,9 @@ const EXTRACT_ALLOWED: &[&str] = &[
     "caps",
     // The caller of a route that takes a session cookie or a device token.
     "VaultCaller",
+    // A tighter cap on the body of one signed route: it can only lower what
+    // `SignedBody` reads.
+    "SignedBodyLimit",
 ];
 
 /// Types that only the library, the extractors or `auth::proofs` may build. A
@@ -1218,6 +1224,77 @@ fn arch_test_detects_a_planted_violation() {
 }
 
 #[test]
+fn sharing_modules_do_not_name_forbidden_identifiers() {
+    let dir = manifest_dir().join("src/sharing");
+    let files: Vec<String> = rust_files(&dir)
+        .iter()
+        .map(|p| {
+            p.file_name()
+                .expect("a file name")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    for module in ["mod.rs", "store.rs", "keys.rs", "lookup.rs", "contacts.rs"] {
+        assert!(
+            files.iter().any(|name| name == module),
+            "{module} is under the scan"
+        );
+    }
+    let found = scan_dir_names(&dir);
+    assert!(
+        found.is_empty(),
+        "the sharing modules cross the boundary:\n{}",
+        found.join("\n")
+    );
+
+    // A planted copy of `keys.rs` that names the application state, or builds
+    // a fresh re-authentication by hand, is caught by the same scan.
+    let copy =
+        std::env::temp_dir().join(format!("ferret-test-arch-sharing-{}", std::process::id()));
+    std::fs::create_dir_all(copy.join("sharing")).expect("a temporary directory");
+    let keys = std::fs::read_to_string(dir.join("keys.rs")).expect("keys.rs");
+    let at = keys
+        .lines()
+        .take_while(|line| line.starts_with("//!"))
+        .count();
+    for planted in [
+        "use crate::state::FerretState;",
+        "fn f() -> crate::http::extract::FreshReauth { crate::http::extract::FreshReauth { sid: x, reauth_at: 0 } }",
+        "fn f(_: crate::auth::tokens::DeviceAuth) {}",
+        "fn f() { let _ = crate::http::extract::session_binding; }",
+    ] {
+        let mut lines: Vec<&str> = keys.lines().collect();
+        lines.insert(at, planted);
+        std::fs::write(copy.join("sharing/keys.rs"), lines.join("\n")).expect("a planted copy");
+        let found = scan_dir_names(&copy.join("sharing"));
+        assert!(
+            found.iter().any(|f| f.contains("keys.rs")),
+            "{planted}: {found:?}"
+        );
+    }
+    let _ = std::fs::remove_dir_all(&copy);
+}
+
+#[test]
+fn sharing_routes_are_generic_over_the_state() {
+    let mut found = Vec::new();
+    let mut checked = 0;
+    for path in rust_files(&manifest_dir().join("src/sharing")) {
+        let source = std::fs::read_to_string(&path).expect("a source file");
+        let (hits, count) = scan_shapes(&path.display().to_string(), &source);
+        found.extend(hits);
+        checked += count;
+    }
+    assert!(
+        found.is_empty(),
+        "sharing routes must be `fn routes<S>() -> Router<S>`:\n{}",
+        found.join("\n")
+    );
+    assert!(checked >= 4, "the route functions were found ({checked})");
+}
+
+#[test]
 fn arch_test_covers_the_new_vault_modules() {
     let dir = manifest_dir().join("src/vault");
     let scanned: Vec<String> = rust_files(&dir)
@@ -1481,9 +1558,10 @@ fn proofs_is_built_only_in_auth_proofs_and_hands_out_nothing() {
     }
     assert_eq!(derives, ["Clone"], "the derives of Proofs");
 
-    // The methods: exactly three are public, none of them or of the private
-    // ones makes a `Proofs`, and the two that act for a full session take a
-    // `&FreshReauth` while the recovery does not.
+    // The methods: exactly four are public, none of them or of the private
+    // ones makes a `Proofs`, and the two sensitive ones of a full session
+    // take a `&FreshReauth`, while the recovery and the upload of the user
+    // keys (signed, not sensitive, Spec: Fase 1 § 4.6) do not.
     let mut public = Vec::new();
     for item in &syntax.items {
         let syn::Item::Impl(block) = item else {
@@ -1526,6 +1604,7 @@ fn proofs_is_built_only_in_auth_proofs_and_hands_out_nothing() {
             ("password_put".to_string(), true),
             ("recover".to_string(), false),
             ("signed".to_string(), true),
+            ("user_keys_put".to_string(), false),
         ],
         "the public methods of Proofs, and whether each needs a fresh re-authentication"
     );
