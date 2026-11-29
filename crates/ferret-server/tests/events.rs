@@ -1383,3 +1383,83 @@ async fn an_unshared_write_wakes_no_other_vault() {
     alices.quiet(SHORT).await;
     bobs.quiet(SHORT).await;
 }
+
+#[tokio::test]
+async fn a_stop_and_a_tombstone_wake_the_recipients_with_shared() {
+    use axum::http::Method;
+    use support::sharing::{
+        By, STOP, blob, exec, fresh_idem, item_path, make_rekey, party, send, share, stop_body,
+        tomb_write, write,
+    };
+    use support::sync::{as_op, item};
+
+    let app = support::device::device_app().await;
+    let alice = party(&app, 1).await;
+    let bob = party(&app, 2).await;
+    let carol = party(&app, 3).await;
+    let (one, two, three) = (item(1), item(2), item(3));
+    let first = write(&app, &alice, one, None, "one").await;
+    let second = write(&app, &alice, two, None, "two").await;
+    let third = write(&app, &alice, three, None, "three").await;
+    share(&app, &alice, By::Session, one, &first, &bob, [0x51; 16]).await;
+    share(&app, &alice, By::Session, one, &first, &carol, [0x52; 16]).await;
+    share(&app, &alice, By::Session, two, &second, &bob, [0x53; 16]).await;
+    share(&app, &alice, By::Session, three, &third, &carol, [0x54; 16]).await;
+    exec(
+        &app,
+        "UPDATE ferret_shares SET paused_at = 5 WHERE share_id = ?1",
+        vec![blob(&[0x52; 16])],
+    )
+    .await;
+    let mut bobs = device_stream(&app, &bob).await;
+    let mut carols = device_stream(&app, &carol).await;
+
+    // A stop of Carol's paused share with Bob's resealed: both hear it.
+    let rekey = make_rekey(&alice, one, &first, &[(&bob, [0x51; 16])]);
+    let res = send(
+        &app,
+        &alice.m,
+        By::Session,
+        Method::POST,
+        STOP,
+        Some(&stop_body(one, &[[0x52; 16]], &rekey, 1, fresh_idem())),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    assert_eq!(bobs.event("shared", SECOND).await, json!({}));
+    assert_eq!(carols.event("shared", SECOND).await, json!({}));
+    bobs.quiet(SHORT).await;
+    carols.quiet(SHORT).await;
+
+    // A tombstone by PUT ends Bob's share of item two: Bob hears it, Carol
+    // does not.
+    let res = send(
+        &app,
+        &alice.m,
+        By::Session,
+        Method::PUT,
+        &item_path(two),
+        Some(&tomb_write(&alice, two, 1)),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    assert_eq!(bobs.event("shared", SECOND).await, json!({}));
+    carols.quiet(SHORT).await;
+    bobs.quiet(SHORT).await;
+
+    // A tombstone in a batch ends Carol's share of item three.
+    let res = send(
+        &app,
+        &alice.m,
+        By::Device,
+        Method::POST,
+        "/api/sync/batch",
+        Some(&json!({ "ops": [as_op(three, &tomb_write(&alice, three, 1))] })),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    assert_eq!(res.json()["results"][0]["status"], json!(200));
+    assert_eq!(carols.event("shared", SECOND).await, json!({}));
+    bobs.quiet(SHORT).await;
+    carols.quiet(SHORT).await;
+}

@@ -108,6 +108,15 @@ async fn the_inbox_lists_active_shares_with_the_sharers_current_keys() {
     .expect("the share opens");
     assert_eq!(opened.item_id(), one);
 
+    // The row of the paused share is the 404 of an unknown id.
+    let unknown = row(&app, &bob, By::Session, &share_id(9)).await;
+    assert_eq!(status_code(&unknown), (404, "not_found".into()));
+    for by in [By::Session, By::Device] {
+        let paused = row(&app, &bob, by, &share_id(2)).await;
+        assert_eq!(paused.status, unknown.status);
+        assert_eq!(paused.body, unknown.body);
+    }
+
     // Nobody else sees it, the sharer included.
     assert_eq!(
         inbox(&app, &carol, By::Session).await,
@@ -278,4 +287,60 @@ async fn a_row_signature_is_for_the_current_revision_of_the_callers_shared_item(
     assert_eq!(res.status, StatusCode::OK, "{}", res.text());
     let res = put_row_sig(&app, &alice, &row_sig_body(one, &sign(&second, one))).await;
     assert_eq!(status_code(&res), (404, "not_found".into()));
+}
+
+#[tokio::test]
+async fn a_stored_signature_newer_than_the_item_is_refused_and_nothing_changes() {
+    let app = device_app().await;
+    let alice = party(&app, 1).await;
+    let bob = party(&app, 2).await;
+    let one = item(1);
+    let first = write(&app, &alice, one, None, "one").await;
+    share(&app, &alice, By::Session, one, &first, &bob, share_id(1)).await;
+    let second = write(&app, &alice, one, Some(&first), "edited").await;
+    // A signatures row this server cannot have written: above the item.
+    exec(&app, "UPDATE ferret_shared_rows SET rev = 9", vec![]).await;
+    let rows_before = support::sharing::dump_table(&app, "ferret_shared_rows").await;
+    let signed = sign_shared_row(
+        &alice.m.client.vault,
+        &alice.sharer_keys(),
+        &row_of(one, &second),
+    )
+    .expect("a signature");
+    // The newer stored signature is never replaced, and the request fails
+    // instead of answering 200 for a write it did not make.
+    let res = put_row_sig(&app, &alice, &row_sig_body(one, &signed)).await;
+    assert_eq!(status_code(&res), (500, "internal".into()));
+    assert_eq!(
+        support::sharing::dump_table(&app, "ferret_shared_rows").await,
+        rows_before
+    );
+}
+
+#[tokio::test]
+async fn the_feeds_fail_closed_on_a_missing_keys_row() {
+    let app = device_app().await;
+    let alice = party(&app, 1).await;
+    let bob = party(&app, 2).await;
+    let one = item(1);
+    let first = write(&app, &alice, one, None, "one").await;
+    share(&app, &alice, By::Session, one, &first, &bob, share_id(1)).await;
+    // Keys go only with the account, so only a database this server did
+    // not write lacks them: the inbox does not hide the share, it fails, as
+    // the outgoing list does.
+    for (gone, reader) in [(&alice, &bob), (&bob, &alice)] {
+        exec(
+            &app,
+            "DELETE FROM ferret_user_keys WHERE account_id = ?1",
+            vec![blob(gone.account().as_bytes())],
+        )
+        .await;
+        let path = if gone.n == 1 {
+            INBOX
+        } else {
+            support::sharing::OUTGOING
+        };
+        let res = send(&app, &reader.m, By::Session, Method::GET, path, None).await;
+        assert_eq!(status_code(&res), (500, "internal".into()), "{path}");
+    }
 }

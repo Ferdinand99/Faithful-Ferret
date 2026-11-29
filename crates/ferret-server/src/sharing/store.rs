@@ -547,9 +547,16 @@ fn row_signature_verifies(
 }
 
 /// Stores `sig` as the newest signed revision of the sharer's `item`, made
-/// under the sharer's `key_generation`. An older revision than the stored one
-/// never replaces it. `clear_due` clears `rekey_due` (a stop or a re-key);
-/// otherwise it stays as it is.
+/// under the sharer's `key_generation`. `clear_due` clears `rekey_due` (a stop
+/// or a re-key); otherwise it stays as it is.
+///
+/// An older revision than the stored one never replaces it, and the call
+/// fails then ([`StoreError::Invalid`], so the caller's transaction is
+/// dropped and nothing of the request is kept): every caller has checked the
+/// signature against the item's current revision in the same transaction,
+/// and revisions only rise, so a stored signature above it is a row this
+/// server did not write. Failing keeps a stop from committing new grants
+/// beside an old signature.
 fn store_signature(
     tx: &Transaction<'_>,
     sharer: &AccountId,
@@ -558,7 +565,7 @@ fn store_signature(
     sig: &RowSignature<'_>,
     clear_due: bool,
 ) -> Result<(), StoreError> {
-    tx.execute(
+    let changed = tx.execute(
         "INSERT INTO ferret_shared_rows
            (sharer_id, item_id, rev, key_generation, ik_commit, row_sig, rekey_due)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0)
@@ -577,37 +584,53 @@ fn store_signature(
             clear_due,
         ],
     )?;
+    if changed != 1 {
+        tracing::error!("a stored row signature is newer than the item's current revision");
+        return Err(StoreError::Invalid(
+            "a stored row signature is newer than the item",
+        ));
+    }
     Ok(())
 }
 
-/// One active share of an item: its id, its recipient and her vault.
-struct ActiveShare {
+/// One share of an item: its id, its recipient and her vault, and whether a
+/// restore paused it.
+struct ItemShare {
     share_id: [u8; 16],
     recipient: AccountId,
     vault: VaultId,
+    paused: bool,
 }
 
-/// The active shares of the sharer's `item` (not the paused ones), with the
-/// vaults of their recipients.
+/// Every share of the sharer's `item`, paused ones included, with the vaults
+/// of their recipients.
+fn item_shares(conn: &Connection, sharer: &[u8], item: &[u8]) -> rusqlite::Result<Vec<ItemShare>> {
+    let mut stmt = conn.prepare(
+        "SELECT s.share_id, s.recipient_id, v.vault_id, s.paused_at IS NOT NULL
+         FROM ferret_shares s JOIN ferret_vaults v ON v.account_id = s.recipient_id
+         WHERE s.sharer_id = ?1 AND s.item_id = ?2
+         ORDER BY s.share_id",
+    )?;
+    let rows = stmt.query_map(params![sharer, item], |r| {
+        Ok(ItemShare {
+            share_id: sql_id16(r.get(0)?)?,
+            recipient: AccountId::from_bytes(sql_id16(r.get(1)?)?),
+            vault: VaultId::from_bytes(sql_id16(r.get(2)?)?),
+            paused: r.get(3)?,
+        })
+    })?;
+    rows.collect()
+}
+
+/// The active shares of the sharer's `item` (not the paused ones).
 fn active_shares(
     conn: &Connection,
     sharer: &[u8],
     item: &[u8],
-) -> rusqlite::Result<Vec<ActiveShare>> {
-    let mut stmt = conn.prepare(
-        "SELECT s.share_id, s.recipient_id, v.vault_id
-         FROM ferret_shares s JOIN ferret_vaults v ON v.account_id = s.recipient_id
-         WHERE s.sharer_id = ?1 AND s.item_id = ?2 AND s.paused_at IS NULL
-         ORDER BY s.share_id",
-    )?;
-    let rows = stmt.query_map(params![sharer, item], |r| {
-        Ok(ActiveShare {
-            share_id: sql_id16(r.get(0)?)?,
-            recipient: AccountId::from_bytes(sql_id16(r.get(1)?)?),
-            vault: VaultId::from_bytes(sql_id16(r.get(2)?)?),
-        })
-    })?;
-    rows.collect()
+) -> rusqlite::Result<Vec<ItemShare>> {
+    let mut shares = item_shares(conn, sharer, item)?;
+    shares.retain(|share| !share.paused);
+    Ok(shares)
 }
 
 /// Whether this database has the sharing tables. A database written by a
@@ -964,7 +987,7 @@ pub fn outgoing(conn: &Connection, sharer: &AccountId) -> Result<OutgoingRes, St
 /// The columns of one share of the inbox, as SQLite gives them.
 type InboxColumns = (
     (Vec<u8>, Vec<u8>, Vec<u8>, String),
-    (i64, Vec<u8>, Vec<u8>, Vec<u8>),
+    Option<(i64, Vec<u8>, Vec<u8>, Vec<u8>)>,
     (Vec<u8>, i64, i64, Vec<u8>, Vec<u8>, i64),
 );
 
@@ -986,7 +1009,7 @@ pub fn inbox(conn: &Connection, recipient: &AccountId) -> Result<Vec<InboxShareJ
          JOIN ferret_shared_rows r ON r.sharer_id = s.sharer_id AND r.item_id = s.item_id
          JOIN ferret_accounts a ON a.account_id = s.sharer_id
          JOIN users u ON u.id = a.user_id
-         JOIN ferret_user_keys k ON k.account_id = s.sharer_id
+         LEFT JOIN ferret_user_keys k ON k.account_id = s.sharer_id
          WHERE s.recipient_id = ?1 AND s.paused_at IS NULL
          ORDER BY s.created_at, s.share_id
          LIMIT ?2",
@@ -996,7 +1019,10 @@ pub fn inbox(conn: &Connection, recipient: &AccountId) -> Result<Vec<InboxShareJ
         |r| {
             Ok((
                 (r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?),
-                (r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?),
+                match r.get::<_, Option<i64>>(4)? {
+                    Some(generation) => Some((generation, r.get(5)?, r.get(6)?, r.get(7)?)),
+                    None => None,
+                },
                 (
                     r.get(8)?,
                     r.get(9)?,
@@ -1012,7 +1038,11 @@ pub fn inbox(conn: &Connection, recipient: &AccountId) -> Result<Vec<InboxShareJ
     for row in rows {
         let (who, keys, share): InboxColumns = row?;
         let (share_id, sharer_id, vault_id, email) = who;
-        let (g, s, x, sig) = keys;
+        // A share always has a sharer with keys (her grant was checked under
+        // them, and they go only with the account, which takes its shares
+        // with it). A missing row is a database this server did not write:
+        // fail closed, as the outgoing list does, rather than hide the share.
+        let (g, s, x, sig) = keys.ok_or_else(|| corrupt("sharer_keys"))?;
         let (item_id, rev, generation, ik_seal, grant_sig, created_at) = share;
         shares.push(InboxShareJson {
             share_id: id16(share_id, "share_id")?,
@@ -1175,6 +1205,39 @@ pub fn put_row_sig(
     Ok(RowSigOutcome::Stored { wake })
 }
 
+/// Whether the lists of a stop fit the item's `shares` (A active, P paused):
+/// every id in `stop` and `reseal` names a share of the item, and only once;
+/// `stop` ⊆ A ∪ P; `reseal` = A \ `stop` exactly, so no paused share is
+/// resealed and no active share is left out. Stopped and duplicate
+/// recipients can then never be resealed (one share per recipient and item).
+///
+/// Spec: Fase 1 § 8.9 ("Stopping a share, and re-keying", "Pause and
+/// resume").
+fn stop_sets_hold(shares: &[ItemShare], req: &StopReq) -> bool {
+    let find = |id: &[u8; 16]| shares.iter().find(|s| s.share_id == *id);
+    let mut named: Vec<&[u8; 16]> = req
+        .stop
+        .iter()
+        .chain(req.reseal.iter().map(|r| &r.share_id))
+        .collect();
+    let count = named.len();
+    named.sort_unstable();
+    named.dedup();
+    if named.len() != count {
+        return false;
+    }
+    let stops_known = req.stop.iter().all(|id| find(id).is_some());
+    let reseals_active = req
+        .reseal
+        .iter()
+        .all(|r| find(&r.share_id).is_some_and(|s| !s.paused));
+    let every_active_named = shares
+        .iter()
+        .filter(|s| !s.paused)
+        .all(|s| named.contains(&&s.share_id));
+    stops_known && reseals_active && every_active_named
+}
+
 /// How [`stop`] ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum StopOutcome {
@@ -1222,9 +1285,11 @@ pub enum StopOutcome {
 ///    (a share or a signatures row): [`StopOutcome::NotFound`], also for a
 ///    tombstone, which is never re-keyed;
 /// 3. `write.base_rev` must be its revision ([`StopOutcome::Conflict`]);
-/// 4. `stop` must be active shares of the item and `reseal` exactly its
-///    other active shares; a paused share is in neither
-///    ([`StopOutcome::SharesChanged`]);
+/// 4. the lists ([`stop_sets_hold`]): `stop` names shares of the item, active
+///    or paused ("Stop sharing" on a paused share), and `reseal` exactly its
+///    active shares that are not stopped; a paused share is never resealed
+///    here ([`StopOutcome::SharesChanged`]). A paused share that is not
+///    named keeps its old seal;
 /// 5. `row_sig` must verify for the new row (`base_rev + 1`, the new
 ///    envelope and tag, `ik_commit`) under the sharer's stored `pk_s`
 ///    ([`StopOutcome::RowSigInvalid`]); each new grant must be for its
@@ -1288,20 +1353,16 @@ pub fn stop(
         }));
     }
 
-    // The lists must be exactly the active shares: every one named once,
-    // in `stop` or in `reseal`, and nothing else.
-    let active = active_shares(&tx, me, item.as_bytes())?;
-    let mut named: Vec<&[u8; 16]> = req
-        .stop
-        .iter()
-        .chain(req.reseal.iter().map(|r| &r.share_id))
-        .collect();
-    named.sort_unstable();
-    let mut wanted: Vec<&[u8; 16]> = active.iter().map(|s| &s.share_id).collect();
-    wanted.sort_unstable();
-    if named != wanted {
+    // The lists against the item's shares (A active, P paused): every id
+    // names a share of this item, once; `stop` ⊆ A ∪ P (a paused share may be
+    // stopped); `reseal` = A \ `stop` exactly (a paused share is never
+    // resealed here, only by a resume). Paused shares not named keep their
+    // old seal.
+    let shares = item_shares(&tx, me, item.as_bytes())?;
+    if !stop_sets_hold(&shares, req) {
         return Ok(StopOutcome::SharesChanged);
     }
+    let active: Vec<&ItemShare> = shares.iter().filter(|s| !s.paused).collect();
 
     let Some(keys) = signing_keys(&tx, sharer)? else {
         return Ok(StopOutcome::RowSigInvalid);
@@ -1405,7 +1466,14 @@ pub fn stop(
         store_signature(&tx, sharer, &item, keys.key_generation, &sig, true)?;
     }
     tx.commit()?;
-    let mut wake: Vec<VaultId> = active.into_iter().map(|s| s.vault).collect();
+    // Every recipient whose share ended or got a new seal: the active ones,
+    // and a paused one that was stopped (her client dropped the share at the
+    // pause; the hint costs nothing).
+    let mut wake: Vec<VaultId> = shares
+        .iter()
+        .filter(|s| !s.paused || req.stop.contains(&s.share_id))
+        .map(|s| s.vault)
+        .collect();
     wake.sort_unstable_by_key(|v| *v.as_bytes());
     wake.dedup();
     tracing::info!(

@@ -18,8 +18,10 @@
 //!    replay answers as it was, another body is `422 idem_reuse`); the item
 //!    is live in the caller's vault and is or was shared (`404`; a tombstone
 //!    is never re-keyed); `write.base_rev` (the ordinary `409 {current_rev,
-//!    blob?, tag?, deleted}`); `stop` and `reseal` are exactly the item's
-//!    active shares (`409 shares_changed`); the new row's signature (`422
+//!    blob?, tag?, deleted}`); `stop` names shares of the item, active or
+//!    paused, and `reseal` exactly its active shares that are not stopped (a
+//!    paused share is never resealed here; one that is not named keeps its
+//!    old seal) (`409 shares_changed`); the new row's signature (`422
 //!    row_sig_invalid`) and each new grant (`409 key_changed` for another
 //!    generation than the recipient's, `422 grant_invalid`); then the item is
 //!    written under its new item key as an ordinary write, the shares in
@@ -27,8 +29,8 @@
 //!    stored with `rekey_due` cleared. Nothing is written unless all of it is.
 //!
 //! The answer is `200 {rev, seq}`. The caller's own streams hear `sync`, and
-//! the streams of every recipient whose share ended or was sealed again hear
-//! `shared`.
+//! the streams of every recipient whose share ended (a stopped paused share
+//! included) or was sealed again hear `shared`.
 //!
 //! The request hash of the `idem` is `SHA-256("ferret/v1/sharing-stop" ||
 //! raw body)`: the same `idem` in an item write is another request

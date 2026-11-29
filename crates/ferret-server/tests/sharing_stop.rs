@@ -465,8 +465,9 @@ async fn stop_with_a_wrong_set_or_base_rev_changes_nothing() {
     let before = state(&app, &alice, one).await;
     let good = make_rekey(&alice, one, &first, &[(&carol, share_id(2))]);
 
-    // The lists are not exactly the item's active shares: Carol left out,
-    // an unknown share, the paused share resealed or stopped.
+    // The lists do not fit the item's shares: Carol left out, an unknown
+    // share, the paused share resealed, the paused share stopped while an
+    // active one is left out, and a re-key that leaves Bob out.
     let none = make_rekey(&alice, one, &first, &[]);
     let with_dave = make_rekey(
         &alice,
@@ -474,17 +475,12 @@ async fn stop_with_a_wrong_set_or_base_rev_changes_nothing() {
         &first,
         &[(&carol, share_id(2)), (&dave, share_id(3))],
     );
-    let both = make_rekey(
-        &alice,
-        one,
-        &first,
-        &[(&bob, share_id(1)), (&carol, share_id(2))],
-    );
+    let only_bob = make_rekey(&alice, one, &first, &[(&bob, share_id(1))]);
     for body in [
         stop_body(one, &[share_id(1)], &none, 1, fresh_idem()),
         stop_body(one, &[share_id(1), share_id(9)], &good, 1, fresh_idem()),
         stop_body(one, &[share_id(1)], &with_dave, 1, fresh_idem()),
-        stop_body(one, &[share_id(3)], &both, 1, fresh_idem()),
+        stop_body(one, &[share_id(3)], &only_bob, 1, fresh_idem()),
         stop_body(one, &[], &good, 1, fresh_idem()),
     ] {
         let res = post_stop(&app, &alice, &body).await;
@@ -522,7 +518,7 @@ async fn stop_with_a_wrong_set_or_base_rev_changes_nothing() {
     let mut body = stop_body(one, &[share_id(1)], &good, 1, fresh_idem());
     body["reseal"][0]["key_generation"] = json!(2);
     let res = post_stop(&app, &alice, &body).await;
-    assert_eq!(res.status.as_u16() / 100, 4, "{}", res.text());
+    assert_eq!(status_code(&res), (409, "key_changed".into()));
     assert_eq!(state(&app, &alice, one).await, before);
 
     // An item that is not shared, or not the caller's: 404.
@@ -586,4 +582,129 @@ async fn stop_replays_by_idem_and_refuses_another_body_with_422() {
     .await;
     assert_eq!(status_code(&res), (422, "idem_reuse".into()));
     assert_eq!(state(&app, &alice, one).await, after);
+}
+
+#[tokio::test]
+async fn a_paused_share_is_stopped_with_the_active_ones_resealed() {
+    let app = device_app().await;
+    let alice = party(&app, 1).await;
+    let bob = party(&app, 2).await;
+    let carol = party(&app, 3).await;
+    let dave = party(&app, 4).await;
+    let eve = party(&app, 5).await;
+    let (one, two) = (item(1), item(2));
+    let first = write(&app, &alice, one, None, "one").await;
+    let second = write(&app, &alice, two, None, "two").await;
+    share(&app, &alice, By::Session, one, &first, &bob, share_id(1)).await;
+    share(&app, &alice, By::Session, one, &first, &carol, share_id(2)).await;
+    share(&app, &alice, By::Session, one, &first, &dave, share_id(3)).await;
+    share(&app, &alice, By::Session, two, &second, &dave, share_id(4)).await;
+    let eves = share(&app, &alice, By::Session, one, &first, &eve, share_id(5)).await;
+    exec(
+        &app,
+        "UPDATE ferret_shares SET paused_at = 5 WHERE share_id IN (?1, ?2, ?3)",
+        vec![blob(&share_id(3)), blob(&share_id(4)), blob(&share_id(5))],
+    )
+    .await;
+
+    // A paused share is never resealed by a stop or a re-key.
+    let with_dave = make_rekey(
+        &alice,
+        one,
+        &first,
+        &[
+            (&bob, share_id(1)),
+            (&carol, share_id(2)),
+            (&dave, share_id(3)),
+        ],
+    );
+    let res = post_stop(
+        &app,
+        &alice,
+        &stop_body(one, &[], &with_dave, 1, fresh_idem()),
+    )
+    .await;
+    assert_eq!(status_code(&res), (409, "shares_changed".into()));
+
+    // "Stop sharing" on the paused share: it ends, and the active ones get
+    // the new item key in the same request.
+    let rekey = make_rekey(
+        &alice,
+        one,
+        &first,
+        &[(&bob, share_id(1)), (&carol, share_id(2))],
+    );
+    let res = post_stop(
+        &app,
+        &alice,
+        &stop_body(one, &[share_id(3)], &rekey, 1, fresh_idem()),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    assert_eq!(res.json()["rev"], json!(2));
+    let list = outgoing(&app, &alice).await;
+    let mut ids: Vec<String> = list["shares"]
+        .as_array()
+        .expect("shares")
+        .iter()
+        .map(|s| s["share_id"].as_str().expect("an id").to_string())
+        .collect();
+    ids.sort();
+    assert_eq!(
+        ids,
+        [
+            hex16::encode(&share_id(1)),
+            hex16::encode(&share_id(2)),
+            hex16::encode(&share_id(4)),
+            hex16::encode(&share_id(5)),
+        ]
+    );
+    for (who, n) in [(&bob, 0), (&carol, 1)] {
+        let entry = &inbox(&app, who).await["shares"][0];
+        assert_eq!(entry["rev"], json!(2));
+        assert_eq!(
+            entry["ik_seal"],
+            json!(b64url::encode(&rekey.reseal[n].ik_seal))
+        );
+    }
+    // The paused share of the item that was not named keeps its old seal
+    // and stays paused.
+    assert_eq!(
+        count(
+            &app,
+            "SELECT COUNT(*) FROM ferret_shares \
+             WHERE share_id = ?1 AND paused_at = 5 AND ik_seal = ?2 AND grant_sig = ?3",
+            vec![
+                blob(&share_id(5)),
+                blob(&eves.ik_seal),
+                blob(&eves.grant_sig)
+            ],
+        )
+        .await,
+        1
+    );
+
+    // Stopping the only (paused) share of an item leaves it unshared: its
+    // signatures row goes too.
+    let last = make_rekey(&alice, two, &second, &[]);
+    let res = post_stop(
+        &app,
+        &alice,
+        &stop_body(two, &[share_id(4)], &last, 1, fresh_idem()),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    assert_eq!(
+        count(
+            &app,
+            "SELECT COUNT(*) FROM ferret_shared_rows WHERE sharer_id = ?1 AND item_id = ?2",
+            vec![blob(alice.account().as_bytes()), blob(two.as_bytes())],
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        count(&app, "SELECT COUNT(*) FROM ferret_shares", vec![]).await,
+        3
+    );
 }
