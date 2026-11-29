@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.14.0](https://github.com/Ferdinand99/Faithful-Ferret/compare/v0.13.0...v0.14.0) (2026-11-29)
+
+
+### Features
+
+* **ext:** edit, create and delete items in the extension popup ([#342](https://github.com/Ferdinand99/Faithful-Ferret/issues/342)) ([9e27f4d](https://github.com/Ferdinand99/Faithful-Ferret/commit/9e27f4d62fd623df5ebf1a2f712e3b7ead3d99a3))
+
 ## [0.13.0](https://github.com/Ferdinand99/Faithful-Ferret/compare/v0.12.1...v0.13.0) (2026-11-28)
 
 
