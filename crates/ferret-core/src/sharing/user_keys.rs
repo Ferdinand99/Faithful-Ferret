@@ -30,6 +30,7 @@ use crate::ids::AccountId;
 use crate::keys::UnlockedVault;
 use crate::prim::aead::{aead_open, aead_seal};
 use crate::prim::ed25519::{Ed25519Key, ed25519_from_seed, ed25519_sign, ed25519_verify};
+use crate::prim::hpke::hpke_open_base;
 use crate::rng::SecureRng;
 use crate::tlv::{SUITE, Tlv, tag};
 use hpke::kem::X25519HkdfSha256;
@@ -240,6 +241,24 @@ impl UserKeys {
             seal_public,
             self_sig: ed25519_sign(&key, &msg)?,
         })
+    }
+
+    /// Signs `msg` with `sk_s`: the grants and the shared rows of the
+    /// person who shares (Fase 1 § 4.4).
+    pub(crate) fn sign(&self, msg: &[u8]) -> Result<[u8; 64], Error> {
+        ed25519_sign(&self.sign_key(), msg)
+    }
+
+    /// Opens an HPKE seal to `pk_x` with `sk_x` (Fase 1 § 4.4); every
+    /// failure is `Decrypt`. The private key is made from `seed_x` for this
+    /// call and wiped when it is dropped.
+    pub(crate) fn open_seal(
+        &self,
+        sealed: &[u8],
+        info: &[u8],
+        aad: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, Error> {
+        hpke_open_base(self.seed_x(), sealed, info, aad)
     }
 
     /// User keys from fixed seeds, for tests and vectors only (behind

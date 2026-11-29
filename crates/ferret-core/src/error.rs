@@ -293,6 +293,30 @@ pub enum Error {
     /// The server shows a contact book at a lower `rev` than this device has
     /// opened, inside the restore epoch of that floor (Fase 1 § 4.5).
     ContactsOlder,
+    /// An item key would be sealed to an account that is not in the contact
+    /// book: the user has not compared its sharing code (Fase 1 § 4.4).
+    ContactUnverified,
+    /// An item key would be sealed to a contact whose keys have changed since
+    /// they were confirmed (Fase 1 § 4.4, § 4.5).
+    ContactKeyChanged,
+    /// A share comes from an account that is not in the contact book: it
+    /// waits under Sharing until the sharer is confirmed (Fase 1 § 4.4,
+    /// § 8.9).
+    ShareUnverified,
+    /// A share comes from a contact whose keys have changed since they were
+    /// confirmed: sharing stops both ways until she is confirmed again
+    /// (Fase 1 § 4.5).
+    ShareKeyChanged,
+    /// A row of a shared item carries no signature of the sharer (Fase 1
+    /// § 4.4, "The sharer signs every shared row").
+    SharedRowUnsigned,
+    /// A row of a shared item whose signature does not verify under the
+    /// sharer's pinned key, or that is under another item key than the
+    /// grant's (`ik_commit`) (Fase 1 § 4.4).
+    SharedRowInvalid,
+    /// A row of a shared item below the recipient's floor for it (Fase 1
+    /// § 8.9, "The floor").
+    SharedRevLower,
 }
 
 impl Error {
@@ -387,6 +411,13 @@ impl Error {
         Error::ContactKeyOlder,
         Error::UserKeysOlder,
         Error::ContactsOlder,
+        Error::ContactUnverified,
+        Error::ContactKeyChanged,
+        Error::ShareUnverified,
+        Error::ShareKeyChanged,
+        Error::SharedRowUnsigned,
+        Error::SharedRowInvalid,
+        Error::SharedRevLower,
     ];
 
     /// The stable, data-free code that test vectors and bindings use.
@@ -494,6 +525,13 @@ impl Error {
             Error::ContactKeyOlder => "contact_key_older",
             Error::UserKeysOlder => "user_keys_older",
             Error::ContactsOlder => "contacts_older",
+            Error::ContactUnverified => "contact_unverified",
+            Error::ContactKeyChanged => "contact_key_changed",
+            Error::ShareUnverified => "share_unverified",
+            Error::ShareKeyChanged => "share_key_changed",
+            Error::SharedRowUnsigned => "shared_row_unsigned",
+            Error::SharedRowInvalid => "shared_row_invalid",
+            Error::SharedRevLower => "shared_rev_lower",
         }
     }
 }

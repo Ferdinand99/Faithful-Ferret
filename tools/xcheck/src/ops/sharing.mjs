@@ -21,7 +21,7 @@ function vkDerive(v, name) {
 
 // RFC 9180 section 7.1.3 DeriveKeyPair for DHKEM(X25519, HKDF-SHA256) (kem_id 0x0020), with the
 // LabeledExtract and LabeledExpand of section 4: HKDF-SHA256 by hand, one block of output.
-function x25519DeriveKeyPair(ikm) {
+export function x25519DeriveKeyPair(ikm) {
   const suiteId = concat(ascii('KEM'), Uint8Array.of(0x00, 0x20));
   const prk = hmac256(new Uint8Array(32), ascii('HPKE-v1'), suiteId, ascii('dkp_prk'), ikm);
   const info = concat(u16be(32), ascii('HPKE-v1'), suiteId, ascii('sk'));
@@ -32,7 +32,7 @@ function x25519DeriveKeyPair(ikm) {
   return { sk, pk: sodium.crypto_scalarmult_base(sk) };
 }
 
-function checkGeneration(g) {
+export function checkGeneration(g) {
   if (g < 1n || g > MAX_GEN) fail('malformed_user_keys');
 }
 
@@ -42,11 +42,11 @@ const selfSigMessage = (accountId, gen, sealPublic) =>
 const wrapAad = (v, gen) =>
   tlvs(label('ferret/v1/user-keys/wrap'), fU8(T.suite, 1), fBytes(T.account_id, v.accountId), fBytes(T.vault_id, v.vaultId), fU64(T.vk_epoch, v.vkEpoch), fU64(T.key_generation, gen));
 
-function publicOf(p) {
+export function publicOf(p) {
   return { accountId: unhex(p.account_id), gen: BigInt(p.key_generation), s: unhex(p.sign_public), x: unhex(p.seal_public), sig: unhex(p.self_sig) };
 }
 
-function verifyPublic(p) {
+export function verifyPublic(p) {
   checkGeneration(p.gen);
   if (!ed25519Verify(p.sig, selfSigMessage(p.accountId, p.gen, p.x), p.s)) fail('decrypt');
 }

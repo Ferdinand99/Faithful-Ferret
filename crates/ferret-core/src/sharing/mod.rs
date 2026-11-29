@@ -1,5 +1,6 @@
 //! Sharing single items with another account (delivery 2): the user keys,
-//! the sharing code, the contact book and the device's sharing record.
+//! the sharing code, the contact book, the device's sharing record, and the
+//! shares themselves.
 //!
 //! Spec: Fase 1 § 4.5 ("A key pair per user" to "The device's sharing
 //! record"), § 3 and § 3.1 (X25519 and HPKE from the `hpke` crate, suite 1,
@@ -15,13 +16,20 @@
 //!   what the account received.
 //! * [`record`]: the device's sharing record under `K_record`, with the pins
 //!   of the own keys, of each contact and of the book.
+//! * [`share`]: the sharer's side: IK sealed to a confirmed recipient with
+//!   HPKE (`ik_seal`, `grant_sig`), the row signature with `ik_commit`, and
+//!   the re-key of a stop.
+//! * [`open`]: the recipient's side and the server's checks: the grant, the
+//!   item key, the row signature, the floor and the body.
 //!
-//! Nothing here wraps an item key yet, and nothing carries VK, `K_head`,
-//! `K_del`, `K_meta` or a seed to another account.
+//! Only IK crosses to another account. Nothing here carries VK, `K_head`,
+//! `K_del`, `K_meta`, a seed or the IK of another item to another account.
 
 pub mod code;
 pub mod contacts;
+pub mod open;
 pub mod record;
+pub mod share;
 pub mod user_keys;
 
 pub use code::{CODE_GROUP_DIGITS, CODE_GROUPS, sharing_code, user_key_fingerprint};
@@ -29,8 +37,15 @@ pub use contacts::{
     CONTACTS_SCHEMA, Contact, ContactBook, ContactState, MAX_CONTACTS, MAX_CONTACTS_BLOB,
     MAX_EMAIL_BYTES, MAX_FLOORS, SharerFloors, open_contacts, seal_contacts,
 };
+pub use open::{
+    OpenedShare, SharedRow, decrypt_shared_item, open_share, verify_grant, verify_shared_row,
+};
 pub use record::{
     BookFloor, RECORD_SCHEMA, RecordItem, SharingRecord, open_sharing_record, seal_sharing_record,
+};
+pub use share::{
+    IK_COMMIT_LEN, IK_SEAL_LEN, RemainingShare, ShareGrant, ShareRekey, SignedRow, ik_commit,
+    rekey_shared_item, reseal_with_new_ik, seal_share, sign_shared_row,
 };
 pub use user_keys::{
     FIRST_KEY_GENERATION, KEYS_WRAP_LEN, MAX_KEY_GENERATION, OwnKeysAction, OwnKeysPin, PinnedKeys,

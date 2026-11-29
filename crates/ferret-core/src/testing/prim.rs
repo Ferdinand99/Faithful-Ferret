@@ -82,3 +82,27 @@ pub fn ed25519_verify(public: &[u8; 32], msg: &[u8], signature: &[u8; 64]) -> Re
 pub fn ct_eq(a: &[u8], b: &[u8]) -> bool {
     prim::ct::ct_eq(a, b)
 }
+
+/// `HPKE.SealBase` of delivery 2 (`enc ‖ ct ‖ tag`): the production
+/// wrapper, for the RFC 9180 known-answer test. The ephemeral key is the one
+/// draw from `rng` (`ikmE`).
+pub fn hpke_seal_base<R: SecureRng>(
+    rng: &mut R,
+    pk_r: &[u8; 32],
+    info: &[u8],
+    aad: &[u8],
+    pt: &[u8],
+) -> Result<Vec<u8>, Error> {
+    prim::hpke::hpke_seal_base(rng, pk_r, info, aad, pt)
+}
+
+/// `HPKE.OpenBase` of delivery 2 with the private key of
+/// `DeriveKeyPair(seed_x)`; every failure is `Error::Decrypt`.
+pub fn hpke_open_base(
+    seed_x: &[u8; 32],
+    sealed: &[u8],
+    info: &[u8],
+    aad: &[u8],
+) -> Result<Vec<u8>, Error> {
+    prim::hpke::hpke_open_base(seed_x, sealed, info, aad).map(|pt| pt.to_vec())
+}

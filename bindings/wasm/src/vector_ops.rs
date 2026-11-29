@@ -953,6 +953,8 @@ fn rekey_run(i: &Value, rng: &mut ReplayRng) -> Result<Value, Error> {
                 },
             ),
             recovery_method_id: MethodId::from_bytes(hn(&i["recovery_method_id"])),
+            user_keys: None,
+            sharing_record: &ferret_core::sharing::SharingRecord::empty(),
         },
         ferret_core::RollbackMemory::NoMemory,
     )?;

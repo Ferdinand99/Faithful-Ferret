@@ -72,8 +72,8 @@ fn mutation_proof_message_is_exact_tlv() {
 
 #[test]
 fn mutation_proof_verifies_for_each_op() {
-    assert_eq!(MutationOp::ALL.len(), 6);
-    assert_eq!(AuthOp::ALL.len(), 5);
+    assert_eq!(MutationOp::ALL.len(), 7);
+    assert_eq!(AuthOp::ALL.len(), 6);
     let vault = unlocked(0x5a);
     let c = ctx();
     let pk = AuthPublicKey::new(vault.auth_public_key());
@@ -86,7 +86,8 @@ fn mutation_proof_verifies_for_each_op() {
             "unlock-method.password.put",
             "unlock-method.recovery.put",
             "recover",
-            "rekey"
+            "rekey",
+            "user-keys.put"
         ]
     );
     for op in MutationOp::ALL {
@@ -445,4 +446,45 @@ fn run() -> ferret_core::testing::vector::RunReport {
 #[test]
 fn proof_vectors_from_file() {
     assert_all_passed(&run(), 25);
+}
+
+/// Delivery 2 (Fase 1 § 4.6): publishing or rotating the user keys is the
+/// signed operation `user-keys.put`, signed by `sk_a` under the label
+/// `ferret/v1/mutation` and bound to its own name.
+#[test]
+fn user_keys_put_is_a_known_mutation_op() {
+    let op = MutationOp::from_name("user-keys.put").unwrap();
+    assert_eq!(op, MutationOp::UserKeysPut);
+    assert_eq!(op.name(), "user-keys.put");
+    let auth = op.auth().unwrap();
+    assert_eq!(auth, AuthOp::UserKeysPut);
+    assert_eq!(AuthOp::from_name("user-keys.put"), Some(auth));
+    assert_eq!(MutationOp::from_name("user-keys.Put"), None);
+    assert_eq!(MutationOp::from_name("user_keys.put"), None);
+
+    let vault = unlocked(0x5a);
+    let c = ctx();
+    let body = br#"{"key_generation":1}"#;
+    let sig = auth_sign(&vault, auth, &NONCE, body).unwrap();
+    let message = hand_message(
+        "ferret/v1/mutation",
+        "user-keys.put",
+        &c.account_id,
+        &NONCE,
+        1,
+        body,
+    );
+    ed25519_verify(&vault.auth_public_key(), &message, &sig).unwrap();
+    let pk = AuthPublicKey::new(vault.auth_public_key());
+    verify_auth_proof(&pk, auth, &c.account_id, &NONCE, 1, body, &sig).unwrap();
+    // A proof for another op is not one for `user-keys.put`, and back.
+    assert_eq!(
+        verify_auth_proof(&pk, AuthOp::Rekey, &c.account_id, &NONCE, 1, body, &sig),
+        Err(Error::Decrypt)
+    );
+    let rekey_sig = auth_sign(&vault, AuthOp::Rekey, &NONCE, body).unwrap();
+    assert_eq!(
+        verify_auth_proof(&pk, auth, &c.account_id, &NONCE, 1, body, &rekey_sig),
+        Err(Error::Decrypt)
+    );
 }

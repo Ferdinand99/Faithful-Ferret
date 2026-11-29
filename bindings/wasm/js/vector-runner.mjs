@@ -371,4 +371,4 @@ export const INTERNAL_FILES = [
  * so that a new file cannot be forgotten, not run; the Rust tests and
  * `tools/xcheck` read them.
  */
-export const NATIVE_ONLY_FILES = ["server-opaque", "server-secrets", "sharing_keys"].map((n) => `${n}.json`);
+export const NATIVE_ONLY_FILES = ["server-opaque", "server-secrets", "sharing_keys", "sharing_share"].map((n) => `${n}.json`);

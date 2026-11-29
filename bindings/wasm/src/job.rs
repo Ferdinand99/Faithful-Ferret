@@ -1099,6 +1099,10 @@ impl UnlockJob {
                     ),
                     recovery_method_id: MethodId::from_bytes(dto.recovery_method_id),
                     pinned: &record,
+                    // The binding holds no user keys and no sharing record
+                    // yet; the core refuses a rekey that names either.
+                    user_keys: None,
+                    sharing_record: &ferret_core::sharing::SharingRecord::empty(),
                 },
                 ferret_core::RollbackMemory::Remembered(&mut memory),
             )?;

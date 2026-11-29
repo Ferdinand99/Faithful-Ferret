@@ -1507,13 +1507,14 @@ pub(crate) fn checkpoint() -> Result<Vec<u8>, Error> {
 
 // ----------------------------------------------------------------- proofs
 
-const OPS: [&str; 6] = [
+const OPS: [&str; 7] = [
     "unlock-method.add",
     "unlock-method.remove",
     "unlock-method.password.put",
     "unlock-method.recovery.put",
     "recover",
     "rekey",
+    "user-keys.put",
 ];
 
 /// `TLV[label, op, account_id, nonce, vk_epoch, hash = SHA-256(body)]`.

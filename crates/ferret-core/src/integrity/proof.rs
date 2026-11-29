@@ -46,17 +46,22 @@ pub enum MutationOp {
     Recover,
     /// `rekey`: signed by the old `sk_a`.
     Rekey,
+    /// `user-keys.put` (delivery 2): publishing or rotating the account's
+    /// user keys. Signed by `sk_a`, but not sensitive: no MP again
+    /// (Fase 1 § 4.6).
+    UserKeysPut,
 }
 
 impl MutationOp {
     /// Every operation, in the order of the design.
-    pub const ALL: [MutationOp; 6] = [
+    pub const ALL: [MutationOp; 7] = [
         MutationOp::UnlockMethodAdd,
         MutationOp::UnlockMethodRemove,
         MutationOp::UnlockMethodPasswordPut,
         MutationOp::UnlockMethodRecoveryPut,
         MutationOp::Recover,
         MutationOp::Rekey,
+        MutationOp::UserKeysPut,
     ];
 
     /// The ASCII name that goes into the proof.
@@ -68,6 +73,7 @@ impl MutationOp {
             MutationOp::UnlockMethodRecoveryPut => "unlock-method.recovery.put",
             MutationOp::Recover => "recover",
             MutationOp::Rekey => "rekey",
+            MutationOp::UserKeysPut => "user-keys.put",
         }
     }
 
@@ -120,16 +126,19 @@ pub enum AuthOp {
     UnlockMethodRecoveryPut,
     /// `rekey`: signed by the old `sk_a`.
     Rekey,
+    /// `user-keys.put` (delivery 2).
+    UserKeysPut,
 }
 
 impl AuthOp {
     /// Every operation, in the order of the design.
-    pub const ALL: [AuthOp; 5] = [
+    pub const ALL: [AuthOp; 6] = [
         AuthOp::UnlockMethodAdd,
         AuthOp::UnlockMethodRemove,
         AuthOp::UnlockMethodPasswordPut,
         AuthOp::UnlockMethodRecoveryPut,
         AuthOp::Rekey,
+        AuthOp::UserKeysPut,
     ];
 
     /// The same operation in the full list.
@@ -140,6 +149,7 @@ impl AuthOp {
             AuthOp::UnlockMethodPasswordPut => MutationOp::UnlockMethodPasswordPut,
             AuthOp::UnlockMethodRecoveryPut => MutationOp::UnlockMethodRecoveryPut,
             AuthOp::Rekey => MutationOp::Rekey,
+            AuthOp::UserKeysPut => MutationOp::UserKeysPut,
         }
     }
 
@@ -164,6 +174,7 @@ impl MutationOp {
             MutationOp::UnlockMethodRecoveryPut => Some(AuthOp::UnlockMethodRecoveryPut),
             MutationOp::Recover => None,
             MutationOp::Rekey => Some(AuthOp::Rekey),
+            MutationOp::UserKeysPut => Some(AuthOp::UserKeysPut),
         }
     }
 }

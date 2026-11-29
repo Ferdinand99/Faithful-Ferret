@@ -112,6 +112,32 @@ fn the_fixed_proofs_decide_the_same_way_through_the_server() {
                 };
                 authorize_replacement(&cx, &store, &state, &request, parser).map(|_| ())
             }
+            // `user-keys.put` (delivery 2) has no capability in this library
+            // yet: until the sharing routes give it one, the library refuses
+            // it before any nonce is spent, whatever the proof.
+            MutationOp::UserKeysPut => {
+                let refused = authorize_signed(
+                    &cx,
+                    &store,
+                    &account,
+                    &SignedRequest {
+                        caller: LoginFixture::caller(),
+                        op,
+                        scope: SessionScope::Full,
+                        session: SESSION,
+                        nonce: &nonce,
+                        proof: &proof,
+                        body: &body,
+                    },
+                )
+                .map(|_| ());
+                assert_eq!(
+                    refused,
+                    Err(AuthError::Denied(DenyReason::ScopeForbids)),
+                    "{id}"
+                );
+                continue;
+            }
             _ => authorize_signed(
                 &cx,
                 &store,

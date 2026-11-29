@@ -98,6 +98,13 @@ share the single code `decrypt`, with no cause.
 | `contact_key_older` | The keys shown for a contact are at a lower `key_generation` than the one pinned in the contact book or in the device's sharing record, or are other keys at the generation the record pinned: an attack, never a change. Only a new comparison of all 30 digits confirms the contact again. |
 | `user_keys_older` | The user's own keys that the server shows are at a lower `key_generation` than this device pinned, are other keys at the pinned generation, or are missing, inside the restore epoch of the pin; also a pin that would go down inside its epoch. Never a reason to make or rotate keys. |
 | `contacts_older` | The contact book that the server shows has a lower `rev` than this device has opened, inside the restore epoch of that floor. |
+| `contact_unverified` | An item key would be sealed to an account that is not in the contact book: nobody has compared its sharing code yet. Nothing is sealed. |
+| `contact_key_changed` | An item key would be sealed to a contact whose keys (or generation) are not the confirmed ones: the key has changed. Nothing is sealed. |
+| `share_unverified` | A share comes from an account that is not in the contact book. It waits under Sharing until the sharer is confirmed; nothing is opened. |
+| `share_key_changed` | A share comes from a contact whose keys (or generation) are not the confirmed ones: the key has changed, and nothing is opened until the new code is confirmed. |
+| `shared_row_unsigned` | A row of a shared item carries no signature of the sharer. The recipient keeps the last good version. |
+| `shared_row_invalid` | The signature of a shared row does not verify under the sharer's pinned key, or the row is under another item key than the grant's (`ik_commit`). The recipient keeps the last good version. |
+| `shared_rev_lower` | A row of a shared item has a lower `rev` than the recipient's floor for that sharer and item. The recipient keeps the last good version. |
 
 ## Server codes
 

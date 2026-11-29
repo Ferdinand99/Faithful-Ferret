@@ -1,5 +1,5 @@
 //! Primitives: Argon2id, XChaCha20-Poly1305, HKDF-SHA256, HMAC-SHA256,
-//! Ed25519 and constant-time comparison.
+//! Ed25519, HPKE (delivery 2) and constant-time comparison.
 //!
 //! Only the Argon2id bounds ([`KdfParams`], [`KDF_FLOOR`], [`KDF_CEIL`],
 //! [`check_kdf_params`]) are public. The functions are crate-internal: the
@@ -15,6 +15,7 @@ pub(crate) mod argon2;
 pub(crate) mod ct;
 pub(crate) mod ed25519;
 pub(crate) mod hkdf;
+pub(crate) mod hpke;
 pub(crate) mod mac;
 
 pub use self::argon2::{KDF_CEIL, KDF_FLOOR, KdfParams, check_kdf_params};
