@@ -42,9 +42,11 @@
           "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
           "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
         },
+        "rev": "3",
         "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
         "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
         "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
         "vault_id": "202122232425262728292a2b2c2d2e2f",
         "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
         "vk_epoch": "1"
@@ -99,9 +101,11 @@
           "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
           "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
         },
+        "rev": "4",
         "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
         "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
         "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "tag": "60cbddda798fb96ada45df7b1ece2694467e68a8d9a71cdf86d5af0b10ccb292",
         "vault_id": "202122232425262728292a2b2c2d2e2f",
         "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
         "vk_epoch": "1"
@@ -148,9 +152,11 @@
           "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
           "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
         },
+        "rev": "3",
         "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
         "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
         "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
         "vault_id": "202122232425262728292a2b2c2d2e2f",
         "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
         "vk_epoch": "1"
@@ -186,9 +192,11 @@
           "self_sig": "695722e83a096ea764e3cd1a7b758f6ab2c55086edcf4391a2e690bb94bcacbd1d78889c4f0bfde77fab8481eebc3bf90dc718b7e19ee8c07974bc88f88f8305",
           "sign_public": "11d624e49226d43c8c28e937f362640aaec1e00215fd6534b461118059220a5b"
         },
+        "rev": "3",
         "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
         "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
         "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
         "vault_id": "202122232425262728292a2b2c2d2e2f",
         "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
         "vk_epoch": "1"
@@ -230,9 +238,11 @@
           "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
           "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
         },
+        "rev": "3",
         "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
         "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
         "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
         "vault_id": "202122232425262728292a2b2c2d2e2f",
         "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
         "vk_epoch": "1"
@@ -268,9 +278,11 @@
           "self_sig": "726e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
           "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
         },
+        "rev": "3",
         "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
         "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
         "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
         "vault_id": "202122232425262728292a2b2c2d2e2f",
         "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
         "vk_epoch": "1"
@@ -279,7 +291,7 @@
     },
     {
       "id": "sharing_share/seal/invalid/other_vault",
-      "title": "an envelope of another vault (its ik_wrap does not open)",
+      "title": "a row of another vault (its tag does not verify)",
       "op": "sharing.share.seal",
       "status": "invalid",
       "tags": [
@@ -306,9 +318,51 @@
           "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
           "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
         },
+        "rev": "3",
         "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
         "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
         "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "tag": "4cf52ef4dbb5fd26b7f6a66d9d81c7af570e66a9802b4bb649017dbfba3ecddc",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/seal/invalid/tag",
+      "title": "the key of a row whose tag does not verify is never sealed",
+      "op": "sharing.share.seal",
+      "status": "invalid",
+      "tags": [
+        "native-only"
+      ],
+      "synthetic": true,
+      "skip_reason": "the WebAssembly binding has no sharing functions yet",
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "recipient": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "tag": "1683c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
         "vault_id": "202122232425262728292a2b2c2d2e2f",
         "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
         "vk_epoch": "1"
@@ -1098,7 +1152,13 @@
         "account_id": "101112131415161718191a1b1c1d1e1f",
         "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
-        "key_generation": "1",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
         "rev": "3",
         "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
         "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
@@ -1131,7 +1191,13 @@
         "account_id": "101112131415161718191a1b1c1d1e1f",
         "envelope": "010101a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf402ee54bb8fa3e6c394964ecbda8360bcdea1d95f391ac87442e14067d1b06fd2800b60846e022f41ef5f16c93cb28d5b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c76f1f8ccf1b83c76d52d73e65dba758290f1db01134d3abb88d2639f301f02f8a939e0764ecc3dec5dd88f3f4975ae5cc545931cce4b82022cc8c4f29c6847fbe3dc906a8bf0628841471c451da07dbbe428073e47beb402a7ccf933039e63b31d60fdbfbe05b1e0b40f57dccf9564805ef419e9ef890834f8868f3bb25b0280c0de970457411d31e5329a44821a866bf1c391b572ecb96f0c47fc0a214f2908fa4b507353e60d86dba79b292275d78ea990993369fdd4a1d48420c8256a8f3ae24969d140e8c294ebc7aa939d9f1d0c30948c934a667ad1bf9d6e9eaa9fa857ab1a0e53a24db5f405ddff2f636971cc7491e05e184ef50e597a32ff3308a8d2090465b1136cbfed7b3adc31093e072c0",
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
-        "key_generation": "1",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
         "rev": "4",
         "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
         "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
@@ -1164,7 +1230,13 @@
         "account_id": "101112131415161718191a1b1c1d1e1f",
         "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
-        "key_generation": "1",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
         "rev": "3",
         "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
         "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
@@ -1190,7 +1262,13 @@
         "account_id": "101112131415161718191a1b1c1d1e1f",
         "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
-        "key_generation": "1",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
         "rev": "4",
         "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
         "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
@@ -1203,7 +1281,7 @@
     },
     {
       "id": "sharing_share/row_sign/invalid/generation",
-      "title": "generation 0",
+      "title": "own keys at generation 0",
       "op": "sharing.row.sign",
       "status": "invalid",
       "tags": [
@@ -1216,7 +1294,13 @@
         "account_id": "101112131415161718191a1b1c1d1e1f",
         "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
-        "key_generation": "0",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "0",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
         "rev": "3",
         "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
         "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
@@ -1226,6 +1310,70 @@
         "vk_epoch": "1"
       },
       "expect_error": "malformed_user_keys"
+    },
+    {
+      "id": "sharing_share/row_sign/invalid/other_account",
+      "title": "own keys of another account than the vault's",
+      "op": "sharing.row.sign",
+      "status": "invalid",
+      "tags": [
+        "native-only"
+      ],
+      "synthetic": true,
+      "skip_reason": "the WebAssembly binding has no sharing functions yet",
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "01010101010101010101010101010101",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "input_other_account"
+    },
+    {
+      "id": "sharing_share/row_sign/invalid/other_keys",
+      "title": "a public part the seeds do not make",
+      "op": "sharing.row.sign",
+      "status": "invalid",
+      "tags": [
+        "native-only"
+      ],
+      "synthetic": true,
+      "skip_reason": "the WebAssembly binding has no sharing functions yet",
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "decrypt"
     },
     {
       "id": "sharing_share/row_verify/valid/001",
@@ -2100,7 +2248,13 @@
         ],
         "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
-        "key_generation": "1",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
         "remaining": [
           {
             "recipient": {
@@ -2203,7 +2357,13 @@
         ],
         "envelope": "010101a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf402ee54bb8fa3e6c394964ecbda8360bcdea1d95f391ac87442e14067d1b06fd2800b60846e022f41ef5f16c93cb28d5b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c76f1f8ccf1b83c76d52d73e65dba758290f1db01134d3abb88d2639f301f02f8a939e0764ecc3dec5dd88f3f4975ae5cc545931cce4b82022cc8c4f29c6847fbe3dc906a8bf0628841471c451da07dbbe428073e47beb402a7ccf933039e63b31d60fdbfbe05b1e0b40f57dccf9564805ef419e9ef890834f8868f3bb25b0280c0de970457411d31e5329a44821a866bf1c391b572ecb96f0c47fc0a214f2908fa4b507353e60d86dba79b292275d78ea990993369fdd4a1d48420c8256a8f3ae24969d140e8c294ebc7aa939d9f1d0c30948c934a667ad1bf9d6e9eaa9fa857ab1a0e53a24db5f405ddff2f636971cc7491e05e184ef50e597a32ff3308a8d2090465b1136cbfed7b3adc31093e072c0",
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
-        "key_generation": "1",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
         "remaining": [],
         "rev": "4",
         "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
@@ -2257,7 +2417,13 @@
         ],
         "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
-        "key_generation": "1",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
         "remaining": [
           {
             "recipient": {
@@ -2282,7 +2448,7 @@
     },
     {
       "id": "sharing_share/rekey/invalid/generation",
-      "title": "generation 0",
+      "title": "own keys at generation 0",
       "op": "sharing.rekey",
       "status": "invalid",
       "tags": [
@@ -2311,7 +2477,13 @@
         ],
         "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
-        "key_generation": "0",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "0",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
         "remaining": [
           {
             "recipient": {
@@ -2333,6 +2505,206 @@
         "vk_epoch": "1"
       },
       "expect_error": "malformed_user_keys"
+    },
+    {
+      "id": "sharing_share/rekey/invalid/other_keys",
+      "title": "a public part the seeds do not make",
+      "op": "sharing.rekey",
+      "status": "invalid",
+      "tags": [
+        "native-only"
+      ],
+      "synthetic": true,
+      "skip_reason": "the WebAssembly binding has no sharing functions yet",
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": [
+          {
+            "account_id": "909192939495969798999a9b9c9d9e9f",
+            "key_generation": "2",
+            "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+            "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+            "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+          },
+          {
+            "account_id": "303132333435363738393a3b3c3d3e3f",
+            "key_generation": "1",
+            "seal_public": "9e1e855b21e05a429ba515e8a1eff218ac2444c9d9fc32fffc7a40f4e752eb44",
+            "self_sig": "c556c89e2eeb1da579cd52fc2beb0395f49270cbaaa056a841f95ecaef0cf7e28fcb2e020d5c13be40e8bcb87ed48f779bc767157445c1f1e5ebc73c034c2e02",
+            "sign_public": "1ce56a48c82ff99162a14bc544612674e5d61fb9317e65d4055780fdbcb4dc35"
+          }
+        ],
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "remaining": [
+          {
+            "recipient": {
+              "account_id": "909192939495969798999a9b9c9d9e9f",
+              "key_generation": "2",
+              "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+              "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+              "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+            },
+            "share_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+          }
+        ],
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/rekey/invalid/share_twice",
+      "title": "one share listed twice",
+      "op": "sharing.rekey",
+      "status": "invalid",
+      "tags": [
+        "native-only"
+      ],
+      "synthetic": true,
+      "skip_reason": "the WebAssembly binding has no sharing functions yet",
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": [
+          {
+            "account_id": "909192939495969798999a9b9c9d9e9f",
+            "key_generation": "2",
+            "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+            "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+            "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+          },
+          {
+            "account_id": "303132333435363738393a3b3c3d3e3f",
+            "key_generation": "1",
+            "seal_public": "9e1e855b21e05a429ba515e8a1eff218ac2444c9d9fc32fffc7a40f4e752eb44",
+            "self_sig": "c556c89e2eeb1da579cd52fc2beb0395f49270cbaaa056a841f95ecaef0cf7e28fcb2e020d5c13be40e8bcb87ed48f779bc767157445c1f1e5ebc73c034c2e02",
+            "sign_public": "1ce56a48c82ff99162a14bc544612674e5d61fb9317e65d4055780fdbcb4dc35"
+          }
+        ],
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "remaining": [
+          {
+            "recipient": {
+              "account_id": "909192939495969798999a9b9c9d9e9f",
+              "key_generation": "2",
+              "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+              "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+              "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+            },
+            "share_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+          },
+          {
+            "recipient": {
+              "account_id": "303132333435363738393a3b3c3d3e3f",
+              "key_generation": "2",
+              "seal_public": "9131bb3e80e9c0bf6500f97213d86513ecbb48b07725d214e5828745c6ccdc1c",
+              "self_sig": "acd79542f250896c56263fa66cf85d1a7046c09acaaf3a4eedcc3dfeab038f715776743256b6a5f2ff6d900419982dd5d70ef2213234638e9af54e57a03e810f",
+              "sign_public": "67dd304ec7431917b953824feb33875749ad7495c5037426ea3f6ed3e019f68f"
+            },
+            "share_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+          }
+        ],
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "malformed_entries"
+    },
+    {
+      "id": "sharing_share/rekey/invalid/recipient_twice",
+      "title": "one recipient under two shares",
+      "op": "sharing.rekey",
+      "status": "invalid",
+      "tags": [
+        "native-only"
+      ],
+      "synthetic": true,
+      "skip_reason": "the WebAssembly binding has no sharing functions yet",
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": [
+          {
+            "account_id": "909192939495969798999a9b9c9d9e9f",
+            "key_generation": "2",
+            "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+            "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+            "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+          },
+          {
+            "account_id": "303132333435363738393a3b3c3d3e3f",
+            "key_generation": "1",
+            "seal_public": "9e1e855b21e05a429ba515e8a1eff218ac2444c9d9fc32fffc7a40f4e752eb44",
+            "self_sig": "c556c89e2eeb1da579cd52fc2beb0395f49270cbaaa056a841f95ecaef0cf7e28fcb2e020d5c13be40e8bcb87ed48f779bc767157445c1f1e5ebc73c034c2e02",
+            "sign_public": "1ce56a48c82ff99162a14bc544612674e5d61fb9317e65d4055780fdbcb4dc35"
+          }
+        ],
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "remaining": [
+          {
+            "recipient": {
+              "account_id": "909192939495969798999a9b9c9d9e9f",
+              "key_generation": "2",
+              "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+              "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+              "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+            },
+            "share_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+          },
+          {
+            "recipient": {
+              "account_id": "909192939495969798999a9b9c9d9e9f",
+              "key_generation": "2",
+              "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+              "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+              "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+            },
+            "share_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+          }
+        ],
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "malformed_entries"
     }
   ]
 }

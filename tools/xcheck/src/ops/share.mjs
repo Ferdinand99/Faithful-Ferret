@@ -178,10 +178,8 @@ ops['sharing.share.seal'] = ({ input, rng }) => {
   if (state === 'unknown') fail('contact_unverified');
   if (state === 'changed') fail('contact_key_changed');
   const itemId = unhex(input.item_id);
-  checkItemId(itemId);
-  const { ikWrap } = itemParts(unhex(input.envelope));
-  const ik = aeadOpen(v.vk, ikWrap, ikAad(HDR, v.vaultId, itemId, v.vkEpoch));
-  if (ik.length !== 32) fail('decrypt');
+  // The row is opened completely, as for any read: tag, ik_wrap, body.
+  const { ik } = openRow(v, vkDerive(v.accountId, v.vaultId, v.vkEpoch, v.vk), itemId, BigInt(input.rev), unhex(input.envelope), unhex(input.tag));
   const { g, info, aad, msg } = sealGrant(v, unhex(input.seed_s), ik, itemId, input.recipient, unhex(input.share_id), rng.draw(32));
   return { expect: { grant: grantJson(g) }, intermediate: { info: hex(info), aad: hex(aad), grant_message: hex(msg) } };
 };
@@ -208,10 +206,19 @@ function openShare(input) {
 
 ops['sharing.share.open'] = ({ input }) => ({ expect: { ik_commit: hex(ikCommit(openShare(input).ik)) } });
 
+// The sharer's own public part must be the vault account's, at a valid generation, and be the one
+// her seeds make; the generation of her row signatures is taken from it.
+function ownGeneration(v, input) {
+  const own = publicOf(input.own);
+  if (!equal(own.accountId, v.accountId)) fail('input_other_account');
+  checkGeneration(own.gen);
+  if (!equal(ed25519FromSeed(unhex(input.seed_s)).pk, own.s) || !equal(x25519DeriveKeyPair(unhex(input.seed_x)).pk, own.x)) fail('decrypt');
+  return own.gen;
+}
+
 ops['sharing.row.sign'] = ({ input }) => {
   const v = vaultFields(input);
-  const gen = BigInt(input.key_generation);
-  checkGeneration(gen);
+  const gen = ownGeneration(v, input);
   const itemId = unhex(input.item_id);
   const rev = BigInt(input.rev);
   const env = unhex(input.envelope);
@@ -248,8 +255,11 @@ ops['sharing.item.open'] = ({ input }) => {
 
 ops['sharing.rekey'] = ({ input, rng }) => {
   const v = vaultFields(input);
-  const gen = BigInt(input.key_generation);
-  checkGeneration(gen);
+  const gen = ownGeneration(v, input);
+  // One share or one recipient account listed twice: refused before anything is drawn.
+  const ids = input.remaining.map((r) => r.share_id);
+  const accounts = input.remaining.map((r) => r.recipient.account_id);
+  if (new Set(ids).size !== ids.length || new Set(accounts).size !== accounts.length) fail('malformed_entries');
   const itemId = unhex(input.item_id);
   const rev = BigInt(input.rev);
   const keys = vkDerive(v.accountId, v.vaultId, v.vkEpoch, v.vk);

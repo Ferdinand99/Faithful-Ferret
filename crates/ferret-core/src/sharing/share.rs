@@ -26,8 +26,8 @@
 //! signature and nothing derived from VK, and the seal is made only to a
 //! contact whose keys are exactly the confirmed ones.
 
-use crate::envelope::{SealedItem, item_key_of, open_item_checked, seal_item_new_key};
-use crate::error::{Error, MalformedKind};
+use crate::envelope::{SealedItem, open_item_checked, seal_item_new_key};
+use crate::error::{Error, InputError, MalformedKind};
 use crate::ids::{AccountId, ItemId, ShareId, VaultId};
 use crate::keys::UnlockedVault;
 use crate::prim::hkdf::hkdf_sha256;
@@ -39,6 +39,7 @@ use crate::sharing::record::SharingRecord;
 use crate::sharing::user_keys::{UserKeys, UserKeysPublic, check_generation};
 use crate::tlv::{SUITE, Tlv, tag};
 use sha2::{Digest, Sha256};
+use zeroize::Zeroizing;
 
 /// Length of `ik_seal`: `enc (32) ‖ IK sealed (32) ‖ tag (16)`.
 pub const IK_SEAL_LEN: usize = 80;
@@ -191,6 +192,59 @@ pub(crate) fn row_message(
         .finish()
 }
 
+/// One row of the sharer's own item, as the server holds it.
+#[derive(Clone, Copy, Debug)]
+pub struct ItemRow<'a> {
+    /// The item.
+    pub item_id: ItemId,
+    /// Its current revision.
+    pub rev: u64,
+    /// The envelope (`blob`).
+    pub envelope: &'a [u8],
+    /// Its item tag under `K_head`.
+    pub tag: &'a [u8; 32],
+}
+
+impl ItemRow<'_> {
+    /// Opens the row completely (tag, item key, body): what the sharer's
+    /// client checks before it seals the row's key, signs the row or re-keys
+    /// it. Every failure is `decrypt` (or `malformed_envelope` for the
+    /// manifest's reserved id).
+    fn open(&self, vault: &UnlockedVault) -> Result<(ItemKey, Zeroizing<Vec<u8>>), Error> {
+        open_item_checked(vault, self.item_id, self.rev, self.envelope, self.tag)
+    }
+}
+
+/// The sharer's own user keys with their public part: the generation that
+/// her row signatures carry is taken from the same object as the keys, so
+/// the two cannot disagree.
+#[derive(Clone, Copy, Debug)]
+pub struct SharerKeys<'a> {
+    /// The opened user keys.
+    pub keys: &'a UserKeys,
+    /// Their public part (account, generation, `pk_s`, `pk_x`).
+    pub public: &'a UserKeysPublic,
+}
+
+impl SharerKeys<'_> {
+    /// Checks that the keys are the vault account's and match their public
+    /// part: another account is `input_other_account`, a generation outside
+    /// 1 to 2^32 - 1 `malformed_user_keys`, keys that do not make the public
+    /// ones `decrypt`. Returns the generation.
+    fn generation(&self, vault: &UnlockedVault) -> Result<u64, Error> {
+        if self.public.account_id != vault.context().account_id {
+            return Err(Error::InvalidInput(InputError::OtherAccount));
+        }
+        check_generation(self.public.key_generation)?;
+        if self.keys.sign_public() != self.public.sign_public
+            || self.keys.seal_public() != self.public.seal_public
+        {
+            return Err(Error::Decrypt);
+        }
+        Ok(self.public.key_generation)
+    }
+}
+
 /// What the book (with the device's pin of that contact) says about a
 /// recipient: only exactly the confirmed keys may get a seal.
 fn check_recipient(
@@ -233,10 +287,8 @@ fn seal_grant<R: SecureRng>(
         &share_aad(&fields)?,
         ik.expose(),
     )?;
-    let ik_seal: [u8; IK_SEAL_LEN] = sealed
-        .as_slice()
-        .try_into()
-        .map_err(|_| Error::Unsupported)?;
+    // HPKE always gives 32 + 32 + 16 bytes for a 32-byte key.
+    let ik_seal: [u8; IK_SEAL_LEN] = sealed.as_slice().try_into().map_err(|_| Error::Decrypt)?;
     let grant_sig = keys.sign(&grant_message(&fields, &ik_seal)?)?;
     Ok(ShareGrant {
         share_id,
@@ -250,8 +302,8 @@ fn seal_grant<R: SecureRng>(
     })
 }
 
-/// Opens the item key of `envelope` with VK and seals it to a confirmed
-/// recipient, with the sharer's grant signature.
+/// Seals the item key of a row to a confirmed recipient, with the sharer's
+/// grant signature.
 ///
 /// * The recipient must be confirmed in `book` with exactly these keys and
 ///   this generation, and the device's pin of her (`record`) must not
@@ -259,12 +311,14 @@ fn seal_grant<R: SecureRng>(
 ///   keys or a higher generation `contact_key_changed`, a lower generation
 ///   (or other keys at the pinned one) `contact_key_older`, keys whose
 ///   self-signature fails `decrypt`. Nothing is drawn then.
-/// * The envelope must be an item of this vault whose `ik_wrap` opens under
-///   VK (`decrypt` otherwise).
+/// * The row is opened completely, as for any read: its tag under `K_head`,
+///   its item key under VK and its body under IK must verify (`decrypt`
+///   otherwise), so the key that is sealed is the key of the row the sharer
+///   checked, never of another envelope the server hands her.
 /// * One draw: the HPKE ephemeral key.
 ///
-/// The caller signs the item's current row as well
-/// ([`sign_shared_row`]) and posts both.
+/// The caller signs the same row as well ([`sign_shared_row`]) and posts
+/// both.
 ///
 /// Spec: Fase 1 § 4.4 ("Sharing IK") and § 8.9 ("Making a share").
 #[allow(clippy::too_many_arguments)]
@@ -274,56 +328,38 @@ pub fn seal_share<R: SecureRng>(
     keys: &UserKeys,
     book: &ContactBook,
     record: &SharingRecord,
-    item_id: ItemId,
-    envelope: &[u8],
+    row: &ItemRow<'_>,
     recipient: &UserKeysPublic,
     share_id: ShareId,
 ) -> Result<ShareGrant, Error> {
     check_recipient(book, record, recipient)?;
-    let ik = item_key_of(vault, item_id, envelope)?;
-    seal_grant(rng, vault, keys, &ik, item_id, recipient, share_id)
+    let (ik, _padded) = row.open(vault)?;
+    seal_grant(rng, vault, keys, &ik, row.item_id, recipient, share_id)
 }
 
 /// Signs a row of a shared item after checking it: the tag under `K_head`,
 /// the item key under VK and the body under IK must all verify (`decrypt`
-/// otherwise), so the sharer never signs a row she did not write.
-/// `key_generation` is the sharer's own (1 to 2^32 - 1, else
-/// `malformed_user_keys`). Nothing is drawn.
+/// otherwise), so the sharer never signs a row she did not write. The
+/// generation in the signature is the one of `sharer` (see
+/// [`SharerKeys`]). Nothing is drawn.
 ///
 /// Spec: Fase 1 § 4.4 ("The sharer signs every shared row", "Signed in one
 /// step").
 pub fn sign_shared_row(
     vault: &UnlockedVault,
-    keys: &UserKeys,
-    key_generation: u64,
-    item_id: ItemId,
-    rev: u64,
-    envelope: &[u8],
-    tag: &[u8; 32],
+    sharer: &SharerKeys<'_>,
+    row: &ItemRow<'_>,
 ) -> Result<SignedRow, Error> {
-    check_generation(key_generation)?;
-    let (ik, _padded) = open_item_checked(vault, item_id, rev, envelope, tag)?;
-    sign_row(
-        vault,
-        keys,
-        key_generation,
-        item_id,
-        rev,
-        envelope,
-        tag,
-        &ik,
-    )
+    let key_generation = sharer.generation(vault)?;
+    let (ik, _padded) = row.open(vault)?;
+    sign_row(vault, sharer.keys, key_generation, row, &ik)
 }
 
-#[allow(clippy::too_many_arguments)]
 fn sign_row(
     vault: &UnlockedVault,
     keys: &UserKeys,
     key_generation: u64,
-    item_id: ItemId,
-    rev: u64,
-    envelope: &[u8],
-    tag: &[u8; 32],
+    row: &ItemRow<'_>,
     ik: &ItemKey,
 ) -> Result<SignedRow, Error> {
     let ctx = vault.context();
@@ -331,15 +367,15 @@ fn sign_row(
     let msg = row_message(
         &ctx.account_id,
         &ctx.vault_id,
-        &item_id,
-        rev,
+        &row.item_id,
+        row.rev,
         key_generation,
-        envelope,
-        tag,
+        row.envelope,
+        row.tag,
         &commit,
     )?;
     Ok(SignedRow {
-        rev,
+        rev: row.rev,
         ik_commit: commit,
         row_sig: keys.sign(&msg)?,
     })
@@ -359,31 +395,25 @@ fn next_rev(rev: u64) -> Result<u64, Error> {
 fn reseal_new_ik<R: SecureRng>(
     rng: &mut R,
     vault: &UnlockedVault,
-    item_id: ItemId,
-    rev: u64,
-    envelope: &[u8],
-    tag: &[u8; 32],
+    row: &ItemRow<'_>,
 ) -> Result<(SealedItem, ItemKey), Error> {
-    let new_rev = next_rev(rev)?;
-    let (_old_ik, padded) = open_item_checked(vault, item_id, rev, envelope, tag)?;
-    seal_item_new_key(rng, vault, item_id, new_rev, &padded)
+    let new_rev = next_rev(row.rev)?;
+    let (_old_ik, padded) = row.open(vault)?;
+    seal_item_new_key(rng, vault, row.item_id, new_rev, &padded)
 }
 
-/// The new-IK seal of a stop or a re-key: the row at `rev` is checked and
-/// written again under a fresh item key at `rev + 1`, as the rekey does
-/// (the CBOR is not read, so an item of a newer schema can be stopped too).
-/// A wrong tag, key or body is `decrypt`; nothing is drawn then.
+/// The new-IK seal of a stop or a re-key: the row is checked and written
+/// again under a fresh item key at `rev + 1`, as the rekey does (the CBOR is
+/// not read, so an item of a newer schema can be stopped too). A wrong tag,
+/// key or body is `decrypt`; nothing is drawn then.
 ///
 /// Spec: Fase 1 § 4.4 ("A stop gives the item a new IK") and ruling R2.
 pub fn reseal_with_new_ik<R: SecureRng>(
     rng: &mut R,
     vault: &UnlockedVault,
-    item_id: ItemId,
-    rev: u64,
-    envelope: &[u8],
-    tag: &[u8; 32],
+    row: &ItemRow<'_>,
 ) -> Result<SealedItem, Error> {
-    Ok(reseal_new_ik(rng, vault, item_id, rev, envelope, tag)?.0)
+    Ok(reseal_new_ik(rng, vault, row)?.0)
 }
 
 /// A share that stays after a stop or a re-key, with the keys the server
@@ -415,16 +445,22 @@ pub struct ShareRekey {
     pub ended: Vec<ShareId>,
 }
 
-/// Re-keys a shared item: the row at `rev` is checked and written again under
-/// a fresh IK at `rev + 1`, the new row is signed, and the new IK is sealed
-/// to every remaining share whose recipient is still confirmed. A stop
-/// never waits for anyone: a remaining recipient that is not exactly
-/// confirmed (changed, unknown, refused by a pin, or keys that do not
-/// verify) is not resealed but listed in [`ShareRekey::ended`].
+/// Re-keys a shared item: the row is checked and written again under a fresh
+/// IK at `rev + 1`, the new row is signed, and the new IK is sealed to every
+/// remaining share whose recipient is still confirmed. A stop never waits for
+/// anyone: a remaining recipient that is not exactly confirmed (changed,
+/// unknown, refused by a pin, or keys that do not verify) is not resealed but
+/// listed in [`ShareRekey::ended`].
 ///
 /// The shares the caller stops are simply not in `remaining`. With nothing
 /// stopped, this is the re-key of "Continue sharing", a restore, a
 /// resurrection, a recipient's deletion or a "Keep mine".
+///
+/// Refused before anything is drawn: keys that are not the vault account's
+/// or do not match their public part (see [`SharerKeys`]); one `share_id`
+/// or one recipient account listed twice in `remaining`
+/// (`malformed_entries`: one account holds at most one share of an item);
+/// a row that does not open (`decrypt`).
 ///
 /// Draws: the new IK (32), the nonce of its wrap (24), the nonce of the
 /// body (24), then one HPKE ephemeral key (32) per resealed share, in the
@@ -432,42 +468,45 @@ pub struct ShareRekey {
 ///
 /// Spec: Fase 1 § 4.4 ("Re-key") and § 8.9 ("Stopping a share, and
 /// re-keying"); ruling R9.
-#[allow(clippy::too_many_arguments)]
 pub fn rekey_shared_item<R: SecureRng>(
     rng: &mut R,
     vault: &UnlockedVault,
-    keys: &UserKeys,
-    key_generation: u64,
+    sharer: &SharerKeys<'_>,
     book: &ContactBook,
     record: &SharingRecord,
-    item_id: ItemId,
-    rev: u64,
-    envelope: &[u8],
-    tag: &[u8; 32],
+    row: &ItemRow<'_>,
     remaining: &[RemainingShare<'_>],
 ) -> Result<ShareRekey, Error> {
-    check_generation(key_generation)?;
-    let (item, ik) = reseal_new_ik(rng, vault, item_id, rev, envelope, tag)?;
-    let row = sign_row(
-        vault,
-        keys,
-        key_generation,
-        item_id,
-        item.rev,
-        &item.envelope,
-        &item.tag,
-        &ik,
-    )?;
+    let key_generation = sharer.generation(vault)?;
+    for (n, share) in remaining.iter().enumerate() {
+        let twice = remaining.iter().skip(n.saturating_add(1)).any(|other| {
+            other.share_id == share.share_id
+                || other.recipient.account_id == share.recipient.account_id
+        });
+        if twice {
+            return Err(Error::Malformed(MalformedKind::Entries));
+        }
+    }
+    let (item, ik) = reseal_new_ik(rng, vault, row)?;
+    let new_row = ItemRow {
+        item_id: row.item_id,
+        rev: item.rev,
+        envelope: &item.envelope,
+        tag: &item.tag,
+    };
+    let signed = sign_row(vault, sharer.keys, key_generation, &new_row, &ik)?;
     let mut reseal = Vec::with_capacity(remaining.len());
     let mut ended = Vec::new();
     for share in remaining {
+        // Any refusal of the recipient ends her share; it never stops the
+        // stop (ruling R9).
         if check_recipient(book, record, share.recipient).is_ok() {
             reseal.push(seal_grant(
                 rng,
                 vault,
-                keys,
+                sharer.keys,
                 &ik,
-                item_id,
+                row.item_id,
                 share.recipient,
                 share.share_id,
             )?);
@@ -477,7 +516,7 @@ pub fn rekey_shared_item<R: SecureRng>(
     }
     Ok(ShareRekey {
         item,
-        row,
+        row: signed,
         reseal,
         ended,
     })

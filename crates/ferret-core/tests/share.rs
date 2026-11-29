@@ -9,10 +9,10 @@ mod common;
 
 use common::{account, he, hex, hexn, label, t, u64s, vault, vectors_dir, vk};
 use ferret_core::sharing::{
-    ContactBook, IK_SEAL_LEN, OpenedShare, RemainingShare, ShareGrant, SharedRow, SharingRecord,
-    SignedRow, UserKeys, UserKeysPublic, decrypt_shared_item, ik_commit, open_share,
-    rekey_shared_item, reseal_with_new_ik, seal_share, sign_shared_row, verify_grant,
-    verify_shared_row,
+    ContactBook, IK_SEAL_LEN, ItemRow, OpenedShare, RemainingShare, ShareGrant, SharedFloor,
+    SharedRow, SharerKeys, SharingRecord, SignedRow, UserKeys, UserKeysPublic, decrypt_shared_item,
+    ik_commit, open_share, rekey_shared_item, reseal_with_new_ik, seal_share, sign_shared_row,
+    verify_grant, verify_shared_row,
 };
 use ferret_core::testing::item::{intermediate, seal_plaintext};
 use ferret_core::testing::keys::derived_keys;
@@ -132,8 +132,7 @@ impl World {
             &self.sharer_keys,
             &self.sharer_book,
             &none(),
-            item_id(0x71),
-            &self.item.envelope,
+            &own_row(&self.item),
             &self.recipient_public,
             id,
         )
@@ -141,16 +140,14 @@ impl World {
     }
 
     fn signed(&self, item: &SealedItem) -> SignedRow {
-        sign_shared_row(
-            &self.sharer,
-            &self.sharer_keys,
-            1,
-            item_id(0x71),
-            item.rev,
-            &item.envelope,
-            &item.tag,
-        )
-        .unwrap()
+        sign_shared_row(&self.sharer, &self.me(), &own_row(item)).unwrap()
+    }
+
+    fn me(&self) -> SharerKeys<'_> {
+        SharerKeys {
+            keys: &self.sharer_keys,
+            public: &self.sharer_public,
+        }
     }
 
     fn open(&self, grant: &ShareGrant) -> Result<OpenedShare, Error> {
@@ -162,6 +159,26 @@ impl World {
             grant,
             &self.sharer_public,
         )
+    }
+}
+
+/// The sharer's row of the test item.
+fn own_row(item: &SealedItem) -> ItemRow<'_> {
+    ItemRow {
+        item_id: item_id(0x71),
+        rev: item.rev,
+        envelope: &item.envelope,
+        tag: &item.tag,
+    }
+}
+
+/// The recipient's floor for a share: what her (empty) book holds in
+/// restore epoch 0, raised to `rev` as a floor the device holds.
+fn floor_of(share: &OpenedShare, rev: Option<u64>) -> SharedFloor {
+    let floor = SharedFloor::of(share, &ContactBook::empty(), 0);
+    match rev {
+        Some(r) => floor.with_device_floor(r),
+        None => floor,
     }
 }
 
@@ -340,14 +357,15 @@ fn a_shared_item_opens_for_the_recipient_with_the_same_view_as_for_the_sharer() 
     assert_eq!(share.share_id(), share_id(0x81));
     assert_eq!(share.sharer_vault(), sharer_ctx().vault_id);
     assert_eq!(share.sharer(), &w.sharer_public.pinned());
-    let theirs = decrypt_shared_item(&share, &row(&w.item, &signed), None).unwrap();
+    let theirs =
+        decrypt_shared_item(&share, &row(&w.item, &signed), &floor_of(&share, None)).unwrap();
     let mine = decrypt_item(&w.sharer, item_id(0x71), 5, &w.item.envelope, &w.item.tag).unwrap();
     assert_eq!(theirs, mine);
     assert_eq!(theirs.body, w.body);
     assert!(!theirs.read_only);
     assert_eq!(theirs.body.view(), mine.body.view());
     // At the floor it opens; the floor is the highest revision opened.
-    decrypt_shared_item(&share, &row(&w.item, &signed), Some(5)).unwrap();
+    decrypt_shared_item(&share, &row(&w.item, &signed), &floor_of(&share, Some(5))).unwrap();
 
     // An edit keeps IK: the next row opens with the same share.
     let edited_body = body("Example, edited");
@@ -362,7 +380,8 @@ fn a_shared_item_opens_for_the_recipient_with_the_same_view_as_for_the_sharer() 
     .unwrap();
     let signed6 = w.signed(&edited);
     assert_eq!(signed6.ik_commit, signed.ik_commit);
-    let opened = decrypt_shared_item(&share, &row(&edited, &signed6), Some(5)).unwrap();
+    let opened =
+        decrypt_shared_item(&share, &row(&edited, &signed6), &floor_of(&share, Some(5))).unwrap();
     assert_eq!(opened.body, edited_body);
 }
 
@@ -377,8 +396,7 @@ fn the_tlvs_ik_commit_and_draws_are_those_of_the_design() {
         &w.sharer_keys,
         &w.sharer_book,
         &none(),
-        item_id(0x71),
-        &w.item.envelope,
+        &own_row(&w.item),
         &w.recipient_public,
         share_id(0x81),
     )
@@ -547,8 +565,7 @@ fn a_grant_whose_seal_was_swapped_is_refused() {
         &w.sharer_keys,
         &w.sharer_book,
         &none(),
-        item_id(0x71),
-        &w.item.envelope,
+        &own_row(&w.item),
         &w.recipient_public,
         share_id(0x81),
     )
@@ -580,8 +597,7 @@ fn an_unverified_or_changed_contact_gets_no_seal_and_opens_no_share() {
             &w.sharer_keys,
             book,
             record,
-            item_id(0x71),
-            &w.item.envelope,
+            &own_row(&w.item),
             recipient,
             share_id(0x81),
         )
@@ -673,8 +689,7 @@ fn an_unverified_or_changed_contact_gets_no_seal_and_opens_no_share() {
         &w.sharer_keys,
         &book,
         &none(),
-        item_id(0x71),
-        &w.item.envelope,
+        &own_row(&w.item),
         &third,
         share_id(0x83),
     )
@@ -787,15 +802,7 @@ fn a_new_item_key_keeps_the_body_and_breaks_the_old_seal() {
 
     // Draws: IK (32), the nonce of its wrap (24), the nonce of the body (24).
     let mut draws = ReplayRng::new(vec![vec![0xd1; 32], vec![0xd2; 24], vec![0xd3; 24]]);
-    let new = reseal_with_new_ik(
-        &mut draws,
-        &w.sharer,
-        item_id(0x71),
-        5,
-        &w.item.envelope,
-        &w.item.tag,
-    )
-    .unwrap();
+    let new = reseal_with_new_ik(&mut draws, &w.sharer, &own_row(&w.item)).unwrap();
     draws.finish().unwrap();
     assert_eq!(new.rev, 6);
     let opened = decrypt_item(&w.sharer, item_id(0x71), 6, &new.envelope, &new.tag).unwrap();
@@ -810,7 +817,12 @@ fn a_new_item_key_keeps_the_body_and_breaks_the_old_seal() {
     let signed = w.signed(&new);
     assert_ne!(signed.ik_commit, ik_commit(old_share.item_key()).unwrap());
     assert_eq!(
-        decrypt_shared_item(&old_share, &row(&new, &signed), Some(5)).err(),
+        decrypt_shared_item(
+            &old_share,
+            &row(&new, &signed),
+            &floor_of(&old_share, Some(5))
+        )
+        .err(),
         Some(Error::SharedRowInvalid)
     );
     assert_eq!(
@@ -830,10 +842,10 @@ fn a_new_item_key_keeps_the_body_and_breaks_the_old_seal() {
         reseal_with_new_ik(
             &mut ReplayRng::new(vec![]),
             &w.sharer,
-            item_id(0x71),
-            5,
-            &w.item.envelope,
-            &bad_tag,
+            &ItemRow {
+                tag: &bad_tag,
+                ..own_row(&w.item)
+            },
         ),
         Err(Error::Decrypt)
     );
@@ -881,8 +893,7 @@ fn an_item_of_a_newer_schema_can_still_be_stopped() {
         &w.sharer_keys,
         &w.sharer_book,
         &none(),
-        item_id(0x71),
-        &item.envelope,
+        &own_row(&item),
         &w.recipient_public,
         share_id(0x81),
     )
@@ -890,21 +901,17 @@ fn an_item_of_a_newer_schema_can_still_be_stopped() {
     let share = w.open(&grant).unwrap();
     let signed = w.signed(&item);
     assert!(
-        decrypt_shared_item(&share, &row(&item, &signed), None)
+        decrypt_shared_item(&share, &row(&item, &signed), &floor_of(&share, None))
             .unwrap()
             .read_only
     );
     let rekeyed = rekey_shared_item(
         &mut rng("stop future"),
         &w.sharer,
-        &w.sharer_keys,
-        1,
+        &w.me(),
         &w.sharer_book,
         &none(),
-        item_id(0x71),
-        5,
-        &item.envelope,
-        &item.tag,
+        &own_row(&item),
         &[RemainingShare {
             share_id: share_id(0x81),
             recipient: &w.recipient_public,
@@ -922,8 +929,12 @@ fn an_item_of_a_newer_schema_can_still_be_stopped() {
     assert!(after.read_only);
     assert_eq!(after.body, read.body);
     let resealed = w.open(&rekeyed.reseal[0]).unwrap();
-    let opened =
-        decrypt_shared_item(&resealed, &row(&rekeyed.item, &rekeyed.row), Some(5)).unwrap();
+    let opened = decrypt_shared_item(
+        &resealed,
+        &row(&rekeyed.item, &rekeyed.row),
+        &floor_of(&resealed, Some(5)),
+    )
+    .unwrap();
     assert!(opened.read_only);
     assert_eq!(opened.body, read.body);
 }
@@ -971,14 +982,10 @@ fn a_stop_rekeys_reseals_the_confirmed_and_ends_the_others() {
     let r = rekey_shared_item(
         &mut draws,
         &w.sharer,
-        &w.sharer_keys,
-        1,
+        &w.me(),
         &book,
         &none(),
-        item_id(0x71),
-        5,
-        &w.item.envelope,
-        &w.item.tag,
+        &own_row(&w.item),
         &remaining,
     )
     .unwrap();
@@ -995,12 +1002,13 @@ fn a_stop_rekeys_reseals_the_confirmed_and_ends_the_others() {
     assert_eq!(r.row, w.signed(&r.item));
     assert_eq!(r.row.ik_commit, ik_commit_by_hand(&[0xe1; 32]));
     let share = w.open(g).unwrap();
-    let opened = decrypt_shared_item(&share, &row(&r.item, &r.row), Some(5)).unwrap();
+    let opened =
+        decrypt_shared_item(&share, &row(&r.item, &r.row), &floor_of(&share, Some(5))).unwrap();
     assert_eq!(opened.body, w.body);
     // The old grant opens nothing new.
     let old = w.open(&w.grant(share_id(0x92))).unwrap();
     assert_eq!(
-        decrypt_shared_item(&old, &row(&r.item, &r.row), Some(5)).err(),
+        decrypt_shared_item(&old, &row(&r.item, &r.row), &floor_of(&old, Some(5))).err(),
         Some(Error::SharedRowInvalid)
     );
 
@@ -1008,14 +1016,10 @@ fn a_stop_rekeys_reseals_the_confirmed_and_ends_the_others() {
     let alone = rekey_shared_item(
         &mut rng("re-key"),
         &w.sharer,
-        &w.sharer_keys,
-        1,
+        &w.me(),
         &book,
         &none(),
-        item_id(0x71),
-        5,
-        &w.item.envelope,
-        &w.item.tag,
+        &own_row(&w.item),
         &[],
     )
     .unwrap();
@@ -1025,10 +1029,12 @@ fn a_stop_rekeys_reseals_the_confirmed_and_ends_the_others() {
     // refused before anything is drawn.
     let mut bad_tag = w.item.tag;
     bad_tag[3] ^= 1;
+    let mut generation_zero = w.sharer_public.clone();
+    generation_zero.key_generation = 0;
     for (generation, tag, want) in [
-        (1, bad_tag, Error::Decrypt),
+        (&w.sharer_public, bad_tag, Error::Decrypt),
         (
-            0,
+            &generation_zero,
             w.item.tag,
             Error::Malformed(ferret_core::MalformedKind::UserKeys),
         ),
@@ -1037,20 +1043,247 @@ fn a_stop_rekeys_reseals_the_confirmed_and_ends_the_others() {
             rekey_shared_item(
                 &mut ReplayRng::new(vec![]),
                 &w.sharer,
-                &w.sharer_keys,
-                generation,
+                &SharerKeys {
+                    keys: &w.sharer_keys,
+                    public: generation,
+                },
                 &book,
                 &none(),
-                item_id(0x71),
-                5,
-                &w.item.envelope,
-                &tag,
+                &ItemRow {
+                    tag: &tag,
+                    ..own_row(&w.item)
+                },
                 &remaining,
             )
             .err(),
             Some(want)
         );
     }
+}
+
+#[test]
+fn a_stop_ends_a_recipient_the_pins_refuse_or_whose_keys_are_forged() {
+    let w = world();
+    // A recipient whose keys the device's pin refuses (it pinned a higher
+    // generation), and one whose shown keys carry a forged self-signature:
+    // both are in the book, neither is resealed, and the stop goes on.
+    let pinned_higher = keys_of(([0x6e; 32], [0x6f; 32]))
+        .public(recipient_ctx().account_id, 3)
+        .unwrap();
+    let mut record = SharingRecord::empty();
+    record.note_contact(&pinned_higher.pinned()).unwrap();
+    let forged_keys = keys_of(([0x70; 32], [0x71; 32]))
+        .public(account(0x38), 1)
+        .unwrap();
+    let mut forged = forged_keys.clone();
+    forged.self_sig[7] ^= 1;
+    let third = keys_of(([0x72; 32], [0x73; 32]))
+        .public(account(0x39), 1)
+        .unwrap();
+    let mut book = w.sharer_book.clone();
+    book.confirm("forged@example.test", forged_keys, 5).unwrap();
+    book.confirm("third@example.test", third.clone(), 6)
+        .unwrap();
+    let remaining = [
+        RemainingShare {
+            share_id: share_id(0x94),
+            recipient: &w.recipient_public,
+        },
+        RemainingShare {
+            share_id: share_id(0x95),
+            recipient: &forged,
+        },
+        RemainingShare {
+            share_id: share_id(0x96),
+            recipient: &third,
+        },
+    ];
+    let r = rekey_shared_item(
+        &mut rng("pins"),
+        &w.sharer,
+        &w.me(),
+        &book,
+        &record,
+        &own_row(&w.item),
+        &remaining,
+    )
+    .unwrap();
+    assert_eq!(r.ended, vec![share_id(0x94), share_id(0x95)]);
+    assert_eq!(r.reseal.len(), 1);
+    assert_eq!(r.reseal[0].share_id, share_id(0x96));
+    assert_eq!(r.reseal[0].recipient, account(0x39));
+}
+
+#[test]
+fn a_stop_refuses_a_share_or_a_recipient_listed_twice() {
+    let w = world();
+    let third = keys_of(([0x72; 32], [0x73; 32]))
+        .public(account(0x39), 1)
+        .unwrap();
+    let mut book = w.sharer_book.clone();
+    book.confirm("third@example.test", third.clone(), 6)
+        .unwrap();
+    fn one(id: u8, recipient: &UserKeysPublic) -> RemainingShare<'_> {
+        RemainingShare {
+            share_id: share_id(id),
+            recipient,
+        }
+    }
+    for (name, remaining) in [
+        (
+            "the same share twice",
+            vec![one(0x97, &w.recipient_public), one(0x97, &third)],
+        ),
+        (
+            "the same recipient under two shares",
+            vec![
+                one(0x97, &w.recipient_public),
+                one(0x98, &third),
+                one(0x99, &w.recipient_public),
+            ],
+        ),
+    ] {
+        // Refused before anything is drawn.
+        assert_eq!(
+            rekey_shared_item(
+                &mut ReplayRng::new(vec![]),
+                &w.sharer,
+                &w.me(),
+                &book,
+                &none(),
+                &own_row(&w.item),
+                &remaining,
+            )
+            .err(),
+            Some(Error::Malformed(ferret_core::MalformedKind::Entries)),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn seal_share_seals_only_the_key_of_a_row_that_verifies() {
+    let w = world();
+    let mut bad_tag = w.item.tag;
+    bad_tag[1] ^= 1;
+    let mut bad_body = w.item.envelope.clone();
+    let last = bad_body.len() - 1;
+    bad_body[last] ^= 1;
+    // Another envelope of the same item from the same epoch (an older
+    // version under another key): its tag is not the one of this revision.
+    let older = encrypt_item(
+        &mut rng("older"),
+        &w.sharer,
+        item_id(0x71),
+        4,
+        &w.body,
+        None,
+    )
+    .unwrap();
+    for (name, row) in [
+        (
+            "tag",
+            ItemRow {
+                tag: &bad_tag,
+                ..own_row(&w.item)
+            },
+        ),
+        (
+            "body",
+            ItemRow {
+                envelope: &bad_body,
+                ..own_row(&w.item)
+            },
+        ),
+        (
+            "rev",
+            ItemRow {
+                rev: 6,
+                ..own_row(&w.item)
+            },
+        ),
+        (
+            "an older envelope with this revision's tag",
+            ItemRow {
+                envelope: &older.envelope,
+                ..own_row(&w.item)
+            },
+        ),
+    ] {
+        assert_eq!(
+            seal_share(
+                &mut ReplayRng::new(vec![]),
+                &w.sharer,
+                &w.sharer_keys,
+                &w.sharer_book,
+                &none(),
+                &row,
+                &w.recipient_public,
+                share_id(0x81),
+            )
+            .err(),
+            Some(Error::Decrypt),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_floor_is_the_books_in_the_accepted_restore_epoch() {
+    let w = world();
+    let share = w.open(&w.grant(share_id(0x81))).unwrap();
+    let signed = w.signed(&w.item);
+    let r = row(&w.item, &signed);
+    // Her book holds floor 6 for this sharer and item, set in restore epoch 2.
+    let mut book = w.recipient_book.clone();
+    assert!(
+        book.set_floor(sharer_ctx().account_id, item_id(0x71), 6, 2)
+            .unwrap()
+    );
+    let in_epoch = SharedFloor::of(&share, &book, 2);
+    assert_eq!(in_epoch.rev(), Some(6));
+    assert_eq!(
+        decrypt_shared_item(&share, &r, &in_epoch).err(),
+        Some(Error::SharedRevLower)
+    );
+    // After her client accepts a newer restore epoch the old floors no
+    // longer hold the item back.
+    let newer = SharedFloor::of(&share, &book, 3);
+    assert_eq!(newer.rev(), None);
+    decrypt_shared_item(&share, &r, &newer).unwrap();
+    // A floor the device holds only raises the book's.
+    assert_eq!(in_epoch.with_device_floor(3).rev(), Some(6));
+    assert_eq!(in_epoch.with_device_floor(7).rev(), Some(7));
+    assert_eq!(newer.with_device_floor(5).rev(), Some(5));
+    decrypt_shared_item(&share, &r, &newer.with_device_floor(5)).unwrap();
+    // Another item of the same sharer has no floor of its own here.
+    assert!(
+        book.set_floor(sharer_ctx().account_id, item_id(0x72), 9, 2)
+            .unwrap()
+    );
+    assert_eq!(SharedFloor::of(&share, &book, 2).rev(), Some(6));
+    // A floor made for another share cannot stand in for this one's.
+    let other_item =
+        encrypt_item(&mut rng("o"), &w.sharer, item_id(0x72), 1, &w.body, None).unwrap();
+    let other_grant = seal_share(
+        &mut rng("og"),
+        &w.sharer,
+        &w.sharer_keys,
+        &w.sharer_book,
+        &none(),
+        &ItemRow {
+            item_id: item_id(0x72),
+            ..own_row(&other_item)
+        },
+        &w.recipient_public,
+        share_id(0x82),
+    )
+    .unwrap();
+    let other_share = w.open(&other_grant).unwrap();
+    assert_eq!(
+        decrypt_shared_item(&share, &r, &SharedFloor::of(&other_share, &book, 3)).err(),
+        Some(Error::InvalidInput(InputError::OtherAccount))
+    );
 }
 
 // ----------------------------------------------------- the shared row
@@ -1062,7 +1295,7 @@ fn a_shared_row_must_be_signed_by_the_sharer_and_under_the_grants_key() {
     let signed = w.signed(&w.item);
     let pinned = w.sharer_public.pinned();
     let good = row(&w.item, &signed);
-    decrypt_shared_item(&share, &good, None).unwrap();
+    decrypt_shared_item(&share, &good, &floor_of(&share, None)).unwrap();
 
     // No signature.
     let unsigned = SharedRow {
@@ -1070,7 +1303,7 @@ fn a_shared_row_must_be_signed_by_the_sharer_and_under_the_grants_key() {
         ..good
     };
     assert_eq!(
-        decrypt_shared_item(&share, &unsigned, None).err(),
+        decrypt_shared_item(&share, &unsigned, &floor_of(&share, None)).err(),
         Some(Error::SharedRowUnsigned)
     );
     assert_eq!(
@@ -1120,7 +1353,7 @@ fn a_shared_row_must_be_signed_by_the_sharer_and_under_the_grants_key() {
     ];
     for (name, bad) in &bad_rows {
         assert_eq!(
-            decrypt_shared_item(&share, bad, None).err(),
+            decrypt_shared_item(&share, bad, &floor_of(&share, None)).err(),
             Some(Error::SharedRowInvalid),
             "{name}"
         );
@@ -1178,7 +1411,7 @@ fn a_shared_row_must_be_signed_by_the_sharer_and_under_the_grants_key() {
                 row_sig: Some(&forged),
                 ..good
             },
-            None
+            &floor_of(&share, None)
         )
         .err(),
         Some(Error::SharedRowInvalid)
@@ -1192,12 +1425,13 @@ fn a_shared_row_must_be_signed_by_the_sharer_and_under_the_grants_key() {
         assert_eq!(
             sign_shared_row(
                 &w.sharer,
-                &w.sharer_keys,
-                1,
-                item_id(0x71),
-                5,
-                &envelope,
-                &tag
+                &w.me(),
+                &ItemRow {
+                    item_id: item_id(0x71),
+                    rev: 5,
+                    envelope: &envelope,
+                    tag: &tag,
+                }
             ),
             Err(Error::Decrypt),
             "{name}"
@@ -1206,27 +1440,65 @@ fn a_shared_row_must_be_signed_by_the_sharer_and_under_the_grants_key() {
     assert_eq!(
         sign_shared_row(
             &w.sharer,
-            &w.sharer_keys,
-            1,
-            item_id(0x71),
-            4,
-            &w.item.envelope,
-            &w.item.tag
+            &w.me(),
+            &ItemRow {
+                rev: 4,
+                ..own_row(&w.item)
+            }
         ),
         Err(Error::Decrypt)
     );
-    assert_eq!(
-        sign_shared_row(
-            &w.sharer,
-            &w.sharer_keys,
-            0,
-            item_id(0x71),
-            5,
-            &w.item.envelope,
-            &w.item.tag
+    // The generation is the one of the keys' own public part; keys that are
+    // not the vault account's, or do not make that public part, sign nothing.
+    let mut generation_zero = w.sharer_public.clone();
+    generation_zero.key_generation = 0;
+    let mut other_account = w.sharer_public.clone();
+    other_account.account_id = account(0x12);
+    let others = w.recipient_public.clone();
+    for (name, public, want) in [
+        (
+            "generation 0",
+            &generation_zero,
+            Error::Malformed(ferret_core::MalformedKind::UserKeys),
         ),
-        Err(Error::Malformed(ferret_core::MalformedKind::UserKeys))
-    );
+        (
+            "another account",
+            &other_account,
+            Error::InvalidInput(InputError::OtherAccount),
+        ),
+        (
+            "other keys",
+            &UserKeysPublic {
+                account_id: sharer_ctx().account_id,
+                ..others
+            },
+            Error::Decrypt,
+        ),
+    ] {
+        let sharer = SharerKeys {
+            keys: &w.sharer_keys,
+            public,
+        };
+        assert_eq!(
+            sign_shared_row(&w.sharer, &sharer, &own_row(&w.item)),
+            Err(want),
+            "{name}"
+        );
+        assert_eq!(
+            rekey_shared_item(
+                &mut ReplayRng::new(vec![]),
+                &w.sharer,
+                &sharer,
+                &w.sharer_book,
+                &none(),
+                &own_row(&w.item),
+                &[],
+            )
+            .err(),
+            Some(want),
+            "{name}"
+        );
+    }
 }
 
 #[test]
@@ -1238,11 +1510,11 @@ fn decrypt_shared_item_refuses_the_manifest_kind_and_a_lower_body_rev() {
     // Below the floor: shared_rev_lower, after the signature and before the
     // body. At the floor and above it opens.
     assert_eq!(
-        decrypt_shared_item(&share, &row(&w.item, &signed), Some(6)).err(),
+        decrypt_shared_item(&share, &row(&w.item, &signed), &floor_of(&share, Some(6))).err(),
         Some(Error::SharedRevLower)
     );
-    decrypt_shared_item(&share, &row(&w.item, &signed), Some(5)).unwrap();
-    decrypt_shared_item(&share, &row(&w.item, &signed), Some(1)).unwrap();
+    decrypt_shared_item(&share, &row(&w.item, &signed), &floor_of(&share, Some(5))).unwrap();
+    decrypt_shared_item(&share, &row(&w.item, &signed), &floor_of(&share, Some(1))).unwrap();
 
     // A rev other than the body's AAD, even with a valid signature over it.
     let sign_as = |envelope: &[u8], tag: &[u8; 32], rev: u64, commit: &[u8; 32]| {
@@ -1269,7 +1541,7 @@ fn decrypt_shared_item_refuses_the_manifest_kind_and_a_lower_body_rev() {
             ..row(&w.item, &signed)
         };
         assert_eq!(
-            decrypt_shared_item(&share, &r, None).err(),
+            decrypt_shared_item(&share, &r, &floor_of(&share, None)).err(),
             Some(Error::Decrypt),
             "rev {rev}"
         );
@@ -1292,7 +1564,7 @@ fn decrypt_shared_item_refuses_the_manifest_kind_and_a_lower_body_rev() {
         row_sig: Some(&sig),
     };
     assert_eq!(
-        decrypt_shared_item(&share, &r, None).err(),
+        decrypt_shared_item(&share, &r, &floor_of(&share, None)).err(),
         Some(Error::Decrypt)
     );
     // The item's own envelope with its kind byte set to the manifest's.
@@ -1305,7 +1577,7 @@ fn decrypt_shared_item_refuses_the_manifest_kind_and_a_lower_body_rev() {
         ..row(&w.item, &signed)
     };
     assert_eq!(
-        decrypt_shared_item(&share, &r, None).err(),
+        decrypt_shared_item(&share, &r, &floor_of(&share, None)).err(),
         Some(Error::Decrypt)
     );
 }
@@ -1436,6 +1708,34 @@ fn opened_of(i: &Value) -> Result<OpenedShare, Error> {
     )
 }
 
+/// The sharer's row of a vector input: `item_id`, `rev`, `envelope`, `tag`.
+struct OwnRowIn {
+    item_id: ItemId,
+    rev: u64,
+    envelope: Vec<u8>,
+    tag: [u8; 32],
+}
+
+impl OwnRowIn {
+    fn view(&self) -> ItemRow<'_> {
+        ItemRow {
+            item_id: self.item_id,
+            rev: self.rev,
+            envelope: &self.envelope,
+            tag: &self.tag,
+        }
+    }
+}
+
+fn own_row_of(i: &Value) -> OwnRowIn {
+    OwnRowIn {
+        item_id: ItemId::from_bytes(hexn(&i["item_id"])),
+        rev: u64s(&i["rev"]),
+        envelope: hex(&i["envelope"]),
+        tag: hexn(&i["tag"]),
+    }
+}
+
 fn run_share_case(case: &Case, rng: &mut ReplayRng) -> Result<Outcome, Error> {
     let i = &case.input;
     let output = match case.op.as_str() {
@@ -1446,8 +1746,7 @@ fn run_share_case(case: &Case, rng: &mut ReplayRng) -> Result<Outcome, Error> {
                 &keys_in(i),
                 &book_of(&i["confirmed"]),
                 &record_of(i),
-                ItemId::from_bytes(hexn(&i["item_id"])),
-                &hex(&i["envelope"]),
+                &own_row_of(i).view(),
                 &public_of(&i["recipient"]),
                 ShareId::from_bytes(hexn(&i["share_id"])),
             )?;
@@ -1462,14 +1761,15 @@ fn run_share_case(case: &Case, rng: &mut ReplayRng) -> Result<Outcome, Error> {
             json!({ "ik_commit": he(&ik_commit(s.item_key())?) })
         }
         "sharing.row.sign" => {
+            let keys = keys_in(i);
+            let own = public_of(&i["own"]);
             let s = sign_shared_row(
                 &vault_of(i),
-                &keys_in(i),
-                u64s(&i["key_generation"]),
-                ItemId::from_bytes(hexn(&i["item_id"])),
-                u64s(&i["rev"]),
-                &hex(&i["envelope"]),
-                &hexn(&i["tag"]),
+                &SharerKeys {
+                    keys: &keys,
+                    public: &own,
+                },
+                &own_row_of(i).view(),
             )?;
             json!({ "ik_commit": he(&s.ik_commit), "row_sig": he(&s.row_sig) })
         }
@@ -1486,8 +1786,12 @@ fn run_share_case(case: &Case, rng: &mut ReplayRng) -> Result<Outcome, Error> {
         "sharing.item.open" => {
             let s = opened_of(i)?;
             let r = row_of(&i["row"]);
-            let floor = i.get("floor").filter(|f| !f.is_null()).map(u64s);
-            let d = decrypt_shared_item(&s, &r.view(), floor)?;
+            // The floor of the vectors is one the device holds, in epoch 0.
+            let mut floor = SharedFloor::of(&s, &ContactBook::empty(), 0);
+            if let Some(f) = i.get("floor").filter(|f| !f.is_null()) {
+                floor = floor.with_device_floor(u64s(f));
+            }
+            let d = decrypt_shared_item(&s, &r.view(), &floor)?;
             json!({ "body": he(&d.body.to_cbor()?), "read_only": d.read_only })
         }
         "sharing.rekey" => {
@@ -1512,17 +1816,18 @@ fn run_share_case(case: &Case, rng: &mut ReplayRng) -> Result<Outcome, Error> {
                 book.confirm(&format!("c{n}@example.test"), public_of(c), 1)
                     .unwrap();
             }
+            let keys = keys_in(i);
+            let own = public_of(&i["own"]);
             let r = rekey_shared_item(
                 rng,
                 &vault_of(i),
-                &keys_in(i),
-                u64s(&i["key_generation"]),
+                &SharerKeys {
+                    keys: &keys,
+                    public: &own,
+                },
                 &book,
                 &SharingRecord::empty(),
-                ItemId::from_bytes(hexn(&i["item_id"])),
-                u64s(&i["rev"]),
-                &hex(&i["envelope"]),
-                &hexn(&i["tag"]),
+                &own_row_of(i).view(),
                 &remaining,
             )?;
             json!({

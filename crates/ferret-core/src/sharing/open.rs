@@ -183,14 +183,59 @@ pub fn verify_shared_row(
     ed25519_verify(&sharer.sign_public, &msg, sig).map_err(|_| Error::SharedRowInvalid)
 }
 
+/// The recipient's floor for the item of one opened share: the highest
+/// revision she has opened for that sharer and item, in the restore epoch
+/// her client has accepted (Fase 1 § 4.5, § 8.9 "The floor").
+///
+/// It is made only from her contact book and that epoch
+/// ([`SharedFloor::of`]), so the epoch rule of the book applies and the
+/// check cannot be left out by passing nothing; a floor the device holds
+/// outside the book (the store `shared`, until the book has it) is added
+/// with [`SharedFloor::with_device_floor`], which only raises it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SharedFloor {
+    sharer: AccountId,
+    item_id: ItemId,
+    rev: Option<u64>,
+}
+
+impl SharedFloor {
+    /// The floor `book` holds for the share's sharer and item, for a device
+    /// that has accepted `restore_epoch`: floors of an older epoch no longer
+    /// hold the item back (`None` until the first good row of this epoch).
+    pub fn of(share: &OpenedShare, book: &ContactBook, restore_epoch: u64) -> Self {
+        Self {
+            sharer: share.sharer.account_id,
+            item_id: share.item_id,
+            rev: book.floor(&share.sharer.account_id, &share.item_id, restore_epoch),
+        }
+    }
+
+    /// Raises the floor to a revision this device holds outside the book
+    /// for the same restore epoch. It never lowers it.
+    #[must_use]
+    pub fn with_device_floor(self, rev: u64) -> Self {
+        Self {
+            rev: Some(self.rev.map_or(rev, |r| r.max(rev))),
+            ..self
+        }
+    }
+
+    /// The floor's revision, `None` when nothing was opened in this epoch.
+    pub fn rev(&self) -> Option<u64> {
+        self.rev
+    }
+}
+
 /// Opens a row of a shared item for its recipient:
 ///
 /// 1. the row signature under the sharer's pinned key
 ///    (`shared_row_unsigned`, `shared_row_invalid`);
 /// 2. `ik_commit` must be the commitment of the grant's IK, so a row under
 ///    another item key is refused (`shared_row_invalid`);
-/// 3. `floor` is her highest revision opened for this sharer and item: a
-///    lower `rev` is `shared_rev_lower`;
+/// 3. `floor` (her floor for this sharer and item, see [`SharedFloor`]): a
+///    lower `rev` is `shared_rev_lower`; a floor made for another share's
+///    sharer or item is `input_other_account`;
 /// 4. the body under IK, with the sharer's `vault_id`, the `item_id` and
 ///    `rev` in its AAD; the manifest's `kind`, another revision, item or
 ///    vault, or any changed byte is `decrypt`.
@@ -199,13 +244,16 @@ pub fn verify_shared_row(
 pub fn decrypt_shared_item(
     share: &OpenedShare,
     row: &SharedRow<'_>,
-    floor: Option<u64>,
+    floor: &SharedFloor,
 ) -> Result<DecodedItem, Error> {
+    if floor.sharer != share.sharer.account_id || floor.item_id != share.item_id {
+        return Err(Error::InvalidInput(InputError::OtherAccount));
+    }
     verify_shared_row(&share.sharer, &share.sharer_vault, share.item_id, row)?;
     if !ct_eq(&ik_commit(&share.ik)?, row.ik_commit) {
         return Err(Error::SharedRowInvalid);
     }
-    if floor.is_some_and(|f| row.rev < f) {
+    if floor.rev.is_some_and(|f| row.rev < f) {
         return Err(Error::SharedRevLower);
     }
     open_item_with_key(

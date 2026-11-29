@@ -20,9 +20,9 @@ use crate::groups::{generator, invalid_case, pattern, valid_case};
 use crate::{Error, render};
 use ferret_core::cbor::{Value as Cbor, encode};
 use ferret_core::sharing::{
-    ContactBook, PinnedKeys, RemainingShare, ShareGrant, SharedRow, SharingRecord, SignedRow,
-    UserKeys, UserKeysPublic, decrypt_shared_item, ik_commit, open_share, rekey_shared_item,
-    seal_share, sign_shared_row, verify_grant, verify_shared_row,
+    ContactBook, ItemRow, PinnedKeys, RemainingShare, ShareGrant, SharedFloor, SharedRow,
+    SharerKeys, SharingRecord, SignedRow, UserKeys, UserKeysPublic, decrypt_shared_item, ik_commit,
+    open_share, rekey_shared_item, seal_share, sign_shared_row, verify_grant, verify_shared_row,
 };
 use ferret_core::testing::item::{intermediate, seal_plaintext};
 use ferret_core::testing::prim::{ed25519_sign, ed25519_verify, hkdf_sha256, hpke_open_base};
@@ -49,6 +49,15 @@ type RekeyCase<'a> = (
     &'a SealedItem,
     Vec<(ShareId, &'a UserKeysPublic)>,
     Vec<Vec<u8>>,
+);
+/// A refused re-key: id, title, the row's tag, the sharer's own public
+/// part and the remaining shares.
+type RekeyRefusal<'a> = (
+    &'a str,
+    &'a str,
+    [u8; 32],
+    &'a UserKeysPublic,
+    &'a [(ShareId, &'a UserKeysPublic)],
 );
 /// A change of one field of a grant, with the field's name.
 type GrantChange = (&'static str, fn(&mut ShareGrant));
@@ -375,10 +384,20 @@ fn fixture() -> Result<Fixture, Error> {
     })
 }
 
+/// The sharer's row of the fixture's item.
+fn row_of<'a>(f: &Fixture, sealed: &'a SealedItem) -> ItemRow<'a> {
+    ItemRow {
+        item_id: f.item_id,
+        rev: sealed.rev,
+        envelope: &sealed.envelope,
+        tag: &sealed.tag,
+    }
+}
+
 /// The input of `sharing.share.seal`.
 fn seal_input(
     f: &Fixture,
-    envelope: &[u8],
+    sealed: &SealedItem,
     confirmed: Option<&UserKeysPublic>,
     pin: Option<&PinnedKeys>,
     recipient: &UserKeysPublic,
@@ -389,7 +408,9 @@ fn seal_input(
         i["pin"] = pinned_json(p);
     }
     i["item_id"] = h(f.item_id.as_bytes());
-    i["envelope"] = h(envelope);
+    i["rev"] = json!(sealed.rev.to_string());
+    i["envelope"] = h(&sealed.envelope);
+    i["tag"] = h(&sealed.tag);
     i["recipient"] = public_json(recipient);
     i["share_id"] = h(f.share_id.as_bytes());
     i
@@ -469,8 +490,7 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             &sk,
             &book,
             &SharingRecord::empty(),
-            f.item_id,
-            &sealed.envelope,
+            &row_of(&f, sealed),
             &recipient_pub,
             f.share_id,
         )?;
@@ -480,13 +500,7 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             title,
             "sharing.share.seal",
             vec![],
-            seal_input(
-                &f,
-                &sealed.envelope,
-                Some(&recipient_pub),
-                None,
-                &recipient_pub,
-            ),
+            seal_input(&f, sealed, Some(&recipient_pub), None, &recipient_pub),
             json!({ "grant": grant_json(&g) }),
         );
         case.intermediate = Some(json!({
@@ -524,11 +538,13 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
     )?;
     let mut forged = recipient_pub.clone();
     forged.self_sig[0] ^= 1;
-    for (id, title, envelope, confirmed, pin, shown) in [
+    let mut bad_tag_item = f.item.clone();
+    bad_tag_item.tag[0] ^= 1;
+    for (id, title, sealed, confirmed, pin, shown) in [
         (
             "sharing_share/seal/invalid/unverified",
             "the recipient is not in the book",
-            &f.item.envelope,
+            &f.item,
             None,
             None,
             &recipient_pub,
@@ -536,7 +552,7 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
         (
             "sharing_share/seal/invalid/key_changed",
             "the server shows other keys at a higher generation",
-            &f.item.envelope,
+            &f.item,
             Some(&recipient_pub),
             None,
             &rotated,
@@ -544,7 +560,7 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
         (
             "sharing_share/seal/invalid/older_than_pin",
             "the device pinned a higher generation of the recipient",
-            &f.item.envelope,
+            &f.item,
             Some(&recipient_pub),
             Some(&older_than_pin),
             &recipient_pub,
@@ -552,15 +568,23 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
         (
             "sharing_share/seal/invalid/self_sig",
             "a forged self-signature",
-            &f.item.envelope,
+            &f.item,
             Some(&recipient_pub),
             None,
             &forged,
         ),
         (
             "sharing_share/seal/invalid/other_vault",
-            "an envelope of another vault (its ik_wrap does not open)",
-            &foreign.envelope,
+            "a row of another vault (its tag does not verify)",
+            &foreign,
+            Some(&recipient_pub),
+            None,
+            &recipient_pub,
+        ),
+        (
+            "sharing_share/seal/invalid/tag",
+            "the key of a row whose tag does not verify is never sealed",
+            &bad_tag_item,
             Some(&recipient_pub),
             None,
             &recipient_pub,
@@ -576,8 +600,7 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             &sk,
             &book,
             &record_with(pin)?,
-            f.item_id,
-            envelope,
+            &row_of(&f, sealed),
             shown,
             f.share_id,
         ) {
@@ -589,7 +612,7 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             title,
             "sharing.share.seal",
             vec![],
-            seal_input(&f, envelope, confirmed, pin, shown),
+            seal_input(&f, sealed, confirmed, pin, shown),
             code,
         )));
     }
@@ -688,8 +711,7 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
         &sk,
         &book_with(&[&third.public()?])?,
         &SharingRecord::empty(),
-        f.item_id,
-        &f.item.envelope,
+        &row_of(&f, &f.item),
         &third.public()?,
         f.share_id,
     )?;
@@ -811,9 +833,13 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
     }
 
     // -------------------------------------------------- sharing.row.sign
-    let sign_input = |sealed: &SealedItem, rev: u64, tag: &[u8; 32], generation: u64| {
+    let own_keys = SharerKeys {
+        keys: &sk,
+        public: &sharer_pub,
+    };
+    let sign_input = |sealed: &SealedItem, rev: u64, tag: &[u8; 32], own: &UserKeysPublic| {
         let mut i = f.sharer.input();
-        i["key_generation"] = json!(generation.to_string());
+        i["own"] = public_json(own);
         i["item_id"] = h(f.item_id.as_bytes());
         i["rev"] = json!(rev.to_string());
         i["envelope"] = h(&sealed.envelope);
@@ -835,22 +861,14 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             f.future_ik,
         ),
     ] {
-        let s = sign_shared_row(
-            &sv,
-            &sk,
-            1,
-            f.item_id,
-            sealed.rev,
-            &sealed.envelope,
-            &sealed.tag,
-        )?;
+        let s = sign_shared_row(&sv, &own_keys, &row_of(&f, sealed))?;
         check_row(&f.sharer, &f.item_id, sealed, &s, &ik)?;
         let mut case = valid_case(
             id,
             title,
             "sharing.row.sign",
             vec![],
-            sign_input(sealed, sealed.rev, &sealed.tag, 1),
+            sign_input(sealed, sealed.rev, &sealed.tag, &sharer_pub),
             json!({ "ik_commit": h(&s.ik_commit), "row_sig": h(&s.row_sig) }),
         );
         case.intermediate = Some(json!({
@@ -863,40 +881,72 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
     let future_signed = signed_rows[1];
     let mut bad_tag = f.item.tag;
     bad_tag[0] ^= 1;
-    for (id, title, rev, tag, generation) in [
+    // The sharer's own public part with one thing changed.
+    let mut generation_zero = sharer_pub.clone();
+    generation_zero.key_generation = 0;
+    let mut other_account = sharer_pub.clone();
+    other_account.account_id = AccountId::from_bytes([0x01; 16]);
+    let other_keys = UserKeysPublic {
+        account_id: sharer_pub.account_id,
+        ..recipient_pub.clone()
+    };
+    for (id, title, rev, tag, own) in [
         (
             "sharing_share/row_sign/invalid/tag",
             "a tag that does not verify",
             3u64,
             bad_tag,
-            1u64,
+            &sharer_pub,
         ),
         (
             "sharing_share/row_sign/invalid/rev",
             "another revision than the AAD's",
             4,
             f.item.tag,
-            1,
+            &sharer_pub,
         ),
         (
             "sharing_share/row_sign/invalid/generation",
-            "generation 0",
+            "own keys at generation 0",
             3,
             f.item.tag,
-            0,
+            &generation_zero,
+        ),
+        (
+            "sharing_share/row_sign/invalid/other_account",
+            "own keys of another account than the vault's",
+            3,
+            f.item.tag,
+            &other_account,
+        ),
+        (
+            "sharing_share/row_sign/invalid/other_keys",
+            "a public part the seeds do not make",
+            3,
+            f.item.tag,
+            &other_keys,
         ),
     ] {
-        let code =
-            match sign_shared_row(&sv, &sk, generation, f.item_id, rev, &f.item.envelope, &tag) {
-                Ok(_) => return Err(format!("{id} signed").into()),
-                Err(e) => e.code(),
-            };
+        let row = ItemRow {
+            item_id: f.item_id,
+            rev,
+            envelope: &f.item.envelope,
+            tag: &tag,
+        };
+        let who = SharerKeys {
+            keys: &sk,
+            public: own,
+        };
+        let code = match sign_shared_row(&sv, &who, &row) {
+            Ok(_) => return Err(format!("{id} signed").into()),
+            Err(e) => e.code(),
+        };
         cases.push(native(invalid_case(
             id,
             title,
             "sharing.row.sign",
             vec![],
-            sign_input(&f.item, rev, &tag, generation),
+            sign_input(&f.item, rev, &tag, own),
             code,
         )));
     }
@@ -1039,7 +1089,12 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             Err(e) => return Ok(Err(e.code())),
         };
         let r = row_in(row)?;
-        Ok(match decrypt_shared_item(&s, &r.view(), floor) {
+        // The floor of the vectors is one the device holds, in epoch 0.
+        let mut held = SharedFloor::of(&s, &ContactBook::empty(), 0);
+        if let Some(f) = floor {
+            held = held.with_device_floor(f);
+        }
+        Ok(match decrypt_shared_item(&s, &r.view(), &held) {
             Ok(d) => Ok((d.body.to_cbor()?.to_vec(), d.read_only)),
             Err(e) => Err(e.code()),
         })
@@ -1109,14 +1164,10 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             pattern(0x63, 24),
         ]),
         &sv,
-        &sk,
-        1,
+        &own_keys,
         &ContactBook::empty(),
         &SharingRecord::empty(),
-        f.item_id,
-        3,
-        &f.item.envelope,
-        &f.item.tag,
+        &row_of(&f, &f.item),
         &[],
     )?;
     let item_refusals: Vec<ItemRefusal<'_>> = vec![
@@ -1214,11 +1265,11 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
     let share_c = ShareId::from_bytes([0xa3; 16]);
     let rekey_input = |sealed: &SealedItem,
                        tag: &[u8; 32],
-                       generation: u64,
+                       own: &UserKeysPublic,
                        confirmed: &[&UserKeysPublic],
                        remaining: &[(ShareId, &UserKeysPublic)]| {
         let mut i = f.sharer.input();
-        i["key_generation"] = json!(generation.to_string());
+        i["own"] = public_json(own);
         i["confirmed"] = Value::Array(confirmed.iter().map(|c| public_json(c)).collect());
         i["remaining"] = Value::Array(
             remaining
@@ -1270,14 +1321,10 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
         let r = rekey_shared_item(
             &mut ReplayRng::new(draws.clone()),
             &sv,
-            &sk,
-            1,
+            &own_keys,
             &book,
             &SharingRecord::empty(),
-            f.item_id,
-            sealed.rev,
-            &sealed.envelope,
-            &sealed.tag,
+            &row_of(&f, sealed),
             &rem,
         )?;
         let new_ik = intermediate(&sv, f.item_id, r.item.rev, &r.item.envelope, &r.item.tag)?.ik;
@@ -1294,7 +1341,7 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
                 title,
                 "sharing.rekey",
                 vec![],
-                rekey_input(sealed, &sealed.tag, 1, &confirmed_set, &remaining),
+                rekey_input(sealed, &sealed.tag, &sharer_pub, &confirmed_set, &remaining),
                 json!({
                     "item": { "rev": r.item.rev.to_string(), "envelope": h(&r.item.envelope), "tag": h(&r.item.tag) },
                     "ik_commit": h(&r.row.ik_commit),
@@ -1306,35 +1353,70 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             &draws,
         )));
     }
-    for (id, title, tag, generation) in [
+    let twice_share = [(share_b, &recipient_pub), (share_b, &changed_now)];
+    let twice_recipient = [(share_a, &recipient_pub), (share_b, &recipient_pub)];
+    let one_share = [(share_b, &recipient_pub)];
+    let rekey_refusals: [RekeyRefusal<'_>; 5] = [
         (
             "sharing_share/rekey/invalid/tag",
             "a row whose tag does not verify is never re-keyed",
             bad_tag,
-            1u64,
+            &sharer_pub,
+            &one_share,
         ),
         (
             "sharing_share/rekey/invalid/generation",
-            "generation 0",
+            "own keys at generation 0",
             f.item.tag,
-            0,
+            &generation_zero,
+            &one_share,
         ),
-    ] {
+        (
+            "sharing_share/rekey/invalid/other_keys",
+            "a public part the seeds do not make",
+            f.item.tag,
+            &other_keys,
+            &one_share,
+        ),
+        (
+            "sharing_share/rekey/invalid/share_twice",
+            "one share listed twice",
+            f.item.tag,
+            &sharer_pub,
+            &twice_share,
+        ),
+        (
+            "sharing_share/rekey/invalid/recipient_twice",
+            "one recipient under two shares",
+            f.item.tag,
+            &sharer_pub,
+            &twice_recipient,
+        ),
+    ];
+    for (id, title, tag, own, remaining) in rekey_refusals {
+        let rem: Vec<RemainingShare<'_>> = remaining
+            .iter()
+            .map(|(s, k)| RemainingShare {
+                share_id: *s,
+                recipient: k,
+            })
+            .collect();
+        let who = SharerKeys {
+            keys: &sk,
+            public: own,
+        };
+        let row = ItemRow {
+            tag: &tag,
+            ..row_of(&f, &f.item)
+        };
         let code = match rekey_shared_item(
             &mut ReplayRng::new(vec![]),
             &sv,
-            &sk,
-            generation,
+            &who,
             &book_with(&confirmed_set)?,
             &SharingRecord::empty(),
-            f.item_id,
-            3,
-            &f.item.envelope,
-            &tag,
-            &[RemainingShare {
-                share_id: share_b,
-                recipient: &recipient_pub,
-            }],
+            &row,
+            &rem,
         ) {
             Ok(_) => return Err(format!("{id} re-keyed").into()),
             Err(e) => e.code(),
@@ -1344,13 +1426,7 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             title,
             "sharing.rekey",
             vec![],
-            rekey_input(
-                &f.item,
-                &tag,
-                generation,
-                &confirmed_set,
-                &[(share_b, &recipient_pub)],
-            ),
+            rekey_input(&f.item, &tag, own, &confirmed_set, remaining),
             code,
         )));
     }

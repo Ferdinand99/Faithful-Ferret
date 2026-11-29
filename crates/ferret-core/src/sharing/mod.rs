@@ -38,14 +38,15 @@ pub use contacts::{
     MAX_EMAIL_BYTES, MAX_FLOORS, SharerFloors, open_contacts, seal_contacts,
 };
 pub use open::{
-    OpenedShare, SharedRow, decrypt_shared_item, open_share, verify_grant, verify_shared_row,
+    OpenedShare, SharedFloor, SharedRow, decrypt_shared_item, open_share, verify_grant,
+    verify_shared_row,
 };
 pub use record::{
     BookFloor, RECORD_SCHEMA, RecordItem, SharingRecord, open_sharing_record, seal_sharing_record,
 };
 pub use share::{
-    IK_COMMIT_LEN, IK_SEAL_LEN, RemainingShare, ShareGrant, ShareRekey, SignedRow, ik_commit,
-    rekey_shared_item, reseal_with_new_ik, seal_share, sign_shared_row,
+    IK_COMMIT_LEN, IK_SEAL_LEN, ItemRow, RemainingShare, ShareGrant, ShareRekey, SharerKeys,
+    SignedRow, ik_commit, rekey_shared_item, reseal_with_new_ik, seal_share, sign_shared_row,
 };
 pub use user_keys::{
     FIRST_KEY_GENERATION, KEYS_WRAP_LEN, MAX_KEY_GENERATION, OwnKeysAction, OwnKeysPin, PinnedKeys,

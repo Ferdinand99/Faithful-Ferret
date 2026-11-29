@@ -9,10 +9,10 @@ use std::sync::OnceLock;
 
 use ferret_core::testing::hex_decode;
 use ferret_core::{AccountId, AuthPublicKey, MutationOp, RecoveryPublicKey};
-use ferret_server_auth::testing::{LoginFixture, put_nonce};
+use ferret_server_auth::testing::{LoginFixture, put_nonce, take_nonce};
 use ferret_server_auth::{
-    AccountAuthState, AuthError, DenyReason, InMemoryChallengeStore, ReplaceFields, ReplaceKind,
-    ReplaceRequest, SessionBinding, SessionScope, SignedAccount, SignedRequest,
+    AccountAuthState, AuthError, ConsumeOutcome, DenyReason, InMemoryChallengeStore, ReplaceFields,
+    ReplaceKind, ReplaceRequest, SessionBinding, SessionScope, SignedAccount, SignedRequest,
     authorize_replacement, authorize_signed,
 };
 
@@ -135,6 +135,13 @@ fn the_fixed_proofs_decide_the_same_way_through_the_server() {
                     refused,
                     Err(AuthError::Denied(DenyReason::ScopeForbids)),
                     "{id}"
+                );
+                // The refusal comes before the nonce is used: it is still
+                // there to be taken.
+                assert_eq!(
+                    take_nonce(&store, &SESSION, &nonce, LoginFixture::START),
+                    ConsumeOutcome::Consumed,
+                    "{id}: the nonce was spent"
                 );
                 continue;
             }
