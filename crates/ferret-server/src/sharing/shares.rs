@@ -1,6 +1,7 @@
 //! The sharer's routes: `POST /api/sharing/shares` (a new share), `GET
-//! /api/sharing/outgoing` (her list) and `PUT /api/sharing/row-sig` (the
-//! signature of a new revision of a shared item).
+//! /api/sharing/outgoing` (her list), `PUT /api/sharing/row-sig` (the
+//! signature of a new revision of a shared item) and `POST
+//! /api/sharing/shares/{share_id}/resume` ("Continue sharing").
 //!
 //! `POST shares {share_id, item_id, recipient_id, key_generation, ik_seal,
 //! grant_sig, rev, ik_commit, row_sig}` is checked in this order:
@@ -28,31 +29,53 @@
 //! `GET outgoing` answers [`OutgoingRes`]: the caller's shares and her live
 //! items that are or were shared.
 //!
+//! `POST shares/{share_id}/resume` takes the body of a re-key (`{item_id,
+//! write, ik_commit, row_sig, reseal}`) and is checked as a stop is
+//! (`super::stop`): the caller, a share id of 32 lower-case hexadecimal
+//! characters (`400 bad_request`), the body (at most the stop's
+//! [`stop::BODY_LIMIT`], `413`; its JSON and 1 to 10 shares in `reseal`, each
+//! once, `400`), the envelope, the rate limit and the write gate; then in one
+//! transaction ([`store::resume`]) the `idem`, a paused share of the caller's
+//! of that item (`404` for any other share, an active one included), the
+//! item and `base_rev`, `reseal` exactly the item's active shares and the
+//! resumed one (`409 shares_changed`), the signatures and generations. The
+//! item is written under its new item key, the resumed share and the active
+//! ones are sealed again, and the resumed share is active from then on. The
+//! answer is `200 {rev, seq}`; the caller's streams hear `sync` and the
+//! recipients of the active shares `shared`. The request hash of the `idem`
+//! is `SHA-256("ferret/v1/sharing-resume" || share_id || raw body)`.
+//!
 //! Nothing of a seal, a signature or an e-mail is logged.
 //!
 //! Spec: Fase 1 § 4.4 ("Sharing IK", "The sharer signs every shared row"),
-//! § 8.9 ("Making a share", "Writes of the sharer", "The event `shared`"),
-//! § 11 ("Limits").
+//! § 8.9 ("Making a share", "Writes of the sharer", "The event `shared`",
+//! "Pause and resume"), § 11 ("Limits").
 
 use std::sync::Arc;
 
 use axum::body::Bytes;
-use axum::extract::rejection::BytesRejection;
-use axum::extract::{DefaultBodyLimit, FromRef, State};
+use axum::extract::rejection::{BytesRejection, PathRejection};
+use axum::extract::{DefaultBodyLimit, FromRef, Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse as _, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use ferret_core::ShareId;
 use ferret_server_auth::Clock;
+use sha2::{Digest as _, Sha256};
 
-use super::store::{self, RowSigOutcome, ShareRefusal};
-use super::{now_of, parse_json, read_body};
+use super::store::{self, RowSigOutcome, ShareRefusal, StopOutcome};
+use super::{now_of, parse_json, read_body, stop};
 use crate::error::ApiError;
 use crate::http::extract::{SessionAuth, VaultCaller};
 use crate::state::VaultDb;
 use crate::vault::notify::SyncEvents;
-use crate::vault::rate::{WriteGate, busy};
-use crate::wire::{CurrentRevRes, OutgoingRes, RowSigReq, ShareCreateReq, ShareCreateRes};
+use crate::vault::quota::Limits;
+use crate::vault::rate::{SyncLimits, WriteGate, busy, throttled};
+use crate::vault::validate::check_envelope;
+use crate::wire::{
+    CurrentRevRes, OutgoingRes, ResumeReq, RowSigReq, ShareCreateReq, ShareCreateRes, hex16,
+};
 
 /// The path of a new share.
 pub const SHARES_PATH: &str = "/api/sharing/shares";
@@ -60,6 +83,11 @@ pub const SHARES_PATH: &str = "/api/sharing/shares";
 pub const OUTGOING_PATH: &str = "/api/sharing/outgoing";
 /// The path of a row signature.
 pub const ROW_SIG_PATH: &str = "/api/sharing/row-sig";
+/// The path of "Continue sharing".
+pub const RESUME_PATH: &str = "/api/sharing/shares/{share_id}/resume";
+
+/// Domain separator of the request hash of a resume.
+const RESUME_HASH_LABEL: &[u8] = b"ferret/v1/sharing-resume";
 
 /// The most bytes of a share: its fields have fixed sizes and come to about
 /// 560 bytes of JSON, so 2 KiB holds it with room for spacing.
@@ -77,11 +105,16 @@ where
     Arc<dyn Clock>: FromRef<S>,
     WriteGate: FromRef<S>,
     SyncEvents: FromRef<S>,
+    Arc<SyncLimits>: FromRef<S>,
 {
     Router::new()
         .route(
             SHARES_PATH,
             post(post_share).layer(DefaultBodyLimit::max(SHARE_BODY_LIMIT)),
+        )
+        .route(
+            RESUME_PATH,
+            post(post_resume).layer(DefaultBodyLimit::max(stop::BODY_LIMIT)),
         )
         .route(OUTGOING_PATH, get(get_outgoing))
         .route(
@@ -200,4 +233,72 @@ async fn put_row_sig(
             Err(ApiError::coded("row_sig_invalid"))
         }
     }
+}
+
+/// `POST /api/sharing/shares/{share_id}/resume`.
+async fn post_resume(
+    caller: VaultCaller,
+    State(db): State<VaultDb>,
+    State(limits): State<Arc<SyncLimits>>,
+    State(gate): State<WriteGate>,
+    State(events): State<SyncEvents>,
+    share: Result<Path<String>, PathRejection>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Response, ApiError> {
+    let Path(share) = share.map_err(|_| ApiError::coded("bad_request"))?;
+    let share =
+        ShareId::from_bytes(hex16::decode(&share).map_err(|_| ApiError::coded("bad_request"))?);
+    let raw = read_body(body)?;
+    let req: ResumeReq = parse_json(&raw)?;
+    req.validate().map_err(|_| ApiError::coded("bad_request"))?;
+    check_envelope(&req.write.blob)?;
+    // The share is in the hash: the same body and `idem` for another share
+    // is another request.
+    let mut hasher = Sha256::new();
+    hasher.update(RESUME_HASH_LABEL);
+    hasher.update(share.as_bytes());
+    hasher.update(&raw);
+    let mut request_hash = [0u8; 32];
+    request_hash.copy_from_slice(&hasher.finalize());
+    let body_len = u64::try_from(raw.len()).unwrap_or(u64::MAX);
+    drop(raw);
+
+    let vault = caller.vault();
+    let device = caller.device();
+    limits
+        .admit(&vault, &device, 1, body_len)
+        .map_err(throttled)?;
+    let permit = gate.enter().await.map_err(busy)?;
+    let account = caller.account();
+    let now = caller.now();
+    let outcome = db
+        .with_conn(move |conn| {
+            // The turn and the wake-ups live with the write, as for a stop.
+            let _turn = permit;
+            let outcome = store::resume(
+                conn,
+                &account,
+                &device,
+                &share,
+                &req,
+                &request_hash,
+                &Limits::DEFAULT,
+                now,
+            )?;
+            if let StopOutcome::Stored {
+                seq,
+                replayed: false,
+                wake,
+                ..
+            } = &outcome
+            {
+                events.notify(vault, *seq);
+                for recipient in wake {
+                    events.notify_shared(*recipient);
+                }
+            }
+            Ok(outcome)
+        })
+        .await?;
+    stop::answer(outcome, "resume")
 }

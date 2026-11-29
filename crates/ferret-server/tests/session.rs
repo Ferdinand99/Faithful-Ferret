@@ -1313,6 +1313,7 @@ async fn end_everything_after_restore_ends_every_session_and_purges_states() {
             logged: 2,
             devices: 0,
             tokens: 0,
+            shares_paused: 0,
         }
     );
     for sid in [a.sid, b.sid, c.sid, d.sid] {

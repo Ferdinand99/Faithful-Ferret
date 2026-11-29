@@ -146,13 +146,18 @@ async fn post_stop(
             Ok(outcome)
         })
         .await?;
+    answer(outcome, "stop")
+}
+
+/// The answer to a stop, a re-key or a resume (`what` names it in the log).
+pub(super) fn answer(outcome: StopOutcome, what: &'static str) -> Result<Response, ApiError> {
     let code = match outcome {
         StopOutcome::Stored { rev, seq, .. } => {
-            tracing::info!(rev, "stop stored");
+            tracing::info!(rev, what, "re-key stored");
             return Ok(Json(StopRes { rev, seq }).into_response());
         }
         StopOutcome::Conflict(conflict) => {
-            tracing::info!(code = "conflict", "stop refused");
+            tracing::info!(code = "conflict", what, "re-key refused");
             return Ok((
                 StatusCode::CONFLICT,
                 Json(ConflictRes {
@@ -172,6 +177,6 @@ async fn post_stop(
         StopOutcome::KeyChanged => "key_changed",
         StopOutcome::QuotaExceeded => "quota_exceeded",
     };
-    tracing::info!(code, "stop refused");
+    tracing::info!(code, what, "re-key refused");
     Err(ApiError::coded(code))
 }

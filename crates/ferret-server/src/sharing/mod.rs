@@ -7,11 +7,15 @@
 //! * [`contacts`]: `GET` and `PUT /api/sharing/contacts`, the sealed contact
 //!   book.
 //! * [`shares`]: `POST /api/sharing/shares` (a new share), `GET
-//!   /api/sharing/outgoing` (the sharer's list) and `PUT
-//!   /api/sharing/row-sig` (the signature of a new revision).
+//!   /api/sharing/outgoing` (the sharer's list), `PUT /api/sharing/row-sig`
+//!   (the signature of a new revision) and `POST
+//!   /api/sharing/shares/{share_id}/resume` ("Continue sharing" after a
+//!   restore, a re-key).
 //! * [`inbox`]: `GET /api/sharing/inbox` and `GET /api/sharing/rows/{share_id}`,
 //!   the recipient's feed.
 //! * [`stop`]: `POST /api/sharing/stop`, a stop or a re-key.
+//! * [`lifecycle`]: no route; what a deletion of an account and the sweep of
+//!   a restore do to the shares, and the counts of the deletion page.
 //! * [`store`]: the SQL of all of them.
 //!
 //! Every route takes a full session of the web vault or a device's token
@@ -41,6 +45,7 @@
 pub mod contacts;
 pub mod inbox;
 pub mod keys;
+pub mod lifecycle;
 pub mod lookup;
 pub mod shares;
 pub mod stop;

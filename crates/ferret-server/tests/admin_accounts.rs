@@ -18,13 +18,14 @@ use ferret_server::ids::{DeviceId, SidHash};
 use ferret_server::vault::notify::Revoked;
 use ferret_server_auth::{PreloginPolicy, SessionScope};
 use serde_json::json;
-use support::accounts::{CLIENT_PASSWORD, add_account_to_app, client_account, insert_user};
+use support::accounts::{CLIENT_PASSWORD, add_account_to_app, client_account, id16, insert_user};
 use support::device::{DeviceClient, login_start};
 use support::events::Stream;
 use support::handoff::{
     admin_user, begin, code_of, hand_over, mint, now, redeem, set_cookie, set_role, vault_session,
 };
 use support::session::{Issued, issue, seed, session_version};
+use support::sharing::raw_share;
 use support::{ADMIN_URL, Req, Res, TestApp, VAULT_URL, Which};
 use vole_kit::db::role::Role;
 
@@ -891,7 +892,8 @@ async fn a_viewer_never_reaches_the_page() {
                     "disable" => actions::disable(conn, user, &by, at).map(|_| ()),
                     "sign-out" => actions::sign_out_everywhere(conn, user, &by, at).map(|_| ()),
                     "enable" => actions::enable(conn, user, &by, at),
-                    _ => actions::delete(conn, user, &by, "user7@example.com", Some(i64::MAX), at),
+                    _ => actions::delete(conn, user, &by, "user7@example.com", Some(i64::MAX), at)
+                        .map(|_| ()),
                 })
             })
             .await
@@ -1608,6 +1610,76 @@ async fn delete_needs_disable_a_later_good_backup_reauth_and_the_typed_email() {
     );
 }
 
+#[tokio::test]
+async fn the_delete_page_shows_the_share_counts_before_the_typed_email() {
+    let app = real_time_app().await;
+    let (_admin, vault) = admin_user(&app, 1).await;
+    let gone = add_account_to_app(&app, 7).await;
+    let other = add_account_to_app(&app, 8).await;
+    let third = add_account_to_app(&app, 9).await;
+    // Account 7 shares two items with two people (one item with both) and
+    // has received one.
+    app.state
+        .vault_db
+        .with_conn(move |conn| {
+            let (a, b, c) = (gone.account_id, other.account_id, third.account_id);
+            raw_share(conn, id16(0x7e, 1), &a, id16(0x10, 1), &b);
+            raw_share(conn, id16(0x7e, 2), &a, id16(0x10, 1), &c);
+            raw_share(conn, id16(0x7e, 3), &a, id16(0x10, 2), &b);
+            raw_share(conn, id16(0x7e, 4), &b, id16(0x10, 3), &a);
+            Ok(())
+        })
+        .await
+        .expect("the shares");
+    disable_and_back_up(&app, gone.user_id).await;
+    confirm(&app, &vault).await;
+
+    // The counts stand in the step of the deletion, before the e-mail is
+    // typed; an active account has no such step.
+    let page = get_in(&app, PATH, "en").await.text();
+    let row = row_of(&page, gone.user_id);
+    let counts = row
+        .find("it shares 2 items with 2 people, and has received 1.")
+        .unwrap_or_else(|| panic!("the counts: {row}"));
+    let typed = row.find("name=\"email\"").expect("the e-mail field");
+    assert!(counts < typed, "{row}");
+    assert!(!row_of(&page, other.user_id).contains("it shares"));
+    let page = get_in(&app, PATH, "nb").await.text();
+    assert!(
+        row_of(&page, gone.user_id)
+            .contains("den deler 2 elementer med 2 personer, og har fått 1."),
+        "nb"
+    );
+
+    // The deletion ends them, with `shares_ended` in the log of each of the
+    // other two, by the administrator.
+    let res = post_form(
+        &app,
+        &action(gone.user_id, "delete"),
+        &[("email", "user7@example.com")],
+    )
+    .await;
+    let page = followed(&app, &res).await;
+    assert!(page.contains("The account and its vault are deleted."));
+    assert_eq!(count(&app, "SELECT COUNT(*) FROM ferret_shares").await, 0);
+    for user in [other.user_id, third.user_id] {
+        let ended: Vec<_> = events_of(&app, user)
+            .await
+            .into_iter()
+            .filter(|(kind, _, _)| kind == "shares_ended")
+            .collect();
+        assert_eq!(
+            ended,
+            [(
+                "shares_ended".to_string(),
+                "admin".to_string(),
+                "user1@example.com".to_string()
+            )],
+            "{user}"
+        );
+    }
+}
+
 /// Every row of every table of the database, as text, by table.
 ///
 /// The sessions of `admin` are left out: every request of the admin pages
@@ -2170,7 +2242,7 @@ async fn as_server_command(
                 "disable" => actions::disable(conn, target, &by, at).map(|_| ()),
                 "enable" => actions::enable(conn, target, &by, at),
                 "sign-out" => actions::sign_out_everywhere(conn, target, &by, at).map(|_| ()),
-                _ => actions::delete(conn, target, &by, email, Some(at), at),
+                _ => actions::delete(conn, target, &by, email, Some(at), at).map(|_| ()),
             })
         })
         .await

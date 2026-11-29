@@ -993,7 +993,8 @@ fn caller_routes() -> (Vec<String>, Vec<String>) {
 fn only_the_sync_vault_read_and_sharing_routes_take_a_token() {
     // The sync routes, the two vault reads and the sharing routes, and
     // nothing else: a new route that takes a token must be added here on
-    // purpose, and every other route stays closed.
+    // purpose, and every other route stays closed. These 22 handlers and the
+    // challenge are the 23 routes that take a token (§ 8.2).
     let (routes, files) = caller_routes();
     assert_eq!(
         routes,
@@ -1006,6 +1007,7 @@ fn only_the_sync_vault_read_and_sharing_routes_take_a_token() {
             "sharing/keys.rs::put_keys",
             "sharing/lookup.rs::lookup",
             "sharing/shares.rs::get_outgoing",
+            "sharing/shares.rs::post_resume",
             "sharing/shares.rs::post_share",
             "sharing/shares.rs::put_row_sig",
             "sharing/stop.rs::post_stop",

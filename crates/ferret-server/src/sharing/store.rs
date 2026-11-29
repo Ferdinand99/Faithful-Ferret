@@ -25,7 +25,8 @@ use crate::vault::store::{self as vault_store, Conflict, PutBody, PutOutcome, Pu
 use crate::wire::{
     InboxShareJson, KEYS_WRAP_LEN, MAX_CONTACTS_BLOB, MAX_JSON_INT, MAX_KEY_GENERATION,
     MAX_OUTGOING_ITEMS, MAX_RECIPIENTS_PER_ITEM, MAX_SHARES_IN, MAX_SHARES_OUT, OutgoingItemJson,
-    OutgoingRes, OutgoingShareJson, RowSigReq, ShareCreateReq, SharedRowRes, StopReq, UserKeysJson,
+    OutgoingRes, OutgoingShareJson, ResealJson, ResumeReq, RowSigReq, ShareCreateReq, SharedRowRes,
+    StopReq, StopWriteJson, UserKeysJson,
 };
 
 /// The stored user keys of one account: the public part, the seeds sealed
@@ -1205,15 +1206,31 @@ pub fn put_row_sig(
     Ok(RowSigOutcome::Stored { wake })
 }
 
+/// What a stop, a re-key or a resume asks of one item, as [`rekey`] checks
+/// it: a [`StopReq`] or a [`ResumeReq`] with the share it resumes.
+struct Rekey<'a> {
+    item_id: [u8; 16],
+    /// The shares that end; always empty for a resume.
+    stop: &'a [[u8; 16]],
+    write: &'a StopWriteJson,
+    ik_commit: &'a [u8; 32],
+    row_sig: &'a [u8; 64],
+    reseal: &'a [ResealJson],
+    /// The paused share a resume wakes; `None` for a stop or a re-key.
+    resume: Option<[u8; 16]>,
+}
+
 /// Whether the lists of a stop fit the item's `shares` (A active, P paused):
 /// every id in `stop` and `reseal` names a share of the item, and only once;
 /// `stop` ⊆ A ∪ P; `reseal` = A \ `stop` exactly, so no paused share is
 /// resealed and no active share is left out. Stopped and duplicate
 /// recipients can then never be resealed (one share per recipient and item).
+/// For a resume the resumed share counts as active, so `reseal` must be
+/// exactly the item's active shares and the resumed one.
 ///
 /// Spec: Fase 1 § 8.9 ("Stopping a share, and re-keying", "Pause and
 /// resume").
-fn stop_sets_hold(shares: &[ItemShare], req: &StopReq) -> bool {
+fn stop_sets_hold(shares: &[ItemShare], req: &Rekey<'_>) -> bool {
     let find = |id: &[u8; 16]| shares.iter().find(|s| s.share_id == *id);
     let mut named: Vec<&[u8; 16]> = req
         .stop
@@ -1238,13 +1255,13 @@ fn stop_sets_hold(shares: &[ItemShare], req: &StopReq) -> bool {
     stops_known && reseals_active && every_active_named
 }
 
-/// How [`stop`] ended.
+/// How [`stop`] or [`resume`] ended.
 #[derive(Debug, PartialEq, Eq)]
 pub enum StopOutcome {
-    /// The stop or re-key is in: the item's new revision and `seq`, whether
-    /// this is the answer of an earlier identical request, and the vaults of
-    /// the recipients whose share ended or got a new seal, to be told
-    /// (`shared`) after the commit.
+    /// The stop, re-key or resume is in: the item's new revision and `seq`,
+    /// whether this is the answer of an earlier identical request, and the
+    /// vaults of the recipients whose share ended, got a new seal or came
+    /// back, to be told (`shared`) after the commit.
     Stored {
         /// The new revision of the item.
         rev: u64,
@@ -1257,19 +1274,20 @@ pub enum StopOutcome {
     },
     /// `base_rev` is not the item's revision: the ordinary `409`.
     Conflict(Conflict),
-    /// `stop` and `reseal` are not exactly the item's active shares: `409
-    /// shares_changed`.
+    /// `stop` and `reseal` are not exactly the item's active shares (with the
+    /// resumed one): `409 shares_changed`.
     SharesChanged,
     /// The `idem` was used with another body: `422 idem_reuse`.
     IdemMismatch,
-    /// Not a live item of the caller's that is or was shared: `404`.
+    /// Not a live item of the caller's that is or was shared, or for a
+    /// resume not a paused share of the caller's of that item: `404`.
     NotFound,
     /// The new row's signature does not verify: `422 row_sig_invalid`.
     RowSigInvalid,
     /// A new grant does not verify: `422 grant_invalid`.
     GrantInvalid,
-    /// A new grant is for another generation than its recipient's keys:
-    /// `409 key_changed`.
+    /// A new grant is for another generation than its recipient's keys (or
+    /// she has none): `409 key_changed`.
     KeyChanged,
     /// The new envelope does not fit the vault: `413 quota_exceeded`.
     QuotaExceeded,
@@ -1293,8 +1311,8 @@ pub enum StopOutcome {
 /// 5. `row_sig` must verify for the new row (`base_rev + 1`, the new
 ///    envelope and tag, `ik_commit`) under the sharer's stored `pk_s`
 ///    ([`StopOutcome::RowSigInvalid`]); each new grant must be for its
-///    recipient's current generation ([`StopOutcome::KeyChanged`]) and verify
-///    ([`StopOutcome::GrantInvalid`]);
+///    recipient's current generation ([`StopOutcome::KeyChanged`], also for
+///    a recipient with no keys) and verify ([`StopOutcome::GrantInvalid`]);
 /// 6. the item is written as an ordinary live write with its `idem` (the
 ///    vault's quota and `seq`, [`StopOutcome::QuotaExceeded`]);
 /// 7. the shares in `stop` are deleted, those in `reseal` get the new seal,
@@ -1309,6 +1327,87 @@ pub fn stop(
     sharer: &AccountId,
     device: &DeviceId,
     req: &StopReq,
+    request_hash: &[u8; 32],
+    limits: &Limits,
+    now: i64,
+) -> Result<StopOutcome, StoreError> {
+    let plan = Rekey {
+        item_id: req.item_id,
+        stop: &req.stop,
+        write: &req.write,
+        ik_commit: &req.ik_commit,
+        row_sig: &req.row_sig,
+        reseal: &req.reseal,
+        resume: None,
+    };
+    rekey(conn, sharer, device, &plan, request_hash, limits, now)
+}
+
+/// "Continue sharing": resumes the sharer's paused `share` with the re-key
+/// `req`, in one `BEGIN IMMEDIATE` transaction that writes everything or
+/// nothing. The checks are those of [`stop`] with an empty `stop`, and two
+/// more:
+///
+/// * after the `idem` (a replay answers as it was, though the share is no
+///   longer paused), `share` must be a paused share of the sharer of the item
+///   `req.item_id` ([`StopOutcome::NotFound`] for another account's share,
+///   an active one, an unknown id or another item);
+/// * `reseal` must be exactly the item's active shares and `share`
+///   ([`StopOutcome::SharesChanged`]): the resumed share is sealed again
+///   under the new item key with the others, and every other paused share of
+///   the item stays paused with its old seal.
+///
+/// Then `share` is active again (`paused_at` cleared). So the item key a
+/// restore may have brought back is never the key of a version that is
+/// shared again.
+///
+/// Spec: Fase 1 § 4.4 ("Re-key"), § 8.9 ("Pause and resume"), § 11
+/// ("Backup and restore").
+#[allow(clippy::too_many_arguments)]
+pub fn resume(
+    conn: &mut Connection,
+    sharer: &AccountId,
+    device: &DeviceId,
+    share: &ShareId,
+    req: &ResumeReq,
+    request_hash: &[u8; 32],
+    limits: &Limits,
+    now: i64,
+) -> Result<StopOutcome, StoreError> {
+    let plan = Rekey {
+        item_id: req.item_id,
+        stop: &[],
+        write: &req.write,
+        ik_commit: &req.ik_commit,
+        row_sig: &req.row_sig,
+        reseal: &req.reseal,
+        resume: Some(*share.as_bytes()),
+    };
+    rekey(conn, sharer, device, &plan, request_hash, limits, now)
+}
+
+/// Whether `share` is a paused share of `sharer` of the item `item`.
+fn is_paused_share_of(
+    conn: &Connection,
+    share: &[u8; 16],
+    sharer: &[u8],
+    item: &[u8; 16],
+) -> rusqlite::Result<bool> {
+    conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM ferret_shares
+                       WHERE share_id = ?1 AND sharer_id = ?2 AND item_id = ?3
+                         AND paused_at IS NOT NULL)",
+        params![share.as_slice(), sharer, item.as_slice()],
+        |r| r.get(0),
+    )
+}
+
+/// The transaction of [`stop`] and [`resume`].
+fn rekey(
+    conn: &mut Connection,
+    sharer: &AccountId,
+    device: &DeviceId,
+    req: &Rekey<'_>,
     request_hash: &[u8; 32],
     limits: &Limits,
     now: i64,
@@ -1330,11 +1429,16 @@ pub fn stop(
         IdemLookup::Mismatch => return Ok(StopOutcome::IdemMismatch),
         IdemLookup::Fresh => {}
     }
+    let me = sharer.as_bytes().as_slice();
+    if let Some(share) = &req.resume
+        && !is_paused_share_of(&tx, share, me, &req.item_id)?
+    {
+        return Ok(StopOutcome::NotFound);
+    }
 
     let Some(row) = live_row(&tx, &vault, &item)? else {
         return Ok(StopOutcome::NotFound);
     };
-    let me = sharer.as_bytes().as_slice();
     let shared: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM ferret_shares WHERE sharer_id = ?1 AND item_id = ?2)
              OR EXISTS(SELECT 1 FROM ferret_shared_rows WHERE sharer_id = ?1 AND item_id = ?2)",
@@ -1356,9 +1460,14 @@ pub fn stop(
     // The lists against the item's shares (A active, P paused): every id
     // names a share of this item, once; `stop` ⊆ A ∪ P (a paused share may be
     // stopped); `reseal` = A \ `stop` exactly (a paused share is never
-    // resealed here, only by a resume). Paused shares not named keep their
-    // old seal.
-    let shares = item_shares(&tx, me, item.as_bytes())?;
+    // resealed here, only by a resume, for which the resumed share counts as
+    // active). Paused shares not named keep their old seal.
+    let mut shares = item_shares(&tx, me, item.as_bytes())?;
+    if let Some(resumed) = &req.resume {
+        for share in shares.iter_mut().filter(|s| s.share_id == *resumed) {
+            share.paused = false;
+        }
+    }
     if !stop_sets_hold(&shares, req) {
         return Ok(StopOutcome::SharesChanged);
     }
@@ -1370,16 +1479,18 @@ pub fn stop(
     let new_rev = row.rev.checked_add(1).ok_or(StoreError::Invalid("rev"))?;
     let sig = RowSignature {
         rev: new_rev,
-        ik_commit: &req.ik_commit,
-        row_sig: &req.row_sig,
+        ik_commit: req.ik_commit,
+        row_sig: req.row_sig,
     };
     if !row_signature_verifies(&keys, &vault, item, &req.write.blob, &req.write.tag, &sig) {
         return Ok(StopOutcome::RowSigInvalid);
     }
-    for reseal in &req.reseal {
+    for reseal in req.reseal {
         let Some(share) = active.iter().find(|s| s.share_id == reseal.share_id) else {
             return Ok(StopOutcome::SharesChanged);
         };
+        // A recipient with no keys has no generation to seal to: the same
+        // answer as a changed key.
         let generation = user_keys_of(&tx, &share.recipient)?.map(|k| k.key_generation);
         if generation != Some(reseal.key_generation) {
             return Ok(StopOutcome::KeyChanged);
@@ -1429,22 +1540,27 @@ pub fn stop(
         }
     };
 
-    for share in &req.stop {
+    for share in req.stop {
         tx.execute(
             "DELETE FROM ferret_shares WHERE share_id = ?1 AND sharer_id = ?2",
             params![share.as_slice(), me],
         )?;
     }
-    for reseal in &req.reseal {
+    for reseal in req.reseal {
+        // The resumed share is the one paused share sealed again, and it is
+        // active from here on.
+        let resumed = req.resume == Some(reseal.share_id);
         let changed = tx.execute(
-            "UPDATE ferret_shares SET key_generation = ?3, ik_seal = ?4, grant_sig = ?5
-             WHERE share_id = ?1 AND sharer_id = ?2 AND paused_at IS NULL",
+            "UPDATE ferret_shares SET key_generation = ?3, ik_seal = ?4, grant_sig = ?5,
+                                      paused_at = NULL
+             WHERE share_id = ?1 AND sharer_id = ?2 AND (paused_at IS NULL OR ?6)",
             params![
                 reseal.share_id.as_slice(),
                 me,
                 to_sql_int(reseal.key_generation, "key_generation")?,
                 reseal.ik_seal.as_slice(),
                 reseal.grant_sig.as_slice(),
+                resumed,
             ],
         )?;
         if changed != 1 {
@@ -1466,9 +1582,10 @@ pub fn stop(
         store_signature(&tx, sharer, &item, keys.key_generation, &sig, true)?;
     }
     tx.commit()?;
-    // Every recipient whose share ended or got a new seal: the active ones,
-    // and a paused one that was stopped (her client dropped the share at the
-    // pause; the hint costs nothing).
+    // Every recipient whose share ended, got a new seal or came back: the
+    // active ones (the resumed one among them), and a paused one that was
+    // stopped (her client dropped the share at the pause; the hint costs
+    // nothing).
     let mut wake: Vec<VaultId> = shares
         .iter()
         .filter(|s| !s.paused || req.stop.contains(&s.share_id))
@@ -1479,6 +1596,7 @@ pub fn stop(
     tracing::info!(
         stopped = req.stop.len(),
         resealed = req.reseal.len(),
+        resumed = req.resume.is_some(),
         left,
         "item re-keyed"
     );
@@ -1488,4 +1606,74 @@ pub fn stop(
         replayed: false,
         wake,
     })
+}
+
+// ----------------------------------------------------------------- lifecycle
+
+/// What the deletion page counts of one account's shares, as SQLite counts
+/// them: the items it shares, the people it shares them with, and the shares
+/// it has received. Paused shares count: they end with the account too.
+pub(crate) fn share_counts(
+    conn: &Connection,
+    account: &AccountId,
+) -> rusqlite::Result<(i64, i64, i64)> {
+    conn.query_row(
+        "SELECT
+           (SELECT COUNT(DISTINCT item_id) FROM ferret_shares WHERE sharer_id = ?1),
+           (SELECT COUNT(DISTINCT recipient_id) FROM ferret_shares WHERE sharer_id = ?1),
+           (SELECT COUNT(*) FROM ferret_shares WHERE recipient_id = ?1)",
+        params![account.as_bytes().as_slice()],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+}
+
+/// Every other account that shares with `account` or receives from it, each
+/// once: its kit user and its vault, oldest user first.
+pub(crate) fn counterparts_of(
+    conn: &Connection,
+    account: &AccountId,
+) -> rusqlite::Result<Vec<(i64, VaultId)>> {
+    let mut stmt = conn.prepare(
+        "SELECT a.user_id, v.vault_id
+         FROM (SELECT recipient_id AS other FROM ferret_shares WHERE sharer_id = ?1
+               UNION
+               SELECT sharer_id FROM ferret_shares WHERE recipient_id = ?1) o
+         JOIN ferret_accounts a ON a.account_id = o.other
+         JOIN ferret_vaults v ON v.account_id = o.other
+         ORDER BY a.user_id",
+    )?;
+    let rows = stmt.query_map(params![account.as_bytes().as_slice()], |r| {
+        Ok((r.get(0)?, VaultId::from_bytes(sql_id16(r.get(1)?)?)))
+    })?;
+    rows.collect()
+}
+
+/// Marks `rekey_due` on every item that `account` has received, for its
+/// sharer: the shares end with the account, and the item key it holds must
+/// not be the key of a version written after that. Returns how many items.
+pub(crate) fn mark_received_due(
+    tx: &Transaction<'_>,
+    account: &AccountId,
+) -> rusqlite::Result<usize> {
+    tx.execute(
+        "UPDATE ferret_shared_rows SET rekey_due = 1
+         WHERE EXISTS (SELECT 1 FROM ferret_shares s
+                       WHERE s.recipient_id = ?1
+                         AND s.sharer_id = ferret_shared_rows.sharer_id
+                         AND s.item_id = ferret_shared_rows.item_id)",
+        params![account.as_bytes().as_slice()],
+    )
+}
+
+/// Pauses every share that is not paused yet at `now`; a share a restore
+/// paused before keeps its time. Returns how many it paused. A database
+/// without the sharing tables has none.
+pub(crate) fn pause_every_share(tx: &Transaction<'_>, now: i64) -> rusqlite::Result<usize> {
+    if !has_sharing_tables(tx)? {
+        return Ok(0);
+    }
+    tx.execute(
+        "UPDATE ferret_shares SET paused_at = ?1 WHERE paused_at IS NULL",
+        params![now],
+    )
 }

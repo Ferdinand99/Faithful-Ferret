@@ -1,6 +1,6 @@
 //! Ending shares: a stop or a re-key (`POST /api/sharing/stop`), a tombstone
 //! of a shared item (by `PUT` and by batch), and the recipient who tries to
-//! write the sharer's item.
+//! write the sharer's item (a resume among the routes).
 //!
 //! Spec: Fase 1 § 4.4 ("A stop gives the item a new IK", "Re-key"), § 8.9
 //! ("Stopping a share, and re-keying", "Writes of the sharer", "The recipient
@@ -17,8 +17,9 @@ use serde_json::{Value, json};
 use support::device::device_app;
 use support::sharing::{
     By, INBOX, OUTGOING, Party, ROW_SIG, SHARES, STOP, blob, book_of, count, dump_table, exec,
-    fresh_idem, item_path, item_row, live_write, make_rekey, make_share, party, row_sig_body,
-    rows_path, seal, send, share, share_body, status_code, stop_body, tomb_write, write,
+    fresh_idem, item_path, item_row, live_write, make_rekey, make_share, party, resume_body,
+    resume_path, row_sig_body, rows_path, seal, send, share, share_body, status_code, stop_body,
+    tomb_write, write,
 };
 use support::sync::{as_op, item};
 use support::{Res, TestApp};
@@ -162,6 +163,46 @@ async fn the_recipient_cannot_write_the_sharers_item_by_any_route() {
     .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.text());
     assert_eq!(res.json()["blob"], json!(b64url::encode(&first.envelope)));
+
+    // "Continue sharing" is the sharer's alone: the body that resumes the
+    // paused share, sent by the recipient, is 404 by either credential, and
+    // the same body resumes it when the sharer sends it.
+    exec(
+        &app,
+        "UPDATE ferret_shares SET paused_at = 5 WHERE share_id = ?1",
+        vec![blob(&share_id(1))],
+    )
+    .await;
+    let paused = state(&app, &alice, one).await;
+    let resume = make_rekey(&alice, one, &first, &[(&bob, share_id(1))]);
+    let body = resume_body(one, &resume, 1, fresh_idem());
+    for by in [By::Session, By::Device] {
+        let res = send(
+            &app,
+            &bob.m,
+            by,
+            Method::POST,
+            &resume_path(&share_id(1)),
+            Some(&body),
+        )
+        .await;
+        assert_eq!(
+            status_code(&res),
+            (404, "not_found".into()),
+            "resume {by:?}"
+        );
+    }
+    assert_eq!(state(&app, &alice, one).await, paused);
+    let res = send(
+        &app,
+        &alice.m,
+        By::Session,
+        Method::POST,
+        &resume_path(&share_id(1)),
+        Some(&body),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
 }
 
 #[tokio::test]

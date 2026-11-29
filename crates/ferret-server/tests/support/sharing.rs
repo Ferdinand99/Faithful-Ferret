@@ -625,3 +625,90 @@ pub fn blob(bytes: &[u8]) -> rusqlite::types::Value {
 pub fn int(n: i64) -> rusqlite::types::Value {
     rusqlite::types::Value::Integer(n)
 }
+
+/// The path of the resume of `share`.
+pub fn resume_path(share: &[u8; 16]) -> String {
+    format!("/api/sharing/shares/{}/resume", hex16::encode(share))
+}
+
+/// The body of `POST /api/sharing/shares/{share_id}/resume` that carries
+/// `rekey` (the resumed share and every active one in its `reseal`), on top
+/// of `base_rev`, with `idem`: the body of a stop without its `stop`.
+pub fn resume_body(id: ItemId, rekey: &ShareRekey, base_rev: u64, idem: [u8; 16]) -> Value {
+    let mut body = stop_body(id, &[], rekey, base_rev, idem);
+    body.as_object_mut().expect("an object").remove("stop");
+    body
+}
+
+// ------------------------------------------------------------- raw rows
+
+/// User keys of `account` straight into `conn`, unless it has some: values of
+/// the right sizes that nothing verifies, for the tests of the counts, the
+/// pause and the backup sets, which read the rows and open nothing.
+pub fn raw_keys(conn: &rusqlite::Connection, account: &AccountId) {
+    conn.execute(
+        "INSERT OR IGNORE INTO ferret_user_keys
+           (account_id, key_generation, sign_public, seal_public, self_sig, keys_wrap,
+            vk_epoch, created_at)
+         VALUES (?1, 1, ?2, ?3, ?4, ?5, 1, 1)",
+        rusqlite::params![
+            account.as_bytes().as_slice(),
+            [0x5au8; 32].as_slice(),
+            [0x5bu8; 32].as_slice(),
+            [0x5cu8; 64].as_slice(),
+            [0x5du8; 104].as_slice(),
+        ],
+    )
+    .expect("user keys");
+}
+
+/// A contact book of `account` straight into `conn` (see [`raw_keys`]).
+pub fn raw_book(conn: &rusqlite::Connection, account: &AccountId) {
+    conn.execute(
+        "INSERT INTO ferret_contact_books (account_id, rev, blob, updated_at)
+         VALUES (?1, 3, ?2, 1)",
+        rusqlite::params![account.as_bytes().as_slice(), [0xbcu8; 300].as_slice()],
+    )
+    .expect("a contact book");
+}
+
+/// Share `share_id` of the item `item` of `sharer` to `recipient`, straight
+/// into `conn` (see [`raw_keys`]), with the keys of both accounts and the
+/// item's signatures row when they are missing.
+pub fn raw_share(
+    conn: &rusqlite::Connection,
+    share_id: [u8; 16],
+    sharer: &AccountId,
+    item: [u8; 16],
+    recipient: &AccountId,
+) {
+    raw_keys(conn, sharer);
+    raw_keys(conn, recipient);
+    conn.execute(
+        "INSERT OR IGNORE INTO ferret_shared_rows
+           (sharer_id, item_id, rev, key_generation, ik_commit, row_sig, rekey_due)
+         VALUES (?1, ?2, 1, 1, ?3, ?4, 0)",
+        rusqlite::params![
+            sharer.as_bytes().as_slice(),
+            item.as_slice(),
+            [0x1cu8; 32].as_slice(),
+            [0x5au8; 64].as_slice(),
+        ],
+    )
+    .expect("a signatures row");
+    conn.execute(
+        "INSERT INTO ferret_shares
+           (share_id, sharer_id, item_id, recipient_id, key_generation, ik_seal, grant_sig,
+            created_at, paused_at)
+         VALUES (?1, ?2, ?3, ?4, 1, ?5, ?6, 1, NULL)",
+        rusqlite::params![
+            share_id.as_slice(),
+            sharer.as_bytes().as_slice(),
+            item.as_slice(),
+            recipient.as_bytes().as_slice(),
+            [0x5eu8; 80].as_slice(),
+            [0x6au8; 64].as_slice(),
+        ],
+    )
+    .expect("a share");
+}

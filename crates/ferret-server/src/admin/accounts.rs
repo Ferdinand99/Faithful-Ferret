@@ -32,7 +32,11 @@
 //! * A deletion takes two steps: the account is disabled first, and "Delete
 //!   for good" is offered only once a good backup run started after that
 //!   disable, with the account's e-mail typed in. The page says that the
-//!   account stays in the backup sets until they run out.
+//!   account stays in the backup sets until they run out, and, before the
+//!   e-mail is typed, how many items it shares with how many people and how
+//!   many it has received (`sharing::lifecycle::counts_for`): those shares
+//!   end with it. The accounts on the other side of them hear `shared` right
+//!   after the commit.
 //! * What a disable or a sign-out ended is announced right after the commit,
 //!   on the database thread, so the streams close even when the request went
 //!   away. The pre-login policy is renewed after the database is let go
@@ -73,6 +77,7 @@ use crate::admin::redirects::recover_location;
 use crate::auth::login;
 use crate::error::StoreError;
 use crate::product;
+use crate::sharing::lifecycle::{self, ShareCounts};
 use crate::state::FerretState;
 
 /// Where the page is.
@@ -121,13 +126,29 @@ struct Row {
     /// The account is disabled and a good backup run started after the
     /// disable: "Delete for good" may be offered.
     delete_ready: bool,
+    /// For a disabled account, what its deletion ends of sharing, as the
+    /// page says it.
+    share_counts: Option<String>,
+}
+
+/// The sentence of the deletion step about an account's shares.
+fn share_counts_text(counts: ShareCounts) -> String {
+    i18n::tf(
+        "accounts.delete_shares",
+        &[
+            ("items", &counts.items_out.to_string()),
+            ("people", &counts.people_out.to_string()),
+            ("received", &counts.items_in.to_string()),
+        ],
+    )
 }
 
 impl Row {
-    fn of(row: AccountRow, delete_ready: bool) -> Self {
+    fn of(row: AccountRow, delete_ready: bool, counts: Option<ShareCounts>) -> Self {
         Self {
             actionable: !row.is_self && !row.is_admin,
             delete_ready,
+            share_counts: counts.map(share_counts_text),
             size: size_text(row.bytes),
             id: row.user_id,
             email: row.email,
@@ -295,7 +316,13 @@ async fn render(
                         actions::disabled_at(conn, row.user_id)?,
                         last_good,
                     );
-                accounts.push((row, ready));
+                // Only a disabled account has the step of the deletion.
+                let counts = if row.active {
+                    None
+                } else {
+                    Some(lifecycle::counts_for(conn, row.user_id)?)
+                };
+                accounts.push((row, ready, counts));
             }
             Ok::<_, StoreError>((accounts, vole_kit::db::invites::list_pending(conn)?))
         })
@@ -305,7 +332,7 @@ async fn render(
     // database thread.
     let accounts: Vec<Row> = accounts
         .into_iter()
-        .map(|(row, ready)| Row::of(row, ready))
+        .map(|(row, ready, counts)| Row::of(row, ready, counts))
         .collect();
     let fresh = is_fresh(state, &jar, user);
     let (ctx, jar) = PageCtx::build(
@@ -593,6 +620,8 @@ struct DeleteForm {
 /// for a disabled account with a good backup run started after the disable,
 /// with a fresh confirmation and the account's e-mail typed in. It cannot be
 /// undone on the page, so it uses the confirmation up; a refused one keeps it.
+/// The accounts whose shares with it ended hear `shared` right after the
+/// commit, on the database thread.
 async fn delete(
     State(state): State<FerretState>,
     user: CurrentUser,
@@ -608,8 +637,13 @@ async fn delete(
     let at = now(&state)?;
     let last_good = state.backup.snapshot().last_good_at;
     let typed = form.email;
+    let events = state.events.clone();
     let result = act(&state, move |conn| {
-        actions::delete(conn, target, &by, &typed, last_good, at)
+        let wake = actions::delete(conn, target, &by, &typed, last_good, at)?;
+        for vault in &wake {
+            events.notify_shared(*vault);
+        }
+        Ok(())
     })
     .await?;
     match result {

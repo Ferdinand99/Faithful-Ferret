@@ -42,6 +42,7 @@ use sha2::{Digest as _, Sha256};
 use support::accounts::{CLIENT_PASSWORD, add_account, add_account_to_app, client_account, id16};
 use support::device::{DeviceClient, device_app};
 use support::session::issue;
+use support::sharing::raw_share;
 use support::{ADMIN_URL, Jar, PEER, Res, START, TestApp, VAULT_URL, Which};
 use tower::ServiceExt as _;
 use vole_kit::db::migrate::apply_migrations;
@@ -397,8 +398,8 @@ async fn cli_bump_on_a_copy_of_the_database_raises_the_epoch_and_starts_no_liste
     assert_eq!(
         ran.stdout.trim(),
         "restore epoch is now 4000000000 (2 vaults raised); 0 sessions ended, 0 sign-in codes \
-         revoked, 0 invitations revoked, 0 devices signed out; the restore is in the log of 2 \
-         accounts"
+         revoked, 0 invitations revoked, 0 devices signed out, 0 shares paused; the restore is in \
+         the log of 2 accounts"
     );
     assert_eq!(epochs(&copy.db()), [4_000_000_000, 4_000_000_000]);
 
@@ -604,7 +605,7 @@ async fn cli_bump_after_a_copy_by_hand_ends_every_session_and_code_of_the_copy()
     assert!(
         ran.stdout.trim().ends_with(
             "; 2 sessions ended, 1 sign-in code revoked, 0 invitations revoked, 0 devices \
-                 signed out; the restore is in the log of 1 account"
+                 signed out, 0 shares paused; the restore is in the log of 1 account"
         ),
         "{}",
         ran.stdout
@@ -696,7 +697,7 @@ async fn cli_bump_after_a_copy_by_hand_ends_every_session_and_code_of_the_copy()
         assert_eq!(
             ran.stdout.trim(),
             format!(
-                "restore epoch is now {said} (1 vault raised); {ended} ended, 0 sign-in codes revoked, 0 invitations revoked, 0 devices signed out; the restore is in the log of 1 account"
+                "restore epoch is now {said} (1 vault raised); {ended} ended, 0 sign-in codes revoked, 0 invitations revoked, 0 devices signed out, 0 shares paused; the restore is in the log of 1 account"
             )
         );
     }
@@ -736,7 +737,7 @@ async fn cli_bump_signs_every_device_out_and_says_how_many() {
     let ran = ferret(&args, &[]);
     assert!(ran.ok, "{} {}", ran.stdout, ran.stderr);
     assert!(
-        ran.stdout.trim().contains(", 2 devices signed out; "),
+        ran.stdout.trim().contains(", 2 devices signed out, "),
         "{}",
         ran.stdout
     );
@@ -752,7 +753,7 @@ async fn cli_bump_signs_every_device_out_and_says_how_many() {
     let ran = ferret(&args, &[]);
     assert!(ran.ok, "{} {}", ran.stdout, ran.stderr);
     assert!(
-        ran.stdout.trim().contains(", 0 devices signed out; "),
+        ran.stdout.trim().contains(", 0 devices signed out, "),
         "{}",
         ran.stdout
     );
@@ -847,6 +848,68 @@ async fn restore_epoch_bump_does_the_same() {
         );
         assert!(*at >= before && *at <= wall_clock(), "{at}");
     }
+}
+
+/// The bump of a copy by hand pauses every share of the copy, as `backup
+/// restore` does, and says how many; a share that a restore paused before
+/// keeps its time. Spec: Fase 1 § 11 ("Sharing": backup and restore).
+#[tokio::test]
+async fn restore_epoch_bump_pauses_as_well() {
+    let app = TestApp::new().await;
+    let first = add_account_to_app(&app, 1).await;
+    let second = add_account_to_app(&app, 2).await;
+    app.state
+        .vault_db
+        .with_conn(move |conn| {
+            let (a, b) = (first.account_id, second.account_id);
+            raw_share(conn, id16(0x7e, 1), &a, id16(0x10, 1), &b);
+            raw_share(conn, id16(0x7e, 2), &a, id16(0x10, 2), &b);
+            raw_share(conn, id16(0x7e, 3), &b, id16(0x10, 3), &a);
+            conn.execute(
+                "UPDATE ferret_shares SET paused_at = 5 WHERE share_id = ?1",
+                [id16(0x7e, 3).as_slice()],
+            )?;
+            Ok(())
+        })
+        .await
+        .expect("the shares");
+    let copy = copy_of_the_data_directory(&app).await;
+    let active = "SELECT COUNT(*) FROM ferret_shares WHERE paused_at IS NULL";
+    assert_eq!(one(&copy, active), 2);
+
+    let args = [
+        "restore-epoch",
+        "bump",
+        "--yes",
+        "--data-dir",
+        copy.path().to_str().unwrap(),
+    ];
+    let ran = ferret(&args, &[]);
+    assert!(ran.ok, "{} {}", ran.stdout, ran.stderr);
+    assert!(
+        ran.stdout.trim().contains(", 2 shares paused; "),
+        "{}",
+        ran.stdout
+    );
+    assert_eq!(one(&copy, active), 0);
+    assert_eq!(
+        one(
+            &copy,
+            "SELECT COUNT(*) FROM ferret_shares WHERE paused_at = 5"
+        ),
+        1,
+        "the share paused before keeps its time"
+    );
+    assert_eq!(one(&copy, "SELECT COUNT(*) FROM ferret_shares"), 3);
+
+    // Nothing left to pause.
+    let ran = ferret(&args, &[]);
+    assert!(ran.ok, "{} {}", ran.stdout, ran.stderr);
+    assert!(
+        ran.stdout.trim().contains(", 0 shares paused; "),
+        "{}",
+        ran.stdout
+    );
 }
 
 /// No public way raises the restore epoch without the sweep: the rule alone is

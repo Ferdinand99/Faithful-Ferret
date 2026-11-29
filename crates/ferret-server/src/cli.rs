@@ -5,9 +5,9 @@
 //!   that every client that remembers a lower one sees that the server was
 //!   restored (Spec: Fase 1 § 8.6), and ends every session, pending sign-in
 //!   code and pending invitation the restored data holds, signs out every
-//!   device with tokens and writes `server_restored` to the log of every
-//!   account (Spec: Fase 1 § 7.6 and § 11). It prints how many devices,
-//!   invitations and accounts that was.
+//!   device with tokens, pauses every share and writes `server_restored` to
+//!   the log of every account (Spec: Fase 1 § 7.6 and § 11). It prints how
+//!   many devices, invitations, shares and accounts that was.
 //! * `ferret backup create|list [--data-dir <dir>]` and `ferret backup verify
 //!   <set>`: make, list and check backup sets. They change nothing that exists,
 //!   so they need no `--yes`. `backup create` needs the server to be stopped
@@ -39,11 +39,13 @@
 //!   the same transaction end every session, hand-over, pending sign-in state,
 //!   pending registration, pending sign-in code and pending invitation, delete
 //!   every device token and revoke every device that had tokens, raise every
-//!   user's `session_version` and write `server_restored` to the log of every
-//!   account (`end_everything_after_restore`, run by `reconcile::bump_in`):
-//!   whatever way the old data came back, nothing that was live in it is live
-//!   after the bump. Both commands say how many devices they signed out, how
-//!   many invitations they revoked and how many accounts got the event.
+//!   user's `session_version`, pause every share and write `server_restored`
+//!   to the log of every account (`end_everything_after_restore`, run by
+//!   `reconcile::bump_in`): whatever way the old data came back, nothing that
+//!   was live in it is live after the bump, and no share is served again
+//!   until its sharer re-keys the item. Both commands say how many devices
+//!   they signed out, how many invitations they revoked, how many shares they
+//!   paused and how many accounts got the event.
 //!
 //! No listener is started and no URL setting is read.
 //!
@@ -317,8 +319,8 @@ pub fn run(cmd: Command) -> Result<String, StartError> {
                 .map_err(|error| restore_failed(&data_dir, error))?;
             let mut said = format!(
                 "restored {} vault{}: restore epoch is now {}, {} session{} ended, {} device{} signed \
-                 out, {} invitation{} revoked, the restore is in the log of {} account{}, the \
-                 files that were there are in {}",
+                 out, {} invitation{} revoked, {} share{} paused, the restore is in the log of {} \
+                 account{}, the files that were there are in {}",
                 report.vaults,
                 plural(report.vaults),
                 report.restore_epoch,
@@ -328,6 +330,8 @@ pub fn run(cmd: Command) -> Result<String, StartError> {
                 plural(report.devices_revoked),
                 report.invites_revoked,
                 plural(report.invites_revoked),
+                report.shares_paused,
+                plural(report.shares_paused),
                 report.accounts_logged,
                 plural(report.accounts_logged),
                 report.moved_aside.display()
@@ -485,17 +489,18 @@ fn bump_under_lock(data_dir: &Path, at_least: Option<u64>) -> Result<String, Sta
     tx.commit()?;
     let count = |n: usize| u64::try_from(n).unwrap_or(u64::MAX);
     let swept = bumped.swept;
-    let (sessions, codes, invites, devices, logged) = (
+    let (sessions, codes, invites, devices, paused, logged) = (
         count(swept.sessions),
         count(swept.sign_in_codes),
         count(swept.invites),
         count(swept.devices),
+        count(swept.shares_paused),
         count(swept.logged),
     );
     Ok(format!(
         "restore epoch is now {} ({} vault{} raised); {} session{} ended, {} sign-in code{} \
-         revoked, {} invitation{} revoked, {} device{} signed out; the restore is in the log of \
-         {} account{}",
+         revoked, {} invitation{} revoked, {} device{} signed out, {} share{} paused; the restore \
+         is in the log of {} account{}",
         bumped.restore_epoch,
         bumped.vaults,
         plural(bumped.vaults),
@@ -507,6 +512,8 @@ fn bump_under_lock(data_dir: &Path, at_least: Option<u64>) -> Result<String, Sta
         plural(invites),
         devices,
         plural(devices),
+        paused,
+        plural(paused),
         logged,
         plural(logged)
     ))

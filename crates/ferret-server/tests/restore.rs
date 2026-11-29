@@ -44,7 +44,8 @@ use sha2::{Digest as _, Sha256};
 use support::accounts::{TestAccount, add_account_to_app, id16};
 use support::backup::{capture_log, cfg, copy_set, make};
 use support::session::issue;
-use support::upgrade::{BUILD_AT_U3, database_at_0_12};
+use support::sharing::raw_share;
+use support::upgrade::{BUILD_AT_U3, database_at_0_12, database_at_0_13};
 use support::{ADMIN_URL, Jar, PEER, Res, START, TestApp, VAULT_URL, Which};
 use tower::ServiceExt as _;
 
@@ -462,6 +463,7 @@ async fn restore_puts_the_set_back_and_moves_the_current_data_aside() {
             devices_revoked: 0,
             invites_revoked: 0,
             accounts_logged: 1,
+            shares_paused: 0,
             moved_aside: scene.aside(),
             seen_epoch_unknown: false,
         }
@@ -830,6 +832,7 @@ async fn a_0_12_backup_set_restores_into_this_build() {
             // 0.12.x had no invitations.
             invites_revoked: 0,
             accounts_logged: 1,
+            shares_paused: 0,
             moved_aside: scene.aside(),
             seen_epoch_unknown: false,
         }
@@ -1447,7 +1450,7 @@ async fn restore_epoch_bump_uses_the_same_rule() {
     assert_eq!(
         said,
         format!(
-            "restore epoch is now {} (1 vault raised); 0 sessions ended, 0 sign-in codes revoked, 0 invitations revoked, 0 devices signed out; the restore is in the log of 1 account",
+            "restore epoch is now {} (1 vault raised); 0 sessions ended, 0 sign-in codes revoked, 0 invitations revoked, 0 devices signed out, 0 shares paused; the restore is in the log of 1 account",
             at_least + 1
         )
     );
@@ -1758,7 +1761,9 @@ async fn the_sweep_reports_invitations_and_log_lines() {
     })
     .expect("a restore");
     assert!(
-        said.contains(", 2 invitations revoked, the restore is in the log of 2 accounts, "),
+        said.contains(
+            ", 2 invitations revoked, 0 shares paused, the restore is in the log of 2 accounts, "
+        ),
         "{said}"
     );
     // `restore-epoch bump` too, on a copy that still holds pending ones.
@@ -2225,4 +2230,298 @@ async fn the_command_runs_only_as_the_user_that_owns_the_data_directory() {
     }
     restore_scene(&scene, &scene.backup).expect("a restore");
     scene.assert_restored("as the user of the data directory");
+}
+
+// ---------------------------------------------------------------- sharing
+
+/// A `GET` of a sharing route on a started server: with the protocol header
+/// every sharing route asks for.
+async fn sharing_get(state: &FerretState, jar: &Jar, uri: &str) -> Res {
+    let mut builder = Request::builder()
+        .method("GET")
+        .uri(uri)
+        .header(header::HOST, Which::Vault.host())
+        .header("ferret-protocol", "1");
+    if let Some(cookie) = jar.header() {
+        builder = builder.header(header::COOKIE, cookie);
+    }
+    let mut request = builder.body(Body::empty()).expect("a request");
+    let peer: SocketAddr = PEER.parse().expect("a peer");
+    request.extensions_mut().insert(ConnectInfo(peer));
+    let response = server::vault_router(state.clone())
+        .oneshot(request)
+        .await
+        .expect("a response");
+    let (parts, body) = response.into_parts();
+    Res {
+        status: parts.status,
+        headers: parts.headers,
+        body: to_bytes(body, 1024 * 1024).await.expect("a body").to_vec(),
+    }
+}
+
+/// The shares of the share scene.
+fn scene_share(n: u8) -> [u8; 16] {
+    id16(0x7e, n)
+}
+
+/// A server with shares and a set of it: account 1 shares its items 1 and 2
+/// with account 2 and item 1 with account 3 too, and account 2 shares an item
+/// with account 1. The set is made at `T1`, and the data directory holds the
+/// same.
+struct ShareScene {
+    _app: TestApp,
+    accounts: [TestAccount; 3],
+    backup: PathBuf,
+    data: Dir,
+}
+
+async fn share_scene() -> ShareScene {
+    let app = TestApp::new().await;
+    let one = add_account_to_app(&app, 1).await;
+    let two = add_account_to_app(&app, 2).await;
+    let three = add_account_to_app(&app, 3).await;
+    put_live(&app, one, 1).await;
+    put_live(&app, one, 2).await;
+    app.state
+        .vault_db
+        .with_conn(move |conn| {
+            let (a, b, c) = (one.account_id, two.account_id, three.account_id);
+            raw_share(conn, scene_share(1), &a, id16(0x10, 1), &b);
+            raw_share(conn, scene_share(2), &a, id16(0x10, 1), &c);
+            raw_share(conn, scene_share(3), &a, id16(0x10, 2), &b);
+            raw_share(conn, scene_share(4), &b, id16(0x10, 9), &a);
+            Ok(())
+        })
+        .await
+        .expect("the shares");
+    let cfg = cfg(&app);
+    let set = make(&app, &cfg, T1).await.expect("the backup");
+    let data = Dir::new("shares");
+    copy_data(&cfg.dir.join(&set.name), data.path());
+    ShareScene {
+        backup: cfg.dir.join(&set.name),
+        accounts: [one, two, three],
+        data,
+        _app: app,
+    }
+}
+
+#[tokio::test]
+async fn the_sweep_prints_how_many_shares_it_paused() {
+    let scene = share_scene().await;
+    let in_set = count(
+        &scene.backup.join(DB_FILE),
+        "SELECT COUNT(*) FROM ferret_shares WHERE paused_at IS NULL",
+    );
+    assert_eq!(in_set, 4, "the set holds the shares, none paused");
+
+    // The restore pauses every share in the transaction of the bump, and
+    // says how many.
+    let report = restore::restore(scene.data.path(), &scene.backup, None, NOW).expect("a restore");
+    assert_eq!(report.shares_paused, 4);
+    let db = scene.data.path().join(DB_FILE);
+    assert_eq!(
+        count(
+            &db,
+            &format!("SELECT COUNT(*) FROM ferret_shares WHERE paused_at = {NOW}")
+        ),
+        4
+    );
+    assert_eq!(count(&db, "SELECT COUNT(*) FROM ferret_shared_rows"), 3);
+
+    // The server serves none of them to a recipient, and shows the sharer
+    // each one paused.
+    let state = start_on(scene.data.path())
+        .await
+        .expect("the server starts");
+    let [one, two, _] = scene.accounts;
+    let jar = sign_in(&state, two.user_id).await;
+    let inbox = sharing_get(&state, &jar, "/api/sharing/inbox").await;
+    assert_eq!(inbox.status, StatusCode::OK, "{}", inbox.text());
+    assert_eq!(inbox.json(), serde_json::json!({ "shares": [] }));
+    let row = sharing_get(
+        &state,
+        &jar,
+        &format!(
+            "/api/sharing/rows/{}",
+            ferret_server::wire::hex16::encode(&scene_share(1))
+        ),
+    )
+    .await;
+    assert_eq!(row.status, StatusCode::NOT_FOUND, "{}", row.text());
+    let jar = sign_in(&state, one.user_id).await;
+    let list = sharing_get(&state, &jar, "/api/sharing/outgoing").await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.text());
+    let shares = list.json()["shares"].as_array().expect("shares").clone();
+    assert_eq!(shares.len(), 3);
+    assert!(shares.iter().all(|s| s["paused"] == Value::Bool(true)));
+    drop(state);
+
+    // `backup restore` says it, and so does `restore-epoch bump`.
+    let again = Dir::new("shares-again");
+    copy_data(&scene.backup, again.path());
+    let said = cli::run(Command::BackupRestore {
+        data_dir: again.path().to_path_buf(),
+        from: scene.backup.clone(),
+        confirmed: true,
+        at_least: None,
+    })
+    .expect("a restore");
+    assert!(
+        said.contains(
+            ", 0 invitations revoked, 4 shares paused, the restore is in the log of 3 accounts, "
+        ),
+        "{said}"
+    );
+    let bumped = Dir::new("shares-bump");
+    copy_data(&scene.backup, bumped.path());
+    let said = cli::run(Command::RestoreEpochBump {
+        data_dir: bumped.path().to_path_buf(),
+        confirmed: true,
+        at_least: None,
+    })
+    .expect("a bump");
+    assert!(
+        said.ends_with(
+            ", 0 devices signed out, 4 shares paused; the restore is in the log of 3 accounts"
+        ),
+        "{said}"
+    );
+    // A second bump finds every share paused already.
+    let said = cli::run(Command::RestoreEpochBump {
+        data_dir: bumped.path().to_path_buf(),
+        confirmed: true,
+        at_least: None,
+    })
+    .expect("a bump");
+    assert!(said.contains(", 0 shares paused; "), "{said}");
+}
+
+/// A backup set as a 0.13.x server leaves it, as [`set_at_0_12`] makes one
+/// of 0.12.x: the database of [`database_at_0_13`], from before sharing.
+fn set_at_0_13(scene: &Scene) -> (Dir, PathBuf) {
+    let (dir, set_dir) = copy_of_backup(scene, "at-0-13");
+    let (conn, _admin, _member) = database_at_0_13();
+    let db = set_dir.join(DB_FILE);
+    let db_text = db.to_str().expect("a path").to_string();
+    conn.execute("ATTACH DATABASE ?1 AS scene", [&db_text])
+        .expect("attach the scene's set");
+    conn.execute_batch(
+        "INSERT OR REPLACE INTO main.ferret_meta SELECT * FROM scene.ferret_meta; \
+         DETACH DATABASE scene;",
+    )
+    .expect("the server's own rows");
+    std::fs::remove_file(&db).expect("remove the scene's database");
+    conn.execute("VACUUM INTO ?1", [&db_text])
+        .expect("the 0.13.x database into the set");
+    drop(conn);
+    reseal(&set_dir);
+    let path = set_dir.join(MANIFEST_FILE);
+    let mut manifest: Manifest =
+        serde_json::from_slice(&std::fs::read(&path).expect("a manifest")).expect("parses");
+    let copy = peek(&db);
+    manifest.vaults = copy
+        .prepare("SELECT lower(hex(vault_id)), seq, restore_epoch FROM ferret_vaults")
+        .expect("prepare")
+        .query_map([], |row| {
+            Ok(ferret_server::backup::ManifestVault {
+                vault_id: row.get(0)?,
+                seq: u64::try_from(row.get::<_, i64>(1)?).expect("a seq"),
+                restore_epoch: u64::try_from(row.get::<_, i64>(2)?).expect("an epoch"),
+            })
+        })
+        .expect("query")
+        .map(|r| r.expect("a vault"))
+        .collect();
+    drop(copy);
+    manifest.server_version = "0.13.0".to_string();
+    std::fs::write(&path, serde_json::to_vec_pretty(&manifest).expect("json")).expect("write");
+    (dir, set_dir)
+}
+
+/// The tables of sharing (`0011_sharing.sql`).
+const SHARING_TABLES: [&str; 4] = [
+    "ferret_user_keys",
+    "ferret_contact_books",
+    "ferret_shared_rows",
+    "ferret_shares",
+];
+
+#[tokio::test]
+async fn a_0_13_backup_set_restores_into_this_build_with_empty_sharing_tables() {
+    let scene = new_scene().await;
+    let (_old, old) = set_at_0_13(&scene);
+
+    // A good set of 0.13.x: everything up to the accounts, nothing of
+    // sharing.
+    let manifest = set::verify(&old, &set::build_migrations()).expect("a 0.13.x set is good");
+    assert!(manifest.migrations.iter().any(|n| n == "0010_accounts.sql"));
+    assert!(!manifest.migrations.iter().any(|n| n == "0011_sharing.sql"));
+    let set_db = peek(&old.join(DB_FILE));
+    let has_shares: i64 = set_db
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE name = 'ferret_shares'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("a count");
+    assert_eq!(has_shares, 0);
+    let before: BTreeMap<&str, Vec<String>> = KEPT_BY_A_RESTORE
+        .iter()
+        .map(|table| (*table, rows_of(&set_db, table, &[])))
+        .collect();
+    let accounts: i64 = set_db
+        .query_row("SELECT COUNT(*) FROM ferret_accounts", [], |r| r.get(0))
+        .expect("a count");
+    drop(set_db);
+    assert_eq!(accounts, 2, "both accounts of 0.13.x");
+
+    // Migrated with 0011 in the staging folder, bumped and swept: no share
+    // to pause.
+    let report = restore_scene(&scene, &old).expect("a restore");
+    assert_eq!(report.vaults, 2);
+    assert_eq!(report.shares_paused, 0);
+    assert_eq!(report.accounts_logged, 2);
+    let db = scene.data().join(DB_FILE);
+    let conn = peek(&db);
+    let applied: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM schema_migrations WHERE name = '0011_sharing.sql'",
+            [],
+            |r| r.get(0),
+        )
+        .expect("a count");
+    assert_eq!(applied, 1);
+    for table in SHARING_TABLES {
+        let rows: i64 = conn
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .expect(table);
+        assert_eq!(rows, 0, "{table} is there and empty");
+    }
+    // Every row a restore does not touch is as the set had it.
+    for (table, rows) in &before {
+        assert_eq!(
+            &rows_of(&conn, table, &[]),
+            rows,
+            "{table} after the restore"
+        );
+    }
+    drop(conn);
+
+    // And this build serves sharing on it: nothing shared either way.
+    let state = start_on(scene.data()).await.expect("the server starts");
+    let user: i64 = peek(&db)
+        .query_row("SELECT MIN(user_id) FROM ferret_accounts", [], |r| r.get(0))
+        .expect("an account");
+    let jar = sign_in(&state, user).await;
+    let list = sharing_get(&state, &jar, "/api/sharing/outgoing").await;
+    assert_eq!(list.status, StatusCode::OK, "{}", list.text());
+    assert_eq!(
+        list.json(),
+        serde_json::json!({ "shares": [], "items": [] })
+    );
+    let inbox = sharing_get(&state, &jar, "/api/sharing/inbox").await;
+    assert_eq!(inbox.json(), serde_json::json!({ "shares": [] }));
+    drop(state);
 }
