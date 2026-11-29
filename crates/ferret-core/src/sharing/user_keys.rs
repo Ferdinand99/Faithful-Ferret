@@ -19,8 +19,9 @@
 //! (wiped) right after.
 //!
 //! The own-key pin (§ 4.5, "Opening them") is checked by
-//! [`own_keys_action`]: a lower generation, other keys at the pinned one, or
-//! none at all inside the restore epoch of the pin are refused
+//! [`own_keys_action`], and [`open_user_keys`] checks it again before it
+//! opens anything: a lower generation, other keys at the pinned one, or none
+//! at all inside the restore epoch of the pin are refused
 //! (`user_keys_older`); after a newer accepted restore epoch the device
 //! rotates forward instead of using what the server shows.
 
@@ -33,7 +34,7 @@ use crate::rng::SecureRng;
 use crate::tlv::{SUITE, Tlv, tag};
 use hpke::kem::X25519HkdfSha256;
 use hpke::{Kem, Serializable};
-use zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing};
+use zeroize::{ZeroizeOnDrop, Zeroizing};
 
 /// Length of `keys_wrap`: nonce (24) ‖ `seed_s ‖ seed_x` (64) ‖ tag (16).
 pub const KEYS_WRAP_LEN: usize = 104;
@@ -41,6 +42,10 @@ pub const KEYS_WRAP_LEN: usize = 104;
 pub const SEED_LEN: usize = 32;
 /// Length of `seed_s ‖ seed_x`.
 const SEEDS_LEN: usize = 64;
+
+/// `[seed_s, seed_x]`: contiguous, so the pair is the plaintext of
+/// `keys_wrap` as it stands.
+type Seeds = [[u8; SEED_LEN]; 2];
 /// The first `key_generation` of an account.
 pub const FIRST_KEY_GENERATION: u64 = 1;
 /// The largest valid `key_generation`: 2^32 - 1 (Fase 1 § 4.5).
@@ -63,11 +68,17 @@ pub(crate) fn check_generation(key_generation: u64) -> Result<(), Error> {
 /// The private part of the user keys: the seeds. No `Clone`, no
 /// comparison, `Debug` prints `[redacted]`, and both seeds are wiped when the
 /// value is dropped.
-#[derive(Zeroize, ZeroizeOnDrop)]
+///
+/// The seeds live in one heap buffer that is allocated zeroed and filled in
+/// place (by the RNG, or by copying the opened plaintext), so moving a
+/// `UserKeys` moves only the pointer and leaves no seed bytes behind on the
+/// stack.
 pub struct UserKeys {
-    seed_s: Zeroizing<[u8; SEED_LEN]>,
-    seed_x: Zeroizing<[u8; SEED_LEN]>,
+    seeds: Box<Zeroizing<Seeds>>,
 }
+
+// The `Zeroizing` inside the box wipes both seeds when the box is dropped.
+impl ZeroizeOnDrop for UserKeys {}
 
 impl core::fmt::Debug for UserKeys {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
@@ -175,13 +186,26 @@ fn wrap_aad(vault: &UnlockedVault, key_generation: u64) -> Result<Vec<u8>, Error
 }
 
 impl UserKeys {
-    fn from_seeds(seed_s: Zeroizing<[u8; SEED_LEN]>, seed_x: Zeroizing<[u8; SEED_LEN]>) -> Self {
-        Self { seed_s, seed_x }
+    /// Keys whose seeds are still zero, to be filled in place.
+    fn zeroed() -> Self {
+        Self {
+            seeds: Box::new(Zeroizing::new([[0u8; SEED_LEN]; 2])),
+        }
+    }
+
+    fn seed_s(&self) -> &[u8; SEED_LEN] {
+        let [s, _] = &**self.seeds;
+        s
+    }
+
+    fn seed_x(&self) -> &[u8; SEED_LEN] {
+        let [_, x] = &**self.seeds;
+        x
     }
 
     /// `sk_s`, the Ed25519 signing key made from `seed_s`.
     fn sign_key(&self) -> Ed25519Key {
-        ed25519_from_seed(&self.seed_s)
+        ed25519_from_seed(self.seed_s())
     }
 
     /// `pk_s`.
@@ -193,7 +217,7 @@ impl UserKeys {
     /// DHKEM(X25519, HKDF-SHA256) (RFC 9180 § 7.1.3). The private key is
     /// dropped (and wiped) at once.
     pub fn seal_public(&self) -> [u8; 32] {
-        let (_sk, pk) = X25519HkdfSha256::derive_keypair(self.seed_x.as_slice());
+        let (_sk, pk) = X25519HkdfSha256::derive_keypair(self.seed_x());
         pk.to_bytes().into()
     }
 
@@ -222,14 +246,18 @@ impl UserKeys {
     /// `test-support`, never in a release).
     #[cfg(feature = "test-support")]
     pub fn from_test_seeds(seed_s: [u8; SEED_LEN], seed_x: [u8; SEED_LEN]) -> Self {
-        Self::from_seeds(Zeroizing::new(seed_s), Zeroizing::new(seed_x))
+        let mut keys = Self::zeroed();
+        let [s, x] = &mut **keys.seeds;
+        *s = seed_s;
+        *x = seed_x;
+        keys
     }
 
     /// `sk_x` as HPKE serializes it (clamped), for the RFC 9180 known-answer
     /// test only (behind `test-support`, never in a release).
     #[cfg(feature = "test-support")]
     pub fn test_seal_secret(&self) -> [u8; 32] {
-        let (sk, _pk) = X25519HkdfSha256::derive_keypair(self.seed_x.as_slice());
+        let (sk, _pk) = X25519HkdfSha256::derive_keypair(self.seed_x());
         sk.to_bytes().into()
     }
 }
@@ -254,17 +282,19 @@ pub fn new_user_keys<R: SecureRng>(
         return Err(Error::GenerationExhausted);
     }
     check_generation(key_generation)?;
-    let mut seed_s = Zeroizing::new([0u8; SEED_LEN]);
-    rng.fill(seed_s.as_mut_slice());
-    let mut seed_x = Zeroizing::new([0u8; SEED_LEN]);
-    rng.fill(seed_x.as_mut_slice());
-    let mut pt = Zeroizing::new([0u8; SEEDS_LEN]);
-    let (head, tail) = pt.split_at_mut(SEED_LEN);
-    head.copy_from_slice(seed_s.as_slice());
-    tail.copy_from_slice(seed_x.as_slice());
-    let keys = UserKeys::from_seeds(seed_s, seed_x);
+    let mut keys = UserKeys::zeroed();
+    {
+        let [s, x] = &mut **keys.seeds;
+        rng.fill(s);
+        rng.fill(x);
+    }
     let aad = wrap_aad(vault, key_generation)?;
-    let wrap = aead_seal(rng, vault.vault_key().expose(), &aad, pt.as_slice())?;
+    let wrap = aead_seal(
+        rng,
+        vault.vault_key().expose(),
+        &aad,
+        keys.seeds.as_flattened(),
+    )?;
     let keys_wrap: [u8; KEYS_WRAP_LEN] =
         wrap.as_slice().try_into().map_err(|_| Error::Unsupported)?;
     let public = keys.public(vault.context().account_id, key_generation)?;
@@ -293,27 +323,44 @@ pub fn verify_user_keys_public(public: &UserKeysPublic) -> Result<(), Error> {
     ed25519_verify(&public.sign_public, &msg, &public.self_sig)
 }
 
-/// Opens the account's own keys, fail closed: `keys_wrap` must open under VK
-/// with the AAD of this vault, its epoch and the stored generation; both
-/// public keys made from the seeds must equal the stored ones; and the
-/// self-signature must verify. Anything else is `decrypt`, so a server
-/// cannot change a user's own keys or her own sharing code unnoticed.
+/// Opens the account's own keys, fail closed.
 ///
-/// This does not check the device's pin; see [`own_keys_action`].
+/// * A generation outside 1 ..= 2^32 - 1 is `malformed_user_keys`.
+/// * The device's pin is checked first ([`own_keys_action`] with the keys
+///   shown): only keys it says to open are opened. A lower generation than
+///   the pin, or other keys at the pinned generation, is `user_keys_older`,
+///   also after a newer accepted restore epoch, where the device rotates
+///   forward instead and never uses the keys the server shows. `pin` is
+///   `None` only on a device that has no pin yet.
+/// * Then `keys_wrap` must open under VK with the AAD of this vault, its
+///   epoch and the stored generation; both public keys made from the seeds
+///   must equal the stored ones; and the self-signature must verify.
+///   Anything else is `decrypt`, so a server cannot change a user's own keys
+///   or her own sharing code unnoticed.
 ///
 /// Spec: Fase 1 § 4.5 ("Opening them").
-pub fn open_user_keys(vault: &UnlockedVault, sealed: &SealedUserKeys) -> Result<UserKeys, Error> {
+pub fn open_user_keys(
+    vault: &UnlockedVault,
+    sealed: &SealedUserKeys,
+    pin: Option<&OwnKeysPin>,
+    restore_epoch: u64,
+) -> Result<UserKeys, Error> {
     let public = &sealed.public;
     check_generation(public.key_generation)?;
+    if own_keys_action(pin, Some(public), restore_epoch)? != OwnKeysAction::Open {
+        return Err(Error::UserKeysOlder);
+    }
     let ctx = vault.context();
     if public.account_id != ctx.account_id || sealed.vk_epoch != ctx.vk_epoch {
         return Err(Error::Decrypt);
     }
     let aad = wrap_aad(vault, public.key_generation)?;
     let pt = aead_open(vault.vault_key().expose(), &aad, &sealed.keys_wrap)?;
-    let (s, x) = pt.split_first_chunk::<SEED_LEN>().ok_or(Error::Decrypt)?;
-    let x: &[u8; SEED_LEN] = x.try_into().map_err(|_| Error::Decrypt)?;
-    let keys = UserKeys::from_seeds(Zeroizing::new(*s), Zeroizing::new(*x));
+    if pt.len() != SEEDS_LEN {
+        return Err(Error::Decrypt);
+    }
+    let mut keys = UserKeys::zeroed();
+    keys.seeds.as_flattened_mut().copy_from_slice(&pt);
     if keys.sign_public() != public.sign_public || keys.seal_public() != public.seal_public {
         return Err(Error::Decrypt);
     }

@@ -23,6 +23,7 @@ share the single code `decrypt`, with no cause.
 | `input_secret_key_mismatch` | The secret key given to an account flow is not the one in the OPAQUE input, or only one of them has a secret key. |
 | `input_all_zero` | A PRF output, a `KEK_dev_pin` or a `K_exp` that was handed to the core is all zero bytes: a broken or wiped buffer, not a key. |
 | `input_last_method` | A request would remove the last `password` or the last `recovery` method of the vault. |
+| `input_other_account` | Two values that must name the same account name different ones: the device's pin of a contact passed with the keys shown for another account. |
 | `malformed_envelope` | Item or manifest envelope is malformed. |
 | `malformed_cbor` | CBOR is malformed: syntax error, truncated input, bad UTF-8 or a reserved byte. |
 | `malformed_cbor_duplicate_key` | A CBOR map has the same key twice. |

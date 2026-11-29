@@ -61,7 +61,8 @@ url = { version = "=2.5.9", default-features = false, features = ["std"] }
 # DHKEM(X25519, HKDF-SHA256), HKDF-SHA256 and ChaCha20Poly1305. 0.15.1 is the
 # newest release past the 7-day cooldown and sits on the RustCrypto generation
 # the core already uses (aead 0.6, chacha20poly1305 0.11, hkdf 0.13, sha2 0.11,
-# curve25519-dalek 5); it adds only itself and x25519-dalek. Default features
+# curve25519-dalek 5); it adds only itself and x25519-dalek 3.0.0 (published
+# 2026-07-06, also past the cooldown). Default features
 # are off: no getrandom (randomness comes from `SecureRng`), no ML-KEM or
 # X-Wing, no AES-GCM, no NIST curves.
 hpke = { version = "=0.15.1", default-features = false, features = ["alloc", "x25519", "chacha"] }

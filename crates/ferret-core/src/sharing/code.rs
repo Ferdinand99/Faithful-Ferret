@@ -14,7 +14,8 @@
 //! the bias of the modulus is below 2^-23; the code has about 99.7 bits.
 //!
 //! The TLV here has fixed lengths only, so it is written without the
-//! fallible builder; the tests compare it with the builder's bytes.
+//! fallible builder; the tests compare it with TLV bytes written out by hand
+//! with literal tag numbers.
 
 use crate::sharing::user_keys::UserKeysPublic;
 use crate::tlv::{SUITE, tag};
@@ -44,7 +45,7 @@ fn fixed_field<const N: usize>(out: &mut Vec<u8>, field_tag: u8, value: &[u8; N]
 }
 
 /// `fp` of the account and the two keys.
-pub(crate) fn fingerprint_of(
+fn fingerprint_of(
     account_id: &[u8; 16],
     sign_public: &[u8; 32],
     seal_public: &[u8; 32],
@@ -60,7 +61,7 @@ pub(crate) fn fingerprint_of(
 
 /// The six groups of a fingerprint, each with five digits and leading
 /// zeros, joined by single spaces.
-pub(crate) fn code_of(fp: &[u8; 32]) -> String {
+fn code_of(fp: &[u8; 32]) -> String {
     let mut out = String::with_capacity(36);
     let (chunks, _) = fp.as_chunks::<GROUP_BYTES>();
     for (i, chunk) in chunks.iter().take(CODE_GROUPS).enumerate() {

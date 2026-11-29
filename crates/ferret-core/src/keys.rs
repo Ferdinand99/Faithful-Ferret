@@ -3,8 +3,9 @@
 //! recovery signing key.
 //!
 //! Spec: Fase 1 § 4.3 (KEK derivations), § 4.5 (derivations from VK and
-//! signature keys, with `K_contacts` and `K_record` of delivery 2) and § 7.4 (PIN KEK). Every derivation is HKDF-SHA256
-//! with a TLV salt (Fase 1 § 3.1) and a fixed `info`. Intermediate key bytes
+//! signature keys, with `K_contacts` and `K_record` of delivery 2) and
+//! § 7.4 (PIN KEK). Every derivation is HKDF-SHA256 with a TLV salt
+//! (Fase 1 § 3.1) and a fixed `info`. Intermediate key bytes
 //! live in [`Zeroizing`] buffers and are wiped on every path.
 
 use crate::error::{Error, InputError};
@@ -130,8 +131,8 @@ pub struct UnlockedVault {
 
 impl UnlockedVault {
     /// Derives `K_head`, `K_del`, `K_meta`, `(sk_a, pk_a)`, `K_contacts` and
-    /// `K_record` from `vk` for the epoch in `ctx`. Fails only if a TLV field cannot be encoded,
-    /// which cannot happen for 16-byte ids.
+    /// `K_record` from `vk` for the epoch in `ctx`. Fails only if a TLV field
+    /// cannot be encoded, which cannot happen for 16-byte ids.
     ///
     /// Spec: Fase 1 § 4.5.
     pub fn from_vault_key(ctx: VaultContext, vk: VaultKey) -> Result<Self, Error> {

@@ -296,8 +296,10 @@ impl ContactBook {
     /// What the book says about the keys the server shows for an account.
     ///
     /// `pin` is the device's own pin of that contact (its sharing record),
-    /// if it has one. The keys must verify ([`verify_user_keys_public`],
-    /// else `decrypt` or `malformed_user_keys`). A lower generation than
+    /// if it has one; a pin of another account is `input_other_account`
+    /// (the caller looked up the wrong pin). The keys must verify
+    /// ([`verify_user_keys_public`], else `decrypt` or
+    /// `malformed_user_keys`). A lower generation than
     /// the pin, or other keys at the pinned generation, is
     /// `contact_key_older` whatever the book says; so is a lower generation
     /// than the book's. Otherwise: the book's keys and generation are
@@ -313,11 +315,13 @@ impl ContactBook {
     ) -> Result<ContactState, Error> {
         verify_user_keys_public(public)?;
         let shown = public.pinned();
-        if let Some(pin) = pin
-            && pin.account_id == shown.account_id
-            && pin.refuses(&shown)
-        {
-            return Err(Error::ContactKeyOlder);
+        if let Some(pin) = pin {
+            if pin.account_id != shown.account_id {
+                return Err(Error::InvalidInput(InputError::OtherAccount));
+            }
+            if pin.refuses(&shown) {
+                return Err(Error::ContactKeyOlder);
+            }
         }
         let Some(contact) = self.get(&shown.account_id) else {
             return Ok(ContactState::Unknown);
@@ -512,10 +516,23 @@ impl ContactBook {
         }
     }
 
-    /// Takes the floors of another copy of the book (the one the server
-    /// holds, after a `409`): the higher `floors_epoch` wins as a whole; in
-    /// the same epoch each item keeps the higher floor. The contacts are not
-    /// merged: the caller applies its own change again to the current book.
+    /// Takes the floors of another copy of the book into this one.
+    ///
+    /// **Direction.** After a `409` on the upload, `self` is the current book
+    /// the client has just opened from the server (the base it applies its
+    /// change to again and seals at `current_rev + 1`), and `other` is the
+    /// device's own copy that the server refused. The contacts are not
+    /// merged: the caller applies its own contact change to `self` again.
+    ///
+    /// * The higher `floors_epoch` wins as a whole: the floors of a lower
+    ///   epoch are dropped, never taken per item by maximum.
+    /// * In the same epoch each item keeps the higher floor; a sharer or an
+    ///   item that only `other` has is added after the ones of `self`, and a
+    ///   sharer's unknown keys that only `other` has are kept.
+    ///
+    /// The result can break the limits (more than 1 000 floors, or CBOR that
+    /// no longer fits); [`seal_contacts`] then refuses it with
+    /// `contacts_full`.
     ///
     /// Spec: Fase 1 § 4.5 ("Merging across epochs").
     pub fn merge_floors(&mut self, other: &ContactBook) {
@@ -535,6 +552,11 @@ impl ContactBook {
                         match ours.items.iter_mut().find(|(known, _)| known == id) {
                             Some(slot) => slot.1 = slot.1.max(*rev),
                             None => ours.items.push((*id, *rev)),
+                        }
+                    }
+                    for (key, value) in &theirs.extra {
+                        if !ours.extra.iter().any(|(k, _)| k == key) {
+                            ours.extra.push((key.clone(), value.clone()));
                         }
                     }
                 }

@@ -17,9 +17,9 @@ use crate::groups::{generator, invalid_case, pattern, valid_case};
 use crate::{Error, render};
 use ferret_core::cbor::{self, Value as Cbor};
 use ferret_core::sharing::{
-    ContactBook, SealedUserKeys, SharingRecord, UserKeysPublic, new_user_keys, open_contacts,
-    open_sharing_record, open_user_keys, seal_contacts, seal_sharing_record, sharing_code,
-    user_key_fingerprint,
+    ContactBook, OwnKeysPin, SealedUserKeys, SharingRecord, UserKeysPublic, new_user_keys,
+    open_contacts, open_sharing_record, open_user_keys, seal_contacts, seal_sharing_record,
+    sharing_code, user_key_fingerprint,
 };
 use ferret_core::testing::keys::derived_keys;
 use ferret_core::testing::prim::{aead_seal, ed25519_public_key, ed25519_verify, hkdf_sha256};
@@ -60,6 +60,9 @@ fn native(mut case: Case) -> Case {
 fn draws(case: &mut Case, draws: &[&[u8]]) {
     case.rng = draws.iter().map(|d| hex_encode(d)).collect();
 }
+
+/// The entries of a CBOR map, as the edits of the record vectors take them.
+type Entries = Vec<(String, Cbor)>;
 
 /// A vault context and its key, as the vectors give them.
 #[derive(Clone, Copy)]
@@ -195,6 +198,25 @@ fn user_keys_seal(
     }
     let msg = self_sig_message(&ctx.account, generation, &sealed.public.seal_public)?;
     ed25519_verify(&sealed.public.sign_public, &msg, &sealed.public.self_sig)?;
+    // keys_wrap = AEAD(VK, nonce, seed_s ‖ seed_x) with the AAD of the
+    // design, written out with literal tags.
+    let aad = cat(&[
+        t(0x01, b"ferret/v1/user-keys/wrap")?,
+        t(0x03, &[1])?,
+        t(0x10, &ctx.account)?,
+        t(0x11, &ctx.vault)?,
+        t(0x20, &ctx.epoch.to_be_bytes())?,
+        t(0x24, &generation.to_be_bytes())?,
+    ]);
+    let by_hand = aead_seal(
+        &mut ReplayRng::new(vec![nonce.clone()]),
+        &ctx.vk,
+        &aad,
+        &cat(&[seed_s.clone(), seed_x.clone()]),
+    )?;
+    if by_hand != sealed.keys_wrap.to_vec() {
+        return Err("keys_wrap differs from the design".into());
+    }
     let mut input = ctx.input();
     input["key_generation"] = json!(generation.to_string());
     let mut case = native(valid_case(
@@ -231,8 +253,31 @@ fn open_case(
     ctx: &Ctx,
     s: &SealedUserKeys,
 ) -> Result<(), Error> {
-    let input = open_input(ctx, s);
-    let case = match open_user_keys(&ctx.unlocked()?, s) {
+    open_case_pinned(cases, id, title, ctx, s, None, 0)
+}
+
+/// An open with the device's own-key pin and its accepted restore epoch.
+fn open_case_pinned(
+    cases: &mut Vec<Case>,
+    id: &str,
+    title: &str,
+    ctx: &Ctx,
+    s: &SealedUserKeys,
+    pin: Option<&OwnKeysPin>,
+    restore_epoch: u64,
+) -> Result<(), Error> {
+    let mut input = open_input(ctx, s);
+    if let Some(pin) = pin {
+        input["pin"] = json!({
+            "account_id": h(pin.keys.account_id.as_bytes()),
+            "key_generation": pin.keys.key_generation.to_string(),
+            "sign_public": h(&pin.keys.sign_public),
+            "seal_public": h(&pin.keys.seal_public),
+            "restore_epoch": pin.restore_epoch.to_string(),
+        });
+        input["restore_epoch"] = json!(restore_epoch.to_string());
+    }
+    let case = match open_user_keys(&ctx.unlocked()?, s, pin, restore_epoch) {
         Ok(keys) => valid_case(
             id,
             title,
@@ -538,6 +583,51 @@ pub(crate) fn sharing_keys() -> Result<Vec<u8>, Error> {
             x,
         )?;
     }
+    // The device's pin is checked before anything is opened.
+    let pin_first = OwnKeysPin {
+        keys: first.sealed.public.pinned(),
+        restore_epoch: 1_764_000_000,
+    };
+    let pin_second = OwnKeysPin {
+        keys: second.sealed.public.pinned(),
+        restore_epoch: 1_764_000_000,
+    };
+    open_case_pinned(
+        &mut cases,
+        "sharing_keys/user_keys_open/valid/004",
+        "the pinned keys, in the pin's restore epoch",
+        &base,
+        &first.sealed,
+        Some(&pin_first),
+        1_764_000_000,
+    )?;
+    open_case_pinned(
+        &mut cases,
+        "sharing_keys/user_keys_open/valid/005",
+        "a higher generation than the pin (another device rotated)",
+        &base,
+        &second.sealed,
+        Some(&pin_first),
+        1_764_000_000,
+    )?;
+    open_case_pinned(
+        &mut cases,
+        "sharing_keys/user_keys_open/invalid/pin_lower",
+        "generation 1 shown to a device that pinned generation 2",
+        &base,
+        &first.sealed,
+        Some(&pin_second),
+        1_764_000_000,
+    )?;
+    open_case_pinned(
+        &mut cases,
+        "sharing_keys/user_keys_open/invalid/pin_newer_epoch",
+        "the same after a newer accepted restore epoch: never opened, the device rotates forward",
+        &base,
+        &first.sealed,
+        Some(&pin_second),
+        1_764_000_001,
+    )?;
 
     // verify_user_keys_public.
     let verify = |id: &str, title: &str, p: &UserKeysPublic, cases: &mut Vec<Case>| {
@@ -885,6 +975,25 @@ pub(crate) fn sharing_keys() -> Result<Vec<u8>, Error> {
         &seal_raw(&twice, 3, 0x06)?,
         &mut cases,
     )?;
+    let item_twice = {
+        let mut m = cbor::decode(&book)?.into_map().map_err(|_| "not a map")?;
+        if let Some((_, Cbor::Array(groups))) = m.iter_mut().find(|(k, _)| k == "floors")
+            && let Some(Cbor::Map(group)) = groups.first_mut()
+            && let Some((_, Cbor::Array(list))) = group.iter_mut().find(|(k, _)| k == "f")
+        {
+            let first = list.first().cloned().ok_or("no floor")?;
+            list.push(first);
+        }
+        cbor::encode(&Cbor::Map(m))?
+    };
+    open_invalid(
+        "sharing_keys/contacts_open/invalid/item_twice",
+        "one item listed twice under a sharer",
+        &base,
+        3,
+        &seal_raw(&item_twice, 3, 0x0a)?,
+        &mut cases,
+    )?;
 
     // The sharing record.
     let k_record = base.vk_derive(b"ferret/v1/sharing-record")?;
@@ -971,6 +1080,106 @@ pub(crate) fn sharing_keys() -> Result<Vec<u8>, Error> {
         let mut input = ctx.input();
         input["blob"] = h(&blob);
         let code = match open_sharing_record(&ctx.unlocked()?, &blob) {
+            Ok(_) => return Err(format!("{id} opened").into()),
+            Err(e) => e.code(),
+        };
+        cases.push(native(invalid_case(
+            id,
+            title,
+            "sharing.record.open",
+            vec![],
+            input,
+            code,
+        )));
+    }
+
+    // Authentic records whose CBOR this version does not read.
+    let record_raw = |cbor: &[u8], nonce: u8| -> Result<Vec<u8>, Error> {
+        Ok(aead_seal(
+            &mut ReplayRng::new(vec![pattern(nonce, 24)]),
+            &k_record,
+            &blob_aad(b"ferret/v1/sharing-record", &base, None)?,
+            &pad_small(cbor)?,
+        )?)
+    };
+    let edited = |f: &dyn Fn(&mut Entries)| -> Result<Vec<u8>, Error> {
+        let mut m = cbor::decode(&record)?.into_map().map_err(|_| "not a map")?;
+        f(&mut m);
+        Ok(cbor::encode(&Cbor::Map(m))?)
+    };
+    let unknown_inner = edited(&|m| {
+        if let Some((_, Cbor::Map(book))) = m.iter_mut().find(|(k, _)| k == "book") {
+            book.push(("z".into(), Cbor::uint(1)));
+        }
+    })?;
+    let item_twice = edited(&|m| {
+        if let Some((_, Cbor::Array(items))) = m.iter_mut().find(|(k, _)| k == "items")
+            && let Some(first) = items.first().cloned()
+        {
+            items.push(first);
+        }
+    })?;
+    let short_item = edited(&|m| {
+        if let Some((_, Cbor::Array(items))) = m.iter_mut().find(|(k, _)| k == "items") {
+            *items = vec![Cbor::Bytes(vec![0x11; 55])];
+        }
+    })?;
+    let pin_twice = edited(&|m| {
+        if let Some((_, Cbor::Array(pins))) = m.iter_mut().find(|(k, _)| k == "pins")
+            && let Some(first) = pins.first().cloned()
+        {
+            pins.push(first);
+        }
+    })?;
+    let missing_items = edited(&|m| m.retain(|(k, _)| k != "items"))?;
+    let mut truncated = record.clone();
+    truncated.pop();
+    let schema2 = cbor::encode(&Cbor::Map(vec![("schema".into(), Cbor::uint(2))]))?;
+    for (id, title, blob) in [
+        (
+            "sharing_keys/record_open/invalid/unknown_inner_key",
+            "an unknown key inside the closed map book",
+            record_raw(&unknown_inner, 0x0b)?,
+        ),
+        (
+            "sharing_keys/record_open/invalid/item_twice",
+            "one item listed twice",
+            record_raw(&item_twice, 0x0c)?,
+        ),
+        (
+            "sharing_keys/record_open/invalid/short_item",
+            "an items entry of 55 bytes",
+            record_raw(&short_item, 0x0d)?,
+        ),
+        (
+            "sharing_keys/record_open/invalid/pin_twice",
+            "one account pinned twice",
+            record_raw(&pin_twice, 0x0e)?,
+        ),
+        (
+            "sharing_keys/record_open/invalid/missing_items",
+            "no items list",
+            record_raw(&missing_items, 0x0f)?,
+        ),
+        (
+            "sharing_keys/record_open/invalid/truncated",
+            "CBOR cut short by one byte",
+            record_raw(&truncated, 0x10)?,
+        ),
+        (
+            "sharing_keys/record_open/invalid/schema",
+            "schema 2 is not read",
+            record_raw(&schema2, 0x12)?,
+        ),
+        (
+            "sharing_keys/record_open/invalid/too_large",
+            "longer than a sealed padded body (61 481 bytes)",
+            vec![0; 61_481],
+        ),
+    ] {
+        let mut input = base.input();
+        input["blob"] = h(&blob);
+        let code = match open_sharing_record(&v, &blob) {
             Ok(_) => return Err(format!("{id} opened").into()),
             Err(e) => e.code(),
         };

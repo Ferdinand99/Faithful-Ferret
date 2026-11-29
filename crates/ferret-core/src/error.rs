@@ -32,6 +32,9 @@ pub enum InputError {
     /// A request would remove the last `password` or the last `recovery`
     /// method of the vault (Fase 1 § 4.3: at least one of each must stay).
     LastMethod,
+    /// Two values that must name the same account name different ones (for
+    /// example the device's pin of a contact and the keys shown for her).
+    OtherAccount,
 }
 
 /// Why a list of folder names was refused (Fase 1 § 5.2 and Appendix B, the
@@ -309,6 +312,7 @@ impl Error {
         Error::InvalidInput(InputError::SecretKeyMismatch),
         Error::InvalidInput(InputError::AllZero),
         Error::InvalidInput(InputError::LastMethod),
+        Error::InvalidInput(InputError::OtherAccount),
         Error::Malformed(MalformedKind::Envelope),
         Error::Malformed(MalformedKind::Cbor),
         Error::Malformed(MalformedKind::CborDuplicateKey),
@@ -402,6 +406,7 @@ impl Error {
                 InputError::SecretKeyMismatch => "input_secret_key_mismatch",
                 InputError::AllZero => "input_all_zero",
                 InputError::LastMethod => "input_last_method",
+                InputError::OtherAccount => "input_other_account",
             },
             Error::Malformed(kind) => match kind {
                 MalformedKind::Envelope => "malformed_envelope",

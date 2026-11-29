@@ -43,8 +43,8 @@ use crate::keys::UnlockedVault;
 use crate::prim::aead::{OVERHEAD, aead_open, aead_seal};
 use crate::rng::SecureRng;
 use crate::sharing::user_keys::{
-    OwnKeysAction, OwnKeysPin, PinnedKeys, UserKeysPublic, check_generation, own_keys_action,
-    verify_user_keys_public,
+    OwnKeysAction, OwnKeysPin, PinnedKeys, SealedUserKeys, UserKeys, UserKeysPublic,
+    check_generation, open_user_keys, own_keys_action, verify_user_keys_public,
 };
 use crate::tlv::{SUITE, Tlv, tag};
 use zeroize::Zeroizing;
@@ -81,21 +81,27 @@ pub struct RecordItem {
 }
 
 /// The sharing record of one device (account and vault).
+///
+/// The fields are private: the methods are the only way to change them, so
+/// the rules hold whatever the caller does. The own-key pin and the contact
+/// pins never go down (only a new comparison of all 30 digits replaces a
+/// contact pin), the book floor and the items only rise (an item is replaced
+/// lower only through [`SharingRecord::replace_item_after_restore`]).
 #[derive(Clone, PartialEq, Eq)]
 pub struct SharingRecord {
     /// The floor of the contact book.
-    pub book_floor: Option<BookFloor>,
+    book_floor: Option<BookFloor>,
     /// The pin of the account's own keys.
-    pub own_keys: Option<OwnKeysPin>,
+    own_keys: Option<OwnKeysPin>,
     /// The items this device has shared or seen in the outgoing list.
-    pub items: Vec<RecordItem>,
+    items: Vec<RecordItem>,
     /// The pin of each contact.
-    pub contact_pins: Vec<PinnedKeys>,
-    /// The contacts confirmed on this device.
-    pub confirmed_here: Vec<PinnedKeys>,
+    contact_pins: Vec<PinnedKeys>,
+    /// The contacts (account and keys) confirmed on this device.
+    confirmed_here: Vec<PinnedKeys>,
     /// Top-level keys this version does not know, in the order they were
     /// read.
-    pub extra: Vec<(String, Value)>,
+    extra: Vec<(String, Value)>,
 }
 
 // The record names contacts and items: `Debug` shows the shape only.
@@ -128,6 +134,26 @@ impl SharingRecord {
         }
     }
 
+    /// The floor of the contact book.
+    pub fn book_floor(&self) -> Option<BookFloor> {
+        self.book_floor
+    }
+
+    /// The pin of the account's own keys.
+    pub fn own_keys(&self) -> Option<&OwnKeysPin> {
+        self.own_keys.as_ref()
+    }
+
+    /// The items this device has shared or seen in the outgoing list.
+    pub fn items(&self) -> &[RecordItem] {
+        &self.items
+    }
+
+    /// The pin of each contact.
+    pub fn contact_pins(&self) -> &[PinnedKeys] {
+        &self.contact_pins
+    }
+
     /// [`own_keys_action`] with this record's pin.
     pub fn own_keys_action(
         &self,
@@ -137,11 +163,25 @@ impl SharingRecord {
         own_keys_action(self.own_keys.as_ref(), shown, restore_epoch)
     }
 
+    /// [`open_user_keys`] with this record's pin.
+    pub fn open_own_keys(
+        &self,
+        vault: &UnlockedVault,
+        sealed: &SealedUserKeys,
+        restore_epoch: u64,
+    ) -> Result<UserKeys, Error> {
+        open_user_keys(vault, sealed, self.own_keys.as_ref(), restore_epoch)
+    }
+
     /// Pins the account's own keys, once the server has taken an upload of
-    /// them or they were opened and checked. The keys must verify. Inside
-    /// the restore epoch of the current pin (or an older one) a lower
-    /// generation, or other keys at the pinned generation, is
-    /// `user_keys_older` and the pin stays.
+    /// them or they were opened and checked. The keys must verify.
+    ///
+    /// The pin never goes down, in any restore epoch: a lower generation, or
+    /// other keys at the pinned generation, is `user_keys_older` and the pin
+    /// stays. After a restore the device rotates forward to a generation
+    /// above its pin, and a device that lost a rotation race pins the
+    /// winner's keys, which are higher too; neither path lowers it. The same
+    /// keys again move the pin to the newer restore epoch.
     ///
     /// Spec: Fase 1 § 4.5 ("Opening them").
     pub fn pin_own_keys(
@@ -153,7 +193,7 @@ impl SharingRecord {
         let keys = public.pinned();
         let mut epoch = restore_epoch;
         if let Some(pin) = &self.own_keys {
-            if restore_epoch <= pin.restore_epoch && pin.keys.refuses(&keys) {
+            if pin.keys.refuses(&keys) {
                 return Err(Error::UserKeysOlder);
             }
             epoch = epoch.max(pin.restore_epoch);
@@ -189,15 +229,19 @@ impl SharingRecord {
     /// Records a confirmation on this device after a comparison of all 30
     /// digits: the pin becomes exactly these keys, also when they are of a
     /// lower generation (an account that a legitimate restore took back),
-    /// and the contact counts as confirmed here.
+    /// and these keys count as confirmed here.
     pub fn confirm_contact(&mut self, keys: PinnedKeys) {
         upsert(&mut self.contact_pins, keys);
         upsert(&mut self.confirmed_here, keys);
     }
 
-    /// Whether the contact was confirmed on this device.
-    pub fn confirmed_here(&self, account: &AccountId) -> bool {
-        self.confirmed_here.iter().any(|k| k.account_id == *account)
+    /// Whether exactly these keys (account, generation, `pk_s` and `pk_x`)
+    /// were confirmed on this device. Keys confirmed only elsewhere, such as
+    /// a rotation that the web vault confirmed, are not: the extension lists
+    /// such a contact as "confirmed elsewhere: compare again here"
+    /// (Fase 1 § 4.5, § 2.4).
+    pub fn confirmed_here(&self, keys: &PinnedKeys) -> bool {
+        self.confirmed_here.iter().any(|k| k == keys)
     }
 
     /// Checks the `rev` of a contact book the server shows against the
@@ -235,6 +279,22 @@ impl SharingRecord {
         match self.items.iter_mut().find(|i| i.item_id == item_id) {
             Some(slot) if rev > slot.rev => *slot = entry,
             Some(_) => {}
+            None => self.items.push(entry),
+        }
+    }
+
+    /// Replaces the entry of an item whatever its revision. Only for the
+    /// re-key after a restore the user accepts (Fase 1 § 4.5: the
+    /// `ik_commit` is never lowered, except after such a restore), when the
+    /// restored item may be at a lower revision than the record holds.
+    pub fn replace_item_after_restore(&mut self, item_id: ItemId, rev: u64, ik_commit: [u8; 32]) {
+        let entry = RecordItem {
+            item_id,
+            rev,
+            ik_commit,
+        };
+        match self.items.iter_mut().find(|i| i.item_id == item_id) {
+            Some(slot) => *slot = entry,
             None => self.items.push(entry),
         }
     }

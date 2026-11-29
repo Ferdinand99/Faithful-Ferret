@@ -82,6 +82,15 @@ ops['sharing.user_keys.open'] = ({ input }) => {
   const v = vaultFields(input);
   const p = publicOf(input.public);
   checkGeneration(p.gen);
+  // The device's own-key pin (section 4.5, "Opening them"): only keys at or above the pinned
+  // generation, and the pinned keys themselves at that generation, are ever opened. Lower or
+  // other keys are refused inside the pin's restore epoch, and after a newer one the device
+  // rotates forward instead; neither opens them.
+  if (input.pin) {
+    const pinGen = BigInt(input.pin.key_generation);
+    const same = input.pin.sign_public === input.public.sign_public && input.pin.seal_public === input.public.seal_public;
+    if (p.gen < pinGen || (p.gen === pinGen && !same)) fail('user_keys_older');
+  }
   if (hex(p.accountId) !== hex(v.accountId) || BigInt(input.sealed_vk_epoch) !== v.vkEpoch) fail('decrypt');
   const seeds = aeadOpen(v.vk, unhex(input.keys_wrap), wrapAad(v, p.gen));
   if (seeds.length !== 64) fail('decrypt');

@@ -58,6 +58,15 @@ fn secret_types_are_not_clone_or_debug() {
         ExportContentKey,
         ExportWrapKey,
     );
+    // The user keys of sharing hold seeds: no copies and no comparison. Their
+    // `Debug` is a fixed `[redacted]` (tests/sharing.rs checks it).
+    assert_not_impl_any!(
+        ferret_core::sharing::UserKeys: Clone,
+        Copy,
+        PartialEq,
+        Eq,
+        core::hash::Hash
+    );
 }
 
 /// Drops a heap value in place (without freeing the allocation, so the
