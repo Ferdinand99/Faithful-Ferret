@@ -458,3 +458,35 @@ test("the_vector_ops_of_sharing_match_the_core", () => {
     assert.ok(file.cases.some((c) => c.status === "invalid"), name);
   }
 });
+
+test("no_book_is_refused_below_the_records_book_floor", () => {
+  // A fresh device with no floor takes "no book" (a 404) as the empty book.
+  const alice = withKeys(newAccount("sharing-404"));
+  const bob = withKeys(otherAccount("sharing-404-bob", 0x30));
+  const book = confirm(alice, bob, "bob@example.test");
+  assert.equal(book.rev, 1);
+  // With a floor in this restore epoch, a server that hides the book cannot
+  // drop it, its contacts and its floors.
+  assert.equal(code(() => alice.vault.contacts_open(0, null)), "contacts_older");
+  assert.equal(alice.vault.contacts_list().length, 1, "the book stays as it was");
+  // The same on a device that only has the stored record.
+  const other = signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
+  other.sharing_record_open(alice.vault.sharing_record_seal(), 0);
+  assert.equal(code(() => other.contacts_open(0, null)), "contacts_older");
+  // After a newer accepted restore epoch the floor no longer holds.
+  alice.vault.sharing_record_open(alice.vault.sharing_record_seal(), 1);
+  assert.deepEqual(alice.vault.contacts_open(0, null), { rev: 0, count: 0 });
+});
+
+test("a_re_key_that_keeps_a_share_needs_the_book_and_a_stop_does_not", () => {
+  const { vault } = newAccount("sharing-rekey-book");
+  vault.sharing_record_open(null, 0);
+  const up = vault.user_keys_new(null);
+  vault.user_keys_commit();
+  // The upload is signed with the operation the server checks (user-keys.put).
+  assert.equal(vault.auth_sign("user-keys.put", fill(32, 4), enc.encode(JSON.stringify({ key_generation: up.key_generation }))).length, 64);
+  const item = aliceItem({ vault });
+  const keep = [{ share_id: fill(16, 0x91), recipient: publicOf(vault, up) }];
+  assert.equal(code(() => vault.rekey_item(item.handle, keep, false)), "invalid_state");
+  assert.equal(vault.rekey_item(item.handle, [], false).item.rev, 2);
+});

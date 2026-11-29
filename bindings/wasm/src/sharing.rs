@@ -70,6 +70,16 @@ pub(crate) struct HeldKeys {
     sealed: SealedUserKeys,
 }
 
+impl HeldKeys {
+    /// The keys with their public part, as the sharer's calls take them.
+    fn sharer(&self) -> SharerKeys<'_> {
+        SharerKeys {
+            keys: &self.keys,
+            public: &self.sealed.public,
+        }
+    }
+}
+
 /// A contact shown for a comparison, waiting for `contact_confirm`.
 struct Candidate {
     public: UserKeysPublic,
@@ -687,8 +697,10 @@ impl Vault {
 
     /// Opens the contact book the server holds at `rev` (`blob`), or starts
     /// an empty one at revision 0 (`null`: no book yet). A book below the
-    /// record's floor in the same restore epoch is `contacts_older`; one that
-    /// does not open is `decrypt`. The record notes the book and the keys of
+    /// record's floor in the same restore epoch is `contacts_older`, and so
+    /// is "no book" (a `404`) on a device whose record holds a floor in that
+    /// epoch: a server cannot drop the book, its contacts and its floors by
+    /// hiding it. One that does not open is `decrypt`. The record notes the book and the keys of
     /// its contacts (a contact older than the device's pin stays refused).
     /// Anything kept aside is dropped. Returns `{ rev, count }`.
     pub fn contacts_open(&mut self, rev: f64, blob: Option<Vec<u8>>) -> Result<JsValue, JsValue> {
@@ -698,7 +710,10 @@ impl Vault {
             let epoch = inner.sharing.restore_epoch;
             let mut record = inner.sharing.record_ref()?.clone();
             let book = match blob {
-                None if rev == 0 => ContactBook::empty(),
+                None if rev == 0 => {
+                    record.check_book(0, epoch)?;
+                    ContactBook::empty()
+                }
                 None => return Err(Fail::Input),
                 Some(blob) => {
                     record.check_book(rev, epoch)?;
@@ -757,7 +772,9 @@ impl Vault {
     /// compare, `"verified"`, `"changed"` or `"unknown"`, and the number to
     /// confirm with. Keys older than the book or the device's pin are
     /// `contact_key_older` (an attack: warn, never offer to confirm); keys
-    /// that do not verify are `decrypt`.
+    /// that do not verify are `decrypt`. At most 16 candidates wait at once:
+    /// the 17th drops every earlier one, whose `pending` numbers are then
+    /// `invalid_handle` (show the code again).
     pub fn contact_candidate(
         &mut self,
         public: JsValue,
@@ -932,14 +949,7 @@ impl Vault {
                 &recipient,
                 share_id,
             )?;
-            let signed = sign_shared_row(
-                &inner.vault,
-                &SharerKeys {
-                    keys: &held.keys,
-                    public: &held.sealed.public,
-                },
-                &row,
-            )?;
+            let signed = sign_shared_row(&inner.vault, &held.sharer(), &row)?;
             let out = to_js(&ShareOutDto {
                 share_id: *grant.share_id.as_bytes(),
                 item_id: *row.item_id.as_bytes(),
@@ -984,14 +994,7 @@ impl Vault {
                 .item(&row.item_id)
                 .map(|(_, c)| c)
                 .or(given);
-            let signed = sign_shared_row(
-                &inner.vault,
-                &SharerKeys {
-                    keys: &held.keys,
-                    public: &held.sealed.public,
-                },
-                &row,
-            )?;
+            let signed = sign_shared_row(&inner.vault, &held.sharer(), &row)?;
             if expected.is_some_and(|e| e != signed.ik_commit) {
                 return Err(Error::SharedRowInvalid.into());
             }
@@ -1023,6 +1026,8 @@ impl Vault {
     /// confirmed gets a new grant; any other is in `ended` (her share ends
     /// too: name her in the dialog). The open item holds the new row from
     /// then on.
+    /// Keeping a share needs the contact book open (`contacts_open`):
+    /// without it, a non-empty `remaining` is `invalid_state`.
     ///
     /// `after_restore` is `true` only for the re-key after a restore the
     /// user accepted, which may put the item below the revision the record
@@ -1051,15 +1056,18 @@ impl Vault {
             let row = own_row(inner.item(handle)?)?;
             let sharing = &inner.sharing;
             let held = sharing.held()?;
+            // A stop of every share never waits for the book; keeping a
+            // share needs the book its recipient is confirmed in.
             let empty = ContactBook::empty();
-            let book = sharing.book.as_ref().map_or(&empty, |b| &b.book);
+            let book = match (&sharing.book, remaining.is_empty()) {
+                (Some(b), _) => &b.book,
+                (None, true) => &empty,
+                (None, false) => return Err(Error::InvalidState.into()),
+            };
             let r = rekey_shared_item(
                 &mut OsRng,
                 &inner.vault,
-                &SharerKeys {
-                    keys: &held.keys,
-                    public: &held.sealed.public,
-                },
+                &held.sharer(),
                 book,
                 sharing.record_ref()?,
                 &row,
