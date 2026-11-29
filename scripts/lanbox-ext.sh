@@ -119,7 +119,9 @@
 # letters, digits and dashes, at most 63 characters; adds the label dev.run and
 # the name ferret-$DEV_RUN-<pid>), DEV_TITLE (adds the label dev.title) and
 # FERRET_EXT_STACK_SCRIPT (the script that starts the end-to-end stack, default
-# scripts/lanbox-ferret-test.sh).
+# scripts/lanbox-ferret-test.sh) and FERRET_STEP_TIMEOUT (seconds: the limit for the
+# whole run of one channel in the runner, passed to extension/test/firefox/run.sh; its
+# default there depends on the step).
 set -euo pipefail
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 
@@ -135,6 +137,14 @@ if [ "$cpus" -gt 8 ]; then
   echo "lanbox-ext.sh: FERRET_CPUS is capped at 8" >&2
   exit 2
 fi
+# A limit the caller gives goes into the runner's environment: whole seconds, and not 0 (which `timeout` reads as no limit).
+case "${FERRET_STEP_TIMEOUT:-}" in
+  "") ;;
+  0* | *[!0-9]*)
+    echo "lanbox-ext.sh: FERRET_STEP_TIMEOUT must be a whole number of seconds above 0" >&2
+    exit 2
+    ;;
+esac
 # shellcheck disable=SC2206
 docker_args=(${FERRET_DOCKER_ARGS:---context unraid})
 
@@ -576,6 +586,7 @@ make_run() {
     -e FERRET_MEASURE_SCENARIOS="$scenario_list"
     -e FERRET_MEASURE_MINUTES="$window_minutes"
     -e FERRET_MEASURE_POLL_MS="${FERRET_MEASURE_POLL_MS:-}"
+    -e FERRET_STEP_TIMEOUT="${FERRET_STEP_TIMEOUT:-}"
     --tmpfs /work:exec,size=2g
     --tmpfs /tmp:exec,size=2g
     --tmpfs /home/ferret:uid=10001,gid=10001,size=1g
