@@ -399,6 +399,8 @@ test("a_read_only_damaged_quarantined_blocked_conflicted_or_missing_item_is_not_
     [{ missingOnServer: true }, "missing", "not_editable"],
     // Reserved for sharing (F12): an item someone else shared with the user is never written from the popup.
     [{ shared: { by: "someone", verified: true }, readOnly: true }, "shared", "shared_read_only"],
+    // Shared and nothing else: only the share keeps it from being written (the gate's own rule, not `writable`).
+    [{ shared: { by: "someone", verified: true } }, "shared", "shared_read_only"],
   ]);
   for (const [flags, reason, code] of cases) {
     const w = await writerOver([stored(1, { flags, body: { notes: "Private" } })]);
@@ -859,6 +861,11 @@ test("undo_goes_through_the_one_gate_also_for_a_deleted_item", async () => {
   const shared = await writerOver([stored(1, { flags: { shared: { by: "someone", verified: true }, readOnly: true } })]);
   shared.trash.set(idOf(1), shared.live.get(idOf(1)));
   await assert.rejects(shared.writer.undo(idOf(1)), { code: "shared_read_only" });
+  // Shared and writable otherwise: the share alone refuses the Undo.
+  const sharedOnly = await writerOver([stored(1, { flags: { shared: { by: "someone", verified: true } } })]);
+  sharedOnly.trash.set(idOf(1), sharedOnly.live.get(idOf(1)));
+  await assert.rejects(sharedOnly.writer.undo(idOf(1)), { code: "shared_read_only" });
+  assert.deepEqual(writes(sharedOnly), []);
   const blocked = await writerOver([stored(1, { flags: { blocked: true } })]);
   await assert.rejects(blocked.writer.undo(idOf(1)), { code: "not_editable" });
   assert.deepEqual([...writes(shared), ...writes(blocked)], []);

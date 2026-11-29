@@ -725,6 +725,8 @@ const ALLOWED_FEATURE_DELETES = Object.freeze({
   "pages/providerSettings.mjs": ["passkeys.settings.never.remove", "passkeys.settings.never.remove"],
   // The edit form's "Move to trash" and its "Undo".
   "background/itemWrite.mjs": ["engine.remove", "engine.restoreFromTrash"],
+  // ... which the edit operations reach through the writer, never the engine.
+  "background/editFlow.mjs": ["itemWriter.remove"],
 });
 
 test("only_the_writers_call_engine_create_update_remove_or_restore", async () => {
