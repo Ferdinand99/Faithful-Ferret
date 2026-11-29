@@ -176,4 +176,27 @@ describe("edit_form", () => {
       }
     }
   });
+
+  test("untouched_fields_the_browser_rewrote_go_up_as_stored", async () => {
+    // Stored values a field cannot show as they are (CR LF notes, line breaks in the name, the user name and the address, a
+    // space after the e-mail): the browser rewrites them as it fills the fields, and a save the user changed nothing in must
+    // not send the rewritten values.
+    for (const channel of channels()) {
+      const session = await launch({ channel });
+      try {
+        await session.waitFor(() => session.addonInfo(TEST_ADDON_ID), 30_000, "the add-on");
+        await open(session, "rewritten");
+        const shown = await session.content(() =>
+          ["edit-name", "edit-email", "edit-username", "edit-url", "edit-notes"].map((role) => /** @type {HTMLInputElement} */ (document.querySelector(`[data-role="${role}"]`)).value),
+        );
+        assert.deepEqual(shown, ["Exampleline", "anna@example.com", "anna", "https://login.example.com", "a\nb\nc"], `${channel}: what the fields show`);
+        await session.click(await one(session, '[data-role="edit-save"]'));
+        await session.waitFor(async () => (await sent(session)).done === "saved", 10_000, "the save");
+        const { calls } = await sent(session);
+        assert.deepEqual(calls, [{ type: "item_save", keys: ["edit_id", "name", "type"], nameAsStored: true }], `${channel}: the name as stored, nothing else`);
+      } finally {
+        await session.quit();
+      }
+    }
+  });
 });

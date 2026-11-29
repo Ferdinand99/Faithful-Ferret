@@ -5,7 +5,9 @@
 // cancelled, deleted) goes to data-done.
 //
 // Scenarios: edit (a login with a password, a one-time code, a passkey and notes), plain (nothing stored but the name),
-// long (a long name, long notes and a passkey: the form scrolls), changed (Save answers `item_changed`).
+// long (a long name, long notes and a passkey: the form scrolls), changed (Save answers `item_changed`), rewritten (stored
+// values a field cannot show as they are: CR LF notes, line breaks in the name, user name and address, a space after the
+// e-mail; a save's record says whether the name went up as stored).
 import { el, mount } from "../../shared/dom.mjs";
 import { readOptions } from "../generatorView.mjs";
 import { createItemForm } from "../itemForm.mjs";
@@ -38,6 +40,7 @@ const SCENARIOS = {
     notes: Array.from({ length: 40 }, (_, i) => `Line ${i + 1} of the notes of this item.`).join("\n"),
   }),
   changed: login({}),
+  rewritten: login({ name: "Example\nline", email: "anna@example.com ", username: "an\rna", url: "https://login.example.com\n", notes: "a\r\nb\rc" }),
 };
 
 async function main() {
@@ -47,7 +50,7 @@ async function main() {
   if (params.get("theme") === "dark" || params.get("theme") === "light") document.documentElement.style.setProperty("color-scheme", /** @type {string} */ (params.get("theme")));
   const texts = await loadTexts();
   translateStatic(document, texts);
-  /** @type {{ calls: Array<{ type: string, keys: string[] }>, done: string }} */
+  /** @type {{ calls: Array<{ type: string, keys: string[], nameAsStored?: boolean }>, done: string }} */
   const probe = { calls: [], done: "" };
   // What the specs read, as JSON on the body (the page's own variables are not visible to a script that a driver runs).
   const publish = () => {
@@ -57,7 +60,7 @@ async function main() {
   publish();
   /** @param {string} type @param {Record<string, unknown>} body */
   const request = async (type, body) => {
-    probe.calls.push({ type, keys: Object.keys(body).sort() });
+    probe.calls.push({ type, keys: Object.keys(body).sort(), ...(type === "item_save" ? { nameAsStored: body.name === SCENARIOS[scenario].name } : {}) });
     publish();
     if (type === "item_save") return scenario === "changed" ? { ok: false, reason: "item_changed" } : { ok: true, pending: true };
     if (type === "item_delete") return { ok: true, undo_id: "u".repeat(32), pending: true, has_passkey: false };

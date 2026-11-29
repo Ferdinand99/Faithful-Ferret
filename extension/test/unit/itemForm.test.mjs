@@ -73,11 +73,37 @@ function background(answer) {
 }
 
 /**
- * A form on its own, with what it reported.
- * @param {{ start?: any, answer?: (type: string, body: any) => any, lang?: string, reopen?: boolean }} [o]
+ * Makes the stand-in document's fields rewrite a value as a browser does when it is put in (HTML value sanitisation): a
+ * text area turns CR LF and a lone CR into LF, a one-line field drops CR and LF, an e-mail field also trims spaces.
+ * @param {any} doc
  */
-async function formWorld({ start = OPENED, answer, lang = "en", reopen = true } = {}) {
+function sanitising(doc) {
+  const make = doc.createElement;
+  doc.createElement = (/** @type {string} */ tag) => {
+    const element = make(tag);
+    if (tag !== "input" && tag !== "textarea") return element;
+    let value = "";
+    Object.defineProperty(element, "value", {
+      get: () => value,
+      set: (/** @type {unknown} */ next) => {
+        const text = String(next);
+        if (tag === "textarea") value = text.replace(/\r\n?/g, "\n");
+        else if (element.getAttribute("type") === "email") value = text.replace(/[\r\n]/g, "").trim();
+        else value = text.replace(/[\r\n]/g, "");
+      },
+    });
+    return element;
+  };
+}
+
+/**
+ * A form on its own, with what it reported.
+ * @param {{ start?: any, answer?: (type: string, body: any) => any, lang?: string, reopen?: boolean, browserValues?: boolean }} [o]
+ *   `browserValues`: the fields rewrite what is put in them as a browser does
+ */
+async function formWorld({ start = OPENED, answer, lang = "en", reopen = true, browserValues = false } = {}) {
   const doc = useDocument();
+  if (browserValues) sanitising(doc);
   const p = await parts();
   const bg = background(answer);
   /** @type {any[]} */
@@ -350,6 +376,27 @@ test("the_form_is_wiped_on_save_cancel_and_lock", async () => {
   assert.match(popup, /window\.addEventListener\("pagehide", \(\) => teardown\?\.\(\)\)/);
 });
 
+test("a_field_the_browser_rewrote_goes_up_as_stored_when_it_was_not_touched", async () => {
+  // Imported values the fields cannot show as they are: CR LF notes, a name and a user name with a line break, an e-mail
+  // with a space at the end, an address with a line break.
+  const odd = { ...OPENED, name: "Example\nline", email: "anna@example.com ", username: "an\rna", url: "https://login.example.com\n", notes: "a\r\nb\rc" };
+  const w = await formWorld({ start: odd, browserValues: true });
+  // The fields show what the browser made of them...
+  assert.deepEqual(["edit-name", "edit-email", "edit-username", "edit-url", "edit-notes"].map((r) => w.el(r).value), ["Exampleline", "anna@example.com", "anna", "https://login.example.com", "a\nb\nc"]);
+  // ...but nothing was changed, and a save sends the name as stored and nothing else.
+  assert.equal(w.form.dirty(), false);
+  fire(w.el("edit-form"), "submit");
+  await settle();
+  assert.deepEqual(w.bg.requests.find((r) => r.type === "item_save")?.body, { edit_id: EDIT_ID, type: "login", name: "Example\nline" });
+  // A field the user did change goes up as typed; the others still go by their id.
+  const edited = await formWorld({ start: odd, browserValues: true });
+  await typeInto(edited.el("edit-notes"), "a\nb\nc\nd");
+  assert.equal(edited.form.dirty(), true);
+  fire(edited.el("edit-form"), "submit");
+  await settle();
+  assert.deepEqual(edited.bg.requests.find((r) => r.type === "item_save")?.body, { edit_id: EDIT_ID, type: "login", name: "Example\nline", notes: "a\nb\nc\nd" });
+});
+
 test("enter_saves_and_never_deletes", async () => {
   const w = await formWorld();
   w.form.focus();
@@ -496,6 +543,23 @@ test("a_not_editable_item_shows_why_and_no_edit_button", async () => {
     await click(w.el("item-edit-web-vault"));
     assert.equal(w.webVault(), 1, reason);
   }
+  // A note or a card the background could write: the popup's form edits logins only for now, so no "Edit" and no login
+  // form, but the way to the web vault.
+  for (const type of ["note", "card"]) {
+    const w = await listWorld({ view: { ...VIEW, type, copyable: [], editable: true }, open: { ok: true, edit_id: EDIT_ID, type, name: "Example", editable: true } });
+    assert.equal(w.el("item-edit"), null, type);
+    assert.equal(w.el("item-edit-reason")?.getAttribute("data-reason"), "web_only", type);
+    assert.ok(w.el("item-edit-web-vault"), type);
+    assert.equal(w.bg.types().includes("item_edit_open"), false, `${type}: no edit reference is asked for`);
+  }
+  // The form itself refuses anything but a login.
+  const p = await parts();
+  useDocument();
+  assert.throws(() => p.createItemForm({ texts: p.texts(), ui: { request: async () => ({}) }, mode: "edit", start: { ...OPENED, type: "note" }, options: { load: async () => ({}) }, onSaved() {}, onCancel() {}, onDeleted() {} }), /only a login/);
+  // A refusal without a reason: the plain text, and no way to the web vault.
+  const bare = await listWorld({ view: { ...VIEW, editable: false } });
+  assert.equal(bare.el("item-edit-reason")?.textContent, bare.p.texts().t("edit.error.not_editable"));
+  assert.equal(bare.el("item-edit-web-vault"), null);
   // A build without the feature (no `editable` in the answer, or no form): neither.
   for (const w of [await listWorld({ view: VIEW }), await listWorld({ view: { ...VIEW, editable: true }, edit: false })]) {
     assert.ok(w.el("item-view"));

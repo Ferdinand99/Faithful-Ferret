@@ -41,6 +41,12 @@ const TINTS = 6;
 /** The icons of the layout (popup.css draws each one as a mask in the text colour). */
 const ICONS = Object.freeze(["vault", "search", "filter", "copy", "open", "back", "more", "edit"]);
 
+/**
+ * The item types the popup's edit form edits. Notes and cards may be editable as far as the background is concerned, but
+ * the form for them comes in a later change: until then they get the way to the web vault, not a login form.
+ */
+const FORM_TYPES = Object.freeze(["login"]);
+
 /** The reasons not to edit an item here for which the web vault is the way on (the item can be changed there). */
 const WEB_VAULT_REASONS = Object.freeze(["read_only", "web_only", "too_long"]);
 
@@ -597,28 +603,34 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
    * @param {Row} row @param {any} view
    */
   function editButton(row, view) {
-    if (!canEdit || view?.editable !== true) return null;
+    if (!canEdit || view?.editable !== true || !FORM_TYPES.includes(view?.type)) return null;
     const button = el("button", { type: "button", class: "ff-edit-open", "data-role": "item-edit", "data-feature": "edit" }, icon("edit"), t("edit.open"));
     button.addEventListener("click", () => void openForm(row));
     return button;
   }
 
   /**
-   * Why an item cannot be edited here, when the background says so, and the way to the web vault where the item can be
-   * changed there.
+   * Why an item cannot be edited here, when the background says so (or the item is of a type the popup's form does not
+   * edit yet), and the way to the web vault where the item can be changed there. A refusal without a reason gets the
+   * plain "cannot be edited here".
    * @param {any} view
    */
   function editReason(view) {
-    if (!canEdit || view?.editable !== false) return null;
-    const reason = typeof view.edit_reason === "string" && EDIT_REASONS.includes(view.edit_reason) ? view.edit_reason : "web_only";
-    const open = typeof edit?.openWebVault === "function" && WEB_VAULT_REASONS.includes(reason) ? edit.openWebVault : null;
+    if (!canEdit || typeof view?.editable !== "boolean") return null;
+    if (view.editable === true && FORM_TYPES.includes(view.type)) return null;
+    /** @type {string | null} */
+    let reason = null;
+    if (view.editable === true) reason = "web_only";
+    else if (typeof view.edit_reason === "string" && EDIT_REASONS.includes(view.edit_reason)) reason = view.edit_reason;
+    const open = reason !== null && typeof edit?.openWebVault === "function" && WEB_VAULT_REASONS.includes(reason) ? edit.openWebVault : null;
     /** @type {HTMLElement | null} */
     let link = null;
     if (open !== null) {
       link = el("button", { type: "button", class: "ff-edit-link", "data-role": "item-edit-web-vault", "data-feature": "edit" }, t("edit.web_vault_open"));
       link.addEventListener("click", () => open());
     }
-    return el("p", { class: "ff-hint ff-edit-reason", "data-role": "item-edit-reason", "data-reason": reason }, t(`edit.reason.${reason}`), link !== null ? " " : null, link);
+    const text = reason === null ? t("edit.error.not_editable") : t(`edit.reason.${reason}`);
+    return el("p", { class: "ff-hint ff-edit-reason", "data-role": "item-edit-reason", "data-reason": reason ?? "not_editable" }, text, link !== null ? " " : null, link);
   }
 
   /**
@@ -643,7 +655,7 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
       reply = { ok: false, reason: /** @type {any} */ (failure)?.code };
     }
     if (mine !== generation) return;
-    if (reply?.ok !== true || reply.editable !== true) {
+    if (reply?.ok !== true || reply.editable !== true || !FORM_TYPES.includes(reply.type)) {
       const reason = reply?.reason;
       const why = reply?.ok === true
         ? editReason(reply)
@@ -739,6 +751,10 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
     /** Whether the user is in the middle of something the list must not be built again under (the edit form among them). */
     busy: () => form !== null || openMenu !== null || !filterMenu.hidden || body.querySelector('[data-role="item-view"]') !== null,
     /** Empties the edit form, if one is open (the vault locked, another view is shown, the popup closes). */
-    wipe: () => endForm(),
+    wipe: () => {
+      // An answer to "Edit" that is still on its way builds nothing after this.
+      generation += 1;
+      endForm();
+    },
   };
 }

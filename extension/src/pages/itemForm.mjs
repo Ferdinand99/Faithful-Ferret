@@ -59,6 +59,8 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
   forms += 1;
   const idOf = (/** @type {string} */ name) => `ff-edit-${forms}-${name}`;
   /** @type {FormState} */
+  // The form edits logins; a note's or a card's form is a later change, and the background refuses a save of another type.
+  if (mode === "edit" && start?.type !== "login") throw new TypeError("itemForm: only a login is edited here");
   const begin = mode === "edit" ? stateOfEdit(start) : stateOfNew(start ?? {});
   const has = begin.start;
   let removeTotp = false;
@@ -208,17 +210,34 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
 
   // ------------------------------------------------------------ the state
 
+  // What each field shows right after it was filled. The browser rewrites a value as it puts it in a field (a text area
+  // turns CR LF and a lone CR into LF, a one-line field drops line breaks, an e-mail field trims spaces), so a field the
+  // user never touched can differ from what is stored. Such a field counts as unchanged and goes up as stored: an
+  // imported note's line ends or a name with a line break are never rewritten by a save that did not change them.
+  const filled = /** @type {const} */ ([["name", name.input], ["email", email.input], ["username", username.input], ["url", url.input], ["notes", notes?.input ?? null]]);
+  /** @type {Map<string, string>} */
+  const shownAtStart = new Map(filled.flatMap(([key, input]) => (input === null ? [] : [[key, input.value]])));
+  /**
+   * The value of a field, or the one the form was filled with (the stored value, or the tab's for a new item) when the
+   * field still shows what it showed at the start.
+   * @param {"name" | "email" | "username" | "url" | "notes"} key @param {HTMLInputElement | null} input
+   */
+  const valueOf = (key, input) => {
+    if (input === null) return "";
+    return input.value === shownAtStart.get(key) ? begin.values[key] : input.value;
+  };
+
   /** @returns {FormState} */
   const current = () => ({
     ...begin,
     values: {
-      name: name.input.value,
-      email: email.input.value,
-      username: username.input.value,
+      name: valueOf("name", name.input),
+      email: valueOf("email", email.input),
+      username: valueOf("username", username.input),
       password: password.value,
       totp: removeTotp ? "" : totp.value,
-      url: url.input.value,
-      notes: notes === null ? "" : notes.input.value,
+      url: valueOf("url", url.input),
+      notes: valueOf("notes", notes?.input ?? null),
     },
     removeTotp,
   });
@@ -309,8 +328,11 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
       } else {
         showError(generatorErrorKey(made.reason));
       }
+    } catch {
+      if (!ended) showError(generatorErrorKey("unknown"));
     } finally {
-      generate.removeAttribute("disabled");
+      // A save that started meanwhile keeps the button off until it is done.
+      if (!busy) generate.removeAttribute("disabled");
     }
   });
 
