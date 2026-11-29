@@ -586,6 +586,9 @@ test("the_editing_in_the_extension_rules_are_in_the_spec", () => {
     "A note's text and a login's notes are a revealed field, as in the web vault: the background reads them (`reveal_item_notes`) only for the reply of `item_edit_open`, after the click on Edit",
     'The password field starts empty with the hint "Unchanged", and an empty field keeps the stored password',
     "A card's number and security code work the same way.",
+    "A number or code of only white space counts as empty, so it keeps the stored one too.",
+    "**The secret fields are masked text fields** *(2026-11-29)*. The password, the one-time code, the card number and the security code are never password fields (`type=password`)",
+    "They are text fields whose characters the style sheet hides (`-webkit-text-security`), with `autocomplete=\"off\"`",
     "a name, an e-mail and a user name at most 512 characters each, a password 1 024, an address 2 048, a one-time code 2 048, a note 16 384 and a card field 64",
     "None of them is written to `storage.*`, IndexedDB, a log, the console or a URL.",
     "answers with an `edit_id` bound to the popup session, the item and the revision it was opened at. It lives 15 minutes",
@@ -623,6 +626,11 @@ test("the_editing_in_the_extension_rules_are_in_the_spec", () => {
     "An Undo that has not restored the item yet also ends when the popup closes or the vault locks",
     "**A draft in the popup is lost when the popup closes**",
     "**The stored password is not shown in the form**, nor a card's stored number or security code",
+    "**The secret fields are masked text fields, not password fields** *(written down 2026-11-29)*.",
+    "A masked text field may give its value to the accessibility tree, so a screen reader may read a typed password, code or card number aloud.",
+    "A manual check with NVDA is part of the extension's test script; until it is done, this is an open question, not a known safe.",
+    "Firefox turns an input method (IME) off in a password field.",
+    "a selected value can still be dragged out, and on Linux it goes into the primary selection",
     "are still edited in the web vault, and so is an item with a stored value over the form's limits (`too_long`)",
   ]) assert.ok(limits.includes(rule), rule);
   // Notes and cards are no longer web-vault-only for editing, and a change not yet seen here is a conflict, not item_changed.
