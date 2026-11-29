@@ -422,13 +422,9 @@ describe("edit_form", () => {
         assert.deepEqual((await sent(session)).calls.find((/** @type {any} */ c) => c.type === "item_save")?.keys, ["name", "password", "type", "url", "username"], channel);
         await new Promise((resolve) => setTimeout(resolve, 1500));
         assert.deepEqual(await offers(), [], `${channel}: Firefox offers to save nothing of a new login`);
-
-        // Nothing the forms held is in the browser's saved logins.
-        const logins = await session.chrome(async () => {
-          const all = await Services.logins.getAllLogins();
-          return all.map((/** @type {any} */ l) => String(l.password));
-        });
-        assert.deepEqual(logins.filter((/** @type {string} */ p) => p !== "Control-Password-7"), [], `${channel}: no saved login of the forms`);
+        // (Firefox stores a login only when its offer is accepted, so the checks of the offers above are the test. Whether a
+        // typed password reaches a file of the profile, the form history among them, is scanned by
+        // 53-edit.e2e.spec.mjs, `leak_tap_finds_no_typed_secret_after_an_edit`.)
       } finally {
         await clearPrompts(session);
         await session.quit();
@@ -439,12 +435,16 @@ describe("edit_form", () => {
   test("the_note_edit_form_fits_the_popup_with_a_long_note", async () => {
     // A note's form (its name and its text) and a card's form (the holder, the brand, the number, the expiry and the
     // security code) in the popup's frame: Cancel and Save at the top, "Move to trash" at the bottom, all in sight; a long
-    // note is shown whole (never clipped) and scrolls inside its field to its last line.
+    // note is shown whole (never clipped) and scrolls inside its field to its last line. An edited card saved with a typed
+    // number brings up no offer of Firefox to save it (its password manager and card capture on; the control on the same
+    // page is offered, so the check can see an offer).
     for (const channel of channels()) {
       const session = await launch({ channel });
       try {
         await session.waitFor(() => session.addonInfo(TEST_ADDON_ID), 30_000, "the add-on");
         await session.setWindowSize(900, 900);
+        const offers = await savePrompts(session);
+        await control(session, offers, channel);
         for (const scenario of ["note", "note-long", "card"]) {
           for (const theme of /** @type {const} */ (["dark", "light"])) {
             await open(session, scenario, theme);
@@ -478,6 +478,9 @@ describe("edit_form", () => {
             await session.click(await one(session, '[data-role="edit-save"]'));
             await session.waitFor(async () => (await sent(session)).done === "saved", 10_000, "the save");
             assert.deepEqual((await sent(session)).calls, [{ type: "item_save", keys: ["card_number", "edit_id", "name", "type"], nameAsStored: true }], `${channel} card`);
+            // Give a doorhanger the time it would take to come up.
+            await new Promise((resolve) => setTimeout(resolve, 1500));
+            assert.deepEqual(await offers(), [], `${channel}: Firefox offers to save nothing of an edited card`);
             continue;
           }
           // The text is the note's whole text, and its last line can be reached inside the field.
@@ -513,6 +516,7 @@ describe("edit_form", () => {
           assert.deepEqual((await sent(session)).calls, [{ type: "item_save", keys: ["edit_id", "name", "type"], nameAsStored: true }], `${channel} ${scenario}`);
         }
       } finally {
+        await clearPrompts(session);
         await session.quit();
       }
     }
