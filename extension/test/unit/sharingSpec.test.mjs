@@ -54,6 +54,13 @@ test("the_sharing_constructions_are_in_the_spec", () => {
     // The record names contacts and items, so it is sealed at rest.
     "| `K_record` | `ferret/v1/sharing-record` |",
     "**sealed at rest** under `K_record`",
+    // A restored book cannot bring back an older contact key as confirmed on a device that saw the newer one.
+    "**Contact generations are pinned on the device too.**",
+    // The forward rotation has one target, and inside one epoch the same events are an attack.
+    "The target is the pinned generation + 1, or the shown generation + 1 when that is higher.",
+    "a device that has a pin treats a `404` in the same accepted restore epoch as an attack or a denial",
+    // The record is resealed across a rekey, never left behind in silence.
+    "**Across a rekey** (§ 4.7) the record is resealed, never left behind",
   ]) {
     assert.ok(keys.includes(rule), rule);
   }
