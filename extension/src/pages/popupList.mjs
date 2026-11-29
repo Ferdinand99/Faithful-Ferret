@@ -494,8 +494,10 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
    *   activity of the user and must not keep the vault open
    */
   async function reload({ automatic = false } = {}) {
-    // A read the popup makes by itself (the sync, an answered offer) never takes an open edit form away.
-    if (automatic && form !== null) return;
+    // A read the popup makes by itself (the sync, an answered offer) never takes an open edit form away, nor one that is
+    // still being opened (the answer of "Edit" or of the tab's values is on its way): that would lose the click and leave
+    // the list without its search and "+ New".
+    if (automatic && (form !== null || showing === "form")) return;
     generation += 1;
     const mine = generation;
     quietBuild = automatic;
@@ -835,7 +837,7 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
     reload,
     focus: () => input.focus(),
     /** Whether the user is in the middle of something the list must not be built again under (the edit form among them). */
-    busy: () => form !== null || openMenu !== null || !filterMenu.hidden || body.querySelector('[data-role="item-view"]') !== null,
+    busy: () => form !== null || showing === "form" || openMenu !== null || !filterMenu.hidden || body.querySelector('[data-role="item-view"]') !== null,
     /** Empties the edit form, if one is open, and hides the line after a deletion (the vault locked, another view is shown, the popup closes). */
     wipe: () => {
       // An answer to "Edit" that is still on its way builds nothing after this.

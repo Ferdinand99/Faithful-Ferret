@@ -19,7 +19,7 @@
 // tab without a web page fills nothing in and gets no line), and a password is generated with the generator's options
 // as the form opens and shown; then Name, Website, "E-mail or user name" (saved as the user name) and Password, and
 // "+ Add a one-time code", which opens the one-time code field. A note has a name and its text. A card has a name, the
-// cardholder, the brand, the number and the security code (hidden like a password), and the expiry month and year. A
+// cardholder, the brand, the number and the security code (hidden as they are typed), and the expiry month and year. A
 // switch of the type empties the fields of the old type, so nothing of it is ever sent; the name is every type's. A new
 // item has nothing to delete, and its save carries no edit reference.
 //
@@ -187,22 +187,36 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
   // ------------------------------------------------------------ a new item: the type, the tab, the card
 
   /**
-   * A write-only field of a card (the number, the security code): empty at the start, hidden like a password, with a
-   * show button that shows only what was typed.
+   * A write-only field of a card (the number, the security code): empty at the start, with a show button that shows only
+   * what was typed. It is a text field whose characters edit.css hides (`data-masked`, `-webkit-text-security`), never a
+   * password field: Firefox's password manager takes any field that ever was `type=password` for a password and offers
+   * to save it into the browser, whatever its `autocomplete` says, and a card's number or code must never go there.
+   * Every card field has `autocomplete="off"`, so the browser's own card list neither fills nor keeps them either.
    * @param {string} key @param {string} label @param {string} show the show button's name
    */
   function secretField(key, label, show) {
     const input = /** @type {HTMLInputElement} */ (
-      el("input", { id: idOf(key), class: "ff-input ff-edit-secret", type: "password", autocomplete: "off", inputmode: "numeric", maxlength: EDIT_LIMITS.card, dir: "ltr", "data-role": `edit-${key}`, ...IGNORE })
+      el("input", {
+        id: idOf(key),
+        class: "ff-input ff-edit-secret ff-edit-masked",
+        type: "text",
+        autocomplete: "off",
+        inputmode: "numeric",
+        maxlength: EDIT_LIMITS.card,
+        dir: "ltr",
+        "data-masked": "true",
+        "data-role": `edit-${key}`,
+        ...IGNORE,
+      })
     );
     input.spellcheck = false;
     const button = showButton(`edit-${key}-show`, show, idOf(key));
-    button.addEventListener("click", () => reveal(input, button, input.getAttribute("type") === "password"));
+    button.addEventListener("click", () => unmask(input, button, input.getAttribute("data-masked") === "true"));
     const row = el("div", { class: "ff-field ff-edit-field", "data-role": `edit-field-${key}` }, el("label", { for: idOf(key), class: "ff-label" }, label), el("div", { class: "ff-edit-line" }, input, button));
     return { row, input, button };
   }
 
-  const cardHolder = isNew ? field({ key: "card-holder", label: t("edit.card.holder"), max: EDIT_LIMITS.card, spell: false }) : null;
+  const cardHolder = isNew ? field({ key: "card-holder", label: t("edit.card.holder"), max: EDIT_LIMITS.card }) : null;
   const cardBrand = isNew ? field({ key: "card-brand", label: t("edit.card.brand"), max: EDIT_LIMITS.card }) : null;
   const cardNumber = isNew ? secretField("card-number", t("edit.card.number"), t("edit.card.number.show")) : null;
   const cardMonth = isNew ? field({ key: "card-exp-month", label: t("edit.card.exp_month"), max: EDIT_LIMITS.card, inputmode: "numeric", ltr: true }) : null;
@@ -331,6 +345,12 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
     button.setAttribute("aria-pressed", on ? "true" : "false");
   }
 
+  /** Shows or hides what a masked card field holds (it stays a text field). @param {HTMLInputElement} input @param {HTMLElement} button @param {boolean} on */
+  function unmask(input, button, on) {
+    input.setAttribute("data-masked", on ? "false" : "true");
+    button.setAttribute("aria-pressed", on ? "true" : "false");
+  }
+
   // ------------------------------------------------------------ the one-time code
 
   /** @param {any} reply */
@@ -448,8 +468,8 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
       if (notes !== null) notes.input.value = "";
     } else {
       for (const input of cardInputs) input.value = "";
-      if (cardNumber !== null) reveal(cardNumber.input, cardNumber.button, false);
-      if (cardCode !== null) reveal(cardCode.input, cardCode.button, false);
+      if (cardNumber !== null) unmask(cardNumber.input, cardNumber.button, false);
+      if (cardCode !== null) unmask(cardCode.input, cardCode.button, false);
     }
   }
 
@@ -488,8 +508,8 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
     for (const input of [name.input, email.input, username.input, password, totp, url.input, notes?.input, ...cardInputs]) if (input) input.value = "";
     reveal(password, passwordShow, false);
     reveal(totp, totpShow, false);
-    if (cardNumber !== null) reveal(cardNumber.input, cardNumber.button, false);
-    if (cardCode !== null) reveal(cardCode.input, cardCode.button, false);
+    if (cardNumber !== null) unmask(cardNumber.input, cardNumber.button, false);
+    if (cardCode !== null) unmask(cardCode.input, cardCode.button, false);
     mount(totpInfo);
     removeTotp = false;
     showError(null);

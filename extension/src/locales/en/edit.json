@@ -72,6 +72,7 @@
   "edit.undo": "Undo",
   "edit.undo_waiting": "Waiting until the deletion is confirmed. Ferret then puts it back.",
   "edit.undone": "{name} is back.",
+  "edit.undo_failed": "Ferret could not confirm that the item is back. Look for it in the list, or in the trash of the web vault.",
   "edit.reason.read_only": "This item was saved by a newer version of Ferret. Edit it in the web vault.",
   "edit.reason.damaged": "This item is damaged, so it cannot be edited here.",
   "edit.reason.quarantined": "Ferret holds this item back because it could not check it, so it cannot be edited.",

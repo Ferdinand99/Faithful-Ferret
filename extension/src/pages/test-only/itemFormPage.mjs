@@ -88,7 +88,12 @@ async function main() {
     start: SCENARIOS[scenario],
     options: { load: async () => readOptions(null) },
     serverHost: "vault.example.com",
-    onSaved: end("saved"),
+    // A new item's form leaves the page once it is saved, as the popup's list takes its place again (the browser's
+    // password manager also looks at a form that goes away).
+    onSaved: () => {
+      if (scenario === "new") form.root.remove();
+      end("saved")();
+    },
     onCancel: end("cancelled"),
     onDeleted: end("deleted"),
     onReopen: end("reopened"),

@@ -72,6 +72,7 @@
   "edit.undo": "Angre",
   "edit.undo_waiting": "Venter til slettingen er bekreftet. Så legger Ferret det tilbake.",
   "edit.undone": "{name} er tilbake.",
+  "edit.undo_failed": "Ferret kunne ikke bekrefte at elementet er tilbake. Se etter det i listen, eller i papirkurven i webhvelvet.",
   "edit.reason.read_only": "Elementet er lagret av en nyere versjon av Ferret. Rediger det i webhvelvet.",
   "edit.reason.damaged": "Elementet er skadet, så det kan ikke redigeres her.",
   "edit.reason.quarantined": "Ferret holder elementet tilbake fordi det ikke kunne sjekkes, så det kan ikke redigeres.",

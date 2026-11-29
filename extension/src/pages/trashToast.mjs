@@ -5,7 +5,9 @@
 // "Undo" sends the Undo reference of the deletion (`item_undo`) and nothing else. The background puts the item back once
 // the server has the deletion (section 8.4); until then it waits, at most 15 seconds, and the line says so and stays. Put
 // back, the line goes and the list is told (`onUndone`). Refused, the line says why: without a network, where the item
-// is (`undo_offline`); the reference is spent either way, so "Undo" goes. The background ends the wait when the popup
+// is (`undo_offline`); no longer in the trash (`not_in_trash`); for any other answer, a failed port among them, it cannot
+// know whether the item came back, and says where to look (`edit.undo_failed`). The reference is spent either way, so
+// "Undo" goes. The background ends the wait when the popup
 // closes or the vault locks; the popup hides the line on a lock (`hide`), and an answer that comes after that, or after
 // a newer deletion took the line, shows nothing.
 //
@@ -13,10 +15,14 @@
 
 import { el, mount } from "../shared/dom.mjs";
 import { FEATURES } from "../shared/features.mjs";
-import { errorKey } from "./itemFormFlow.mjs";
-
 /** How long the line stays after a deletion, and after a refused Undo, in milliseconds. */
 export const UNDO_SHOW_MS = 10_000;
+
+/** The refusals of an Undo that say what became of the item; for any other the line cannot know. */
+const KNOWN_REFUSALS = Object.freeze(["undo_offline", "not_in_trash"]);
+
+/** The text of a refused Undo. @param {unknown} reason */
+const refusalKey = (reason) => (typeof reason === "string" && KNOWN_REFUSALS.includes(reason) ? `edit.error.${reason}` : "edit.undo_failed");
 
 /**
  * @param {{
@@ -95,9 +101,11 @@ export function createTrashToast({ texts, ui, onUndone, timers = globalThis }) {
         onUndone({ name });
         return;
       }
-      // The reference is spent: there is nothing to try again with, so the line keeps only its text.
+      // The reference is spent: there is nothing to try again with, so the line keeps only its text. Without a network
+      // the item is in the trash; gone from the trash, it cannot come back; any other answer (a failed port among them)
+      // leaves the outcome unknown, since the background may have put the item back already.
       mount(root, text);
-      say(errorKey(reply?.reason), true);
+      say(refusalKey(reply?.reason), true);
       hideLater();
     });
     mount(root, text, undo);

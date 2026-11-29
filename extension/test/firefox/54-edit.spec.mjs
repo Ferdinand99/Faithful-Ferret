@@ -258,6 +258,88 @@ describe("edit_form", () => {
     }
   });
 
+  test("the_card_number_and_code_are_never_a_password_to_firefox", async () => {
+    // The card's number and security code are hidden as they are typed. Firefox's password manager offers to save any
+    // field that ever was `type=password` as a password, whatever its `autocomplete` says (seen in Release and ESR), so
+    // they are text fields whose characters the style sheet hides. With the password manager and the card capture on, a
+    // saved new card (the form then leaves the page, as in the popup) must bring up no offer to save anything.
+    const NOTIFICATIONS = ["password", "password-change", "autofill-credit-card", "autofill-credit-card-add", "autofill-credit-card-update"];
+    const PREFS = ["signon.rememberSignons", "signon.formRemovalCapture.enabled", "extensions.formautofill.creditCards.enabled"];
+    for (const channel of channels()) {
+      const session = await launch({ channel });
+      try {
+        await session.waitFor(() => session.addonInfo(TEST_ADDON_ID), 30_000, "the add-on");
+        await session.chrome((/** @type {string[]} */ prefs) => {
+          for (const pref of prefs) Services.prefs.setBoolPref(pref, true);
+        }, PREFS);
+        /** The offers to save that Firefox shows now (each is closed again). */
+        const offers = () =>
+          session.chrome((/** @type {string[]} */ ids) => {
+            const window = /** @type {any} */ (globalThis);
+            const browser = window.gBrowser.selectedBrowser;
+            const shown = ids.filter((id) => window.PopupNotifications.getNotification(id, browser) !== null);
+            for (const id of shown) window.PopupNotifications.remove(window.PopupNotifications.getNotification(id, browser));
+            return shown;
+          }, NOTIFICATIONS);
+        // The control: a plain password field on the same page, typed and sent, is offered, so the check below can see one.
+        await open(session, "new");
+        await session.content(() => {
+          const probe = document.createElement("form");
+          probe.setAttribute("data-role", "control-form");
+          probe.addEventListener("submit", (event) => event.preventDefault());
+          const user = document.createElement("input");
+          user.setAttribute("data-role", "control-user");
+          const secret = document.createElement("input");
+          secret.type = "password";
+          secret.setAttribute("data-role", "control-password");
+          const send = document.createElement("button");
+          send.type = "submit";
+          send.setAttribute("data-role", "control-send");
+          probe.append(user, secret, send);
+          document.body.append(probe);
+        });
+        await session.type(await one(session, '[data-role="control-user"]'), "anna");
+        await session.type(await one(session, '[data-role="control-password"]'), "Control-Password-7");
+        await session.click(await one(session, '[data-role="control-send"]'));
+        await session.waitFor(async () => (await offers()).includes("password"), 10_000, `${channel}: the control's offer`);
+
+        await open(session, "new");
+        await session.click(await one(session, '[data-role="edit-type-card"]'));
+        /** How the number and the code look to Firefox: their type and whether their characters are hidden. */
+        const fields = () =>
+          session.content(() =>
+            ["edit-card-number", "edit-card-code"].map((role) => {
+              const input = /** @type {HTMLInputElement} */ (document.querySelector(`[data-role="${role}"]`));
+              return [input.type, getComputedStyle(input).getPropertyValue("-webkit-text-security")];
+            }),
+          );
+        assert.deepEqual(await fields(), [["text", "disc"], ["text", "disc"]], `${channel}: text fields, their characters hidden`);
+        await session.type(await one(session, '[data-role="edit-card-holder"]'), "Anna Example");
+        await session.type(await one(session, '[data-role="edit-card-number"]'), "4111111111111111");
+        await session.type(await one(session, '[data-role="edit-card-exp-month"]'), "08");
+        await session.type(await one(session, '[data-role="edit-card-exp-year"]'), "2029");
+        await session.type(await one(session, '[data-role="edit-card-code"]'), "737");
+        // "Show" shows the typed number, and the field stays a text field.
+        await session.click(await one(session, '[data-role="edit-card-number-show"]'));
+        assert.deepEqual(await fields(), [["text", "none"], ["text", "disc"]], `${channel}: the number shows`);
+        await session.click(await one(session, '[data-role="edit-save"]'));
+        await session.waitFor(async () => (await sent(session)).done === "saved", 10_000, "the save");
+        const { calls } = await sent(session);
+        assert.deepEqual(calls.at(-1).keys, ["card_code", "card_exp_month", "card_exp_year", "card_holder", "card_number", "name", "type"], channel);
+        // Give a doorhanger the time it would take to come up.
+        await new Promise((resolve) => setTimeout(resolve, 1500));
+        assert.deepEqual(await offers(), [], `${channel}: Firefox offers to save nothing of the card`);
+      } finally {
+        await session
+          .chrome((/** @type {string[]} */ prefs) => {
+            for (const pref of prefs) Services.prefs.clearUserPref(pref);
+          }, PREFS)
+          .catch(() => {});
+        await session.quit();
+      }
+    }
+  });
+
   test("untouched_fields_the_browser_rewrote_go_up_as_stored", async () => {
     // Stored values a field cannot show as they are (CR LF notes, line breaks in the name, the user name and the address, a
     // space after the e-mail): the browser rewrites them as it fills the fields, and a save the user changed nothing in must

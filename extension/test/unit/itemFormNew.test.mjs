@@ -252,6 +252,28 @@ test("a_new_login_without_a_web_page_starts_empty_and_says_nothing_about_the_tab
   assert.equal(refused.bg.types().includes("item_save"), false);
 });
 
+test("a_sync_while_the_tab_values_load_keeps_the_new_form", async () => {
+  // The tab's values are on their way when the sync changes something and the popup reads the list again by itself.
+  /** @type {(reply: any) => void} */
+  let answer = () => {};
+  const w = await listWorld({ answer: (type) => (type === "item_new_prefill" ? new Promise((resolve) => (answer = resolve)) : undefined) });
+  await click(w.el("vault-new"));
+  assert.equal(w.vault.busy(), true, "the popup does not build the list again now");
+  await w.vault.reload({ automatic: true });
+  assert.equal(w.el("item-row"), null, "the list was not built under the form that is opening");
+  assert.equal(visible(w.el("search")), false);
+  // The values come: the form opens as if nothing happened.
+  answer({ ...PREFILL });
+  await settle();
+  assert.ok(w.el("item-form"));
+  assert.equal(w.el("edit-prefill").textContent, "Filled in from the open tab: www.example.com");
+  // Cancel: the list is back with its search and "+ New".
+  await click(w.el("edit-cancel"));
+  assert.ok(w.el("item-row"));
+  assert.ok(visible(w.el("search")));
+  assert.ok(visible(w.el("vault-new")));
+});
+
 test("the_type_choice_shows_the_fields_of_login_note_and_card", async () => {
   const w = await newWorld();
   const choice = w.el("edit-type");
@@ -276,11 +298,13 @@ test("the_type_choice_shows_the_fields_of_login_note_and_card", async () => {
   await click(w.el("edit-type-card"));
   expect("card");
   assert.deepEqual(CARD.map((role) => labelOf(w.form.root, w.el(role))), ["Cardholder", "Brand", "Card number", "Expiry month", "Expiry year", "Security code"]);
-  // The card number and the security code are hidden like a password, with a show button each.
+  // The card number and the security code are hidden as they are typed, with a show button each. They are text fields
+  // whose characters the style sheet hides, never password fields: the browser's password manager would take a field
+  // that ever was one for a password to save. No card field asks the browser to fill or keep it.
+  for (const role of CARD) assert.equal(w.el(role).getAttribute("autocomplete"), "off", role);
   for (const [role, show] of [["edit-card-number", "Show card number"], ["edit-card-code", "Show security code"]]) {
     const input = w.el(role);
-    assert.equal(input.getAttribute("type"), "password", role);
-    assert.equal(input.getAttribute("autocomplete"), "off", role);
+    assert.deepEqual([input.getAttribute("type"), input.getAttribute("data-masked")], ["text", "true"], role);
     for (const hint of ["data-1p-ignore", "data-lpignore", "data-bwignore"]) assert.equal(input.getAttribute(hint), "true", `${role}: ${hint}`);
     assert.equal(w.el(`${role}-show`).getAttribute("aria-label"), show);
   }
@@ -338,7 +362,8 @@ test("a_new_card_sends_its_fields_as_card_keys", async () => {
   await typeInto(w.el("edit-card-code"), CARD_CODE);
   // "show" shows only what was typed, and the values live only in the fields.
   await click(w.el("edit-card-number-show"));
-  assert.deepEqual([w.el("edit-card-number").getAttribute("type"), w.el("edit-card-number-show").getAttribute("aria-pressed")], ["text", "true"]);
+  assert.deepEqual([w.el("edit-card-number").getAttribute("data-masked"), w.el("edit-card-number-show").getAttribute("aria-pressed")], ["false", "true"]);
+  assert.equal(w.el("edit-card-number").getAttribute("type"), "text", "never a password field");
   assert.equal(shownText(w.form.root).includes(CARD_NUMBER), false);
   assert.equal(shownText(w.form.root).includes(CARD_CODE), false);
   fire(w.el("edit-form"), "submit");
@@ -391,7 +416,7 @@ test("switching_type_wipes_the_fields_of_the_old_type", async () => {
   // To a note: nothing of the card is left.
   await click(w.el("edit-type-note"));
   for (const role of CARD) assert.equal(w.el(role).value, "", role);
-  assert.equal(w.el("edit-card-number").getAttribute("type"), "password");
+  assert.equal(w.el("edit-card-number").getAttribute("data-masked"), "true", "hidden again");
   await typeInto(w.el("edit-notes"), "a note");
   // Back to a login: the note's text is gone, the tab's values come back, a new password is generated and the code is closed.
   await click(w.el("edit-type-login"));

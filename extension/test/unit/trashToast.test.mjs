@@ -200,7 +200,9 @@ test("undo_offline_shows_where_the_item_is", async () => {
   const nb = await deletedWorld({ lang: "nb", undo: () => ({ ok: false, reason: "undo_offline" }) });
   await click(nb.el("trash-undo"));
   assert.equal(nb.el("trash-status").textContent, nb.p.texts("nb").t("edit.error.undo_offline"));
-  for (const [reason, key] of [["not_in_trash", "edit.error.not_in_trash"], ["something_else", "edit.error.internal"]]) {
+  // Any other answer leaves the outcome unknown (the background may have put the item back): the line says where to look,
+  // and never "try again" with no Undo left.
+  for (const [reason, key] of [["not_in_trash", "edit.error.not_in_trash"], ["internal", "edit.undo_failed"], ["vault_locked", "edit.undo_failed"], ["something_else", "edit.undo_failed"]]) {
     const r = await deletedWorld({ undo: () => ({ ok: false, reason }) });
     await click(r.el("trash-undo"));
     assert.equal(r.el("trash-status").textContent, r.p.texts().t(key), reason);
@@ -208,7 +210,9 @@ test("undo_offline_shows_where_the_item_is", async () => {
   // A port that failed is a refusal too.
   const gone = await deletedWorld({ undo: () => Promise.reject(Object.assign(new Error("x"), { code: "disconnected" })) });
   await click(gone.el("trash-undo"));
-  assert.equal(gone.el("trash-status").textContent, gone.p.texts().t("edit.error.internal"));
+  assert.equal(gone.el("trash-status").textContent, gone.p.texts().t("edit.undo_failed"));
+  assert.equal(gone.el("trash-status").textContent, "Ferret could not confirm that the item is back. Look for it in the list, or in the trash of the web vault.");
+  assert.doesNotMatch(gone.el("trash-status").textContent, /try again|nothing was saved/i);
 });
 
 test("the_line_names_the_passkey_when_the_item_has_one", async () => {

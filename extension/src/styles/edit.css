@@ -172,6 +172,12 @@
   font-family: var(--mono);
 }
 
+/* A card's number and security code: text fields whose characters are hidden until "show" (never a password field, so
+   the browser never offers to save them as a password). */
+.ff-edit-masked[data-masked="true"] {
+  -webkit-text-security: disc;
+}
+
 .ff-edit-icon {
   flex: none;
   display: flex;
