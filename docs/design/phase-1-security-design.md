@@ -1034,7 +1034,7 @@ None of these loses a stored item silently. Where a limit leaves something weake
 - **A deleted account stays in the backup sets** made before the deletion, and in their encrypted copies off the machine, until they are removed by the retention rule (§ 11): a restore of such a set brings it back.
 - **A restore brings the accounts back as the set holds them.** The sweep ends every session, device and code and revokes every pending invitation (§ 8.6, § 11), but it does not change the state of an account. An account that was disabled after the set was taken is active again, and its user can sign in with the MP; every event written to the account log after the set was taken is gone as well, and only `server_restored` is added. The administrator therefore checks the Users page after every restore and disables again what should stay disabled.
 
-**Editing in the extension** *(known limits, written down 2026-11-28)*
+**Editing in the extension** *(known limits, written down 2026-11-28; checked against the build at the gate of the feature, 2026-11-29: the list below is what the build does, and the screen-reader question stays open until the manual check)*
 
 - **"Undo" does not work without a network.** The deletion waits in the outbox; once it is sent and verified, the item is in the trash of every device, the web vault's included, for 30 days (§ 8.4, § 10.11). An Undo that has not restored the item yet also ends when the popup closes or the vault locks, with the same result: the item stays in the trash, never lost.
 - **A draft in the popup is lost when the popup closes** (Firefox closes it on a click outside it). Nothing of the form is saved on the way, on purpose (§ 10.11).

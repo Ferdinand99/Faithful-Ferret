@@ -621,7 +621,7 @@ test("the_editing_in_the_extension_rules_are_in_the_spec", () => {
   // § 8.8: the known limits of editing in the extension.
   const limits = section("### 8.8 Known limits of the first sync release");
   for (const rule of [
-    "**Editing in the extension** *(known limits, written down 2026-11-28)*",
+    "**Editing in the extension** *(known limits, written down 2026-11-28; checked against the build at the gate of the feature, 2026-11-29",
     '**"Undo" does not work without a network.**',
     "An Undo that has not restored the item yet also ends when the popup closes or the vault locks",
     "**A draft in the popup is lost when the popup closes**",
