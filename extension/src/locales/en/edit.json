@@ -85,6 +85,7 @@
   "edit.reason.too_long": "A field of this item is longer than the form allows. Edit it in the web vault.",
   "edit.reason.shared": "This item is shared with you. Only the person who shares it can edit it.",
   "edit.error.internal": "Something went wrong, and nothing was saved. Try again.",
+  "edit.error.unconfirmed": "Ferret couldn't confirm the save. Check the list before you try again.",
   "edit.error.invalid_input": "Ferret could not use what is in the form. Check the fields.",
   "edit.error.item_changed": "This item changed elsewhere. Nothing was saved.",
   "edit.error.name_required": "Give the item a name.",

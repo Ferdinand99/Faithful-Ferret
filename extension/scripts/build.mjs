@@ -1246,17 +1246,6 @@ export function featureProblems(files) {
       }
     }
   }
-  // A release without `edit` reaches none of the feature's modules: a generated module of the feature in it is the one the
-  // build writes with the feature off (every name null, no import). This holds only while RELEASE_FEATURES lacks `edit`; with
-  // the feature in a release (since the U6 gate) the features module and the files of the feature are checked instead.
-  if (!RELEASE_FEATURES.includes("edit")) {
-    for (const file of [EDIT_GEN_FILE, EDIT_PAGES_GEN_FILE]) {
-      const bytes = files.get(file);
-      if (bytes !== undefined && bytes.toString("utf8") !== editGenModule(file, [], new Map())) {
-        problems.push(`${file}: not the module the build writes without the edit feature, which a release may not have`);
-      }
-    }
-  }
   for (const [name, paths] of Object.entries(FEATURE_FILES)) {
     if (RELEASE_FEATURES.includes(name)) {
       for (const path of paths) {

@@ -20,9 +20,11 @@
 /** How long the preview of a one-time code waits after the last key before it asks (UK140). */
 export const PREVIEW_DELAY_MS = 300;
 
-/** The reasons of a refused edit that have a text of their own (`edit.error.<reason>`); any other is `internal`. */
+/** The reasons of a refused edit that have a text of their own (`edit.error.<reason>`); any other is `internal`. `unconfirmed` is not a
+ * refusal: the reply was lost (the port failed), so the request may or may not have reached the writer. */
 export const EDIT_ERRORS = Object.freeze([
   "internal",
+  "unconfirmed",
   "invalid_input",
   "item_changed",
   "name_required",

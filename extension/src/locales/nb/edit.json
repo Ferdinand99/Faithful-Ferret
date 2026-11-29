@@ -85,6 +85,7 @@
   "edit.reason.too_long": "Et felt i elementet er lengre enn skjemaet tillater. Rediger det i webhvelvet.",
   "edit.reason.shared": "Elementet er delt med deg. Bare den som deler det, kan redigere det.",
   "edit.error.internal": "Noe gikk galt, og ingenting ble lagret. Prøv igjen.",
+  "edit.error.unconfirmed": "Ferret fikk ikke bekreftet lagringen. Sjekk lista før du prøver igjen.",
   "edit.error.invalid_input": "Ferret kunne ikke bruke det som står i skjemaet. Sjekk feltene.",
   "edit.error.item_changed": "Elementet er endret et annet sted. Ingenting ble lagret.",
   "edit.error.name_required": "Gi elementet et navn.",

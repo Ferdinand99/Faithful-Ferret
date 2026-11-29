@@ -586,14 +586,16 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
   }
 
   /**
-   * One request of the form; a refusal of the port becomes a reason.
+   * One request of the form; a refusal of the port becomes a reason. A port that failed before the reply came leaves the
+   * outcome unknown (the writer may have saved), which is `unconfirmed`, not a refusal that says nothing was saved.
    * @param {string} type @param {Record<string, unknown>} body
    */
   async function ask(type, body) {
     try {
       return await ui.request(type, body);
     } catch (failure) {
-      return { ok: false, reason: /** @type {any} */ (failure)?.code };
+      const code = /** @type {any} */ (failure)?.code;
+      return { ok: false, reason: code === "disconnected" ? "unconfirmed" : code };
     }
   }
 

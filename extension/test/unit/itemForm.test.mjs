@@ -329,11 +329,19 @@ test("item_changed_keeps_nothing_and_offers_open_again", async () => {
   await settle();
   assert.equal(locked.el("edit-email").value, "anna@example.net");
   assert.equal(locked.el("edit-error").textContent, locked.p.texts().t("edit.error.vault_locked"));
-  // A refusal of the port itself (the background went away) has a text too.
+  // A refusal of the port itself (the background went away) has a text too: the reply is lost, so it does not say that
+  // nothing was saved (a retry could make a second item).
   const gone = await formWorld({ answer: (type) => (type === "item_save" ? Promise.reject(Object.assign(new Error("x"), { code: "disconnected" })) : undefined) });
   fire(gone.el("edit-form"), "submit");
   await settle();
-  assert.equal(gone.el("edit-error").textContent, gone.p.texts().t("edit.error.internal"));
+  assert.equal(gone.el("edit-error").textContent, gone.p.texts().t("edit.error.unconfirmed"));
+  assert.notEqual(gone.p.texts().t("edit.error.unconfirmed"), gone.p.texts().t("edit.error.internal"));
+  assert.doesNotMatch(gone.p.texts().t("edit.error.unconfirmed"), /nothing was saved/i);
+  // Any other failure of the request (an unknown code) still says nothing was saved.
+  const odd = await formWorld({ answer: (type) => (type === "item_save" ? Promise.reject(Object.assign(new Error("x"), { code: "nope" })) : undefined) });
+  fire(odd.el("edit-form"), "submit");
+  await settle();
+  assert.equal(odd.el("edit-error").textContent, odd.p.texts().t("edit.error.internal"));
 });
 
 test("the_form_is_wiped_on_save_cancel_and_lock", async () => {

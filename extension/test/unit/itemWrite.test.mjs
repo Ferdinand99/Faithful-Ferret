@@ -375,7 +375,7 @@ test("open_of_a_card_never_returns_number_or_code", async () => {
 });
 
 test("open_reads_a_logins_and_a_notes_text_only_through_reveal_item_notes", async () => {
-  // Ruling F16: a login's notes are shown and edited too; they are read only here, after the click on Edit.
+  // A login's notes are shown and edited too (design document, section 10.11); they are read only here, after the click on Edit.
   const w = await writerOver([stored(1, { body: { notes: "Login notes" } }), stored(2, { type: "note", name: "Recipe", body: { notes: "Flour and water" } })]);
   assert.equal((await w.writer.open(idOf(1))).notes, "Login notes");
   const note = await w.writer.open(idOf(2));
