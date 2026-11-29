@@ -198,6 +198,15 @@ impl ApiError {
 /// 403 for every reason an invitation does not count (unknown, used, revoked,
 /// run out, or another role), and `email_taken` is 409, the answer only the
 /// holder of a valid invitation gets.
+///
+/// The seven codes of sharing (Spec: Fase 1 § 8.9): `no_sharing_keys` (the
+/// recipient has made no user keys yet), `key_changed` (her keys are not the
+/// generation the share was sealed to), `shares_changed` (a stop or a re-key
+/// does not name exactly the item's active shares) and `row_unsigned` (the
+/// item's current row waits for the sharer's signature: keep what you have)
+/// are 409; `grant_invalid`, `row_sig_invalid` and `user_keys_invalid` (a
+/// signature that does not verify, or user keys of a wrong size or epoch) are
+/// 422.
 pub const CODE_STATUS: &[(&str, StatusCode)] = &[
     ("unauthorized", StatusCode::UNAUTHORIZED),
     ("denied", StatusCode::UNAUTHORIZED),
@@ -244,6 +253,13 @@ pub const CODE_STATUS: &[(&str, StatusCode)] = &[
     ("device_revoked", StatusCode::UNAUTHORIZED),
     ("invite_invalid", StatusCode::FORBIDDEN),
     ("email_taken", StatusCode::CONFLICT),
+    ("no_sharing_keys", StatusCode::CONFLICT),
+    ("key_changed", StatusCode::CONFLICT),
+    ("shares_changed", StatusCode::CONFLICT),
+    ("row_unsigned", StatusCode::CONFLICT),
+    ("grant_invalid", StatusCode::UNPROCESSABLE_ENTITY),
+    ("row_sig_invalid", StatusCode::UNPROCESSABLE_ENTITY),
+    ("user_keys_invalid", StatusCode::UNPROCESSABLE_ENTITY),
 ];
 
 /// The status of `code`. A code that is not in the table is a bug of the

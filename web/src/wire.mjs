@@ -325,6 +325,100 @@ const eventList = withInner((v) => {
   list(accountEvent)(v);
 }, accountEvent, true);
 
+// ---------------------------------------------------------------- sharing
+// The shapes of the sharing routes (Spec: Fase 1 § 8.9). The fields of the user keys refuse a wrong size, and a
+// generation out of 1 to 2^32 - 1, with `user_keys_invalid`; a value of the wrong type is a plain bad request.
+
+/** The length of the seal of an item key to a recipient: HPKE's enc 32, the key 32, tag 16. */
+export const IK_SEAL_LEN = 80;
+/** The length of the sealed seeds of the user keys: nonce 24, seeds 64, tag 16. */
+export const KEYS_WRAP_LEN = 104;
+/** The length of an Ed25519 signature (`self_sig`, `grant_sig`, `row_sig`). */
+export const SIGNATURE_LEN = 64;
+/** The length of the commitment to an item key (`ik_commit`). */
+export const IK_COMMIT_LEN = 32;
+/** The largest key generation; the smallest is 1. */
+export const MAX_KEY_GENERATION = U32;
+/** The most recipients of one item, and the most shares a stop names in `stop` and `reseal` together. */
+export const MAX_RECIPIENTS_PER_ITEM = 10;
+/** The most shares one account makes, and the most in its outgoing list. */
+export const MAX_SHARES_OUT = 1_000;
+/** The most shares one account receives, and the most in its inbox. */
+export const MAX_SHARES_IN = 1_000;
+/** The most items in the outgoing list (the item quota of an account). */
+export const MAX_OUTGOING_ITEMS = 10_000;
+/** The largest contact book the server stores, in bytes. */
+export const MAX_CONTACTS_BLOB = 65_536;
+/** The longest e-mail on the wire, in bytes. */
+export const MAX_EMAIL_BYTES = 254;
+
+const USER_KEYS_INVALID = "user_keys_invalid";
+/** A key generation: a wire integer (else a plain bad request) of 1 to 2^32 - 1 (else `code`). @param {string} code @returns {Check} */
+const generation = (code) => (v) => {
+  int()(v);
+  if (v < 1 || v > MAX_KEY_GENERATION) refuse("key_generation is 1 to 2^32 - 1", code);
+};
+/** An e-mail of 1 to 254 bytes (UTF-8, as the server counts). @type {Check} */
+const email = (v) => {
+  str(v);
+  const n = new TextEncoder().encode(v).length;
+  if (n < 1 || n > MAX_EMAIL_BYTES) refuse("an e-mail has 1 to 254 bytes");
+};
+/** A contact book: base64url of 1 to 65 536 bytes; a larger one is `too_large`. @type {Check} */
+const contactsBlob = (v) => {
+  str(v);
+  const n = b64u.decode(v).length;
+  if (n === 0) refuse("an empty contact book");
+  if (n > MAX_CONTACTS_BLOB) refuse("a contact book has at most 65 536 bytes", "too_large");
+};
+/**
+ * A list of at most `max` objects of `spec`, checked when it is read (each entry first, as the server does).
+ * @param {Spec} spec
+ * @param {number} max
+ * @returns {Check}
+ */
+const capped = (spec, max) =>
+  withInner((v) => {
+    list(spec)(v);
+    if (v.length > max) refuse(`a list has at most ${max} entries`);
+  }, spec, true);
+/** The ids of the shares a stop ends: at most 10. @type {Check} */
+const shareIds = (v) => {
+  if (!Array.isArray(v)) refuse("not a list");
+  for (const item of v) str(item);
+  if (v.length > MAX_RECIPIENTS_PER_ITEM) refuse("a stop names at most 10 shares");
+  for (const item of v) id(item);
+};
+const signature = bytes(SIGNATURE_LEN);
+/** The public part of the user keys: what every answer that names another account's keys carries. @type {Spec} */
+const userKeys = [
+  ["key_generation", generation(USER_KEYS_INVALID)], ["sign_public", bytes(32, USER_KEYS_INVALID)],
+  ["seal_public", bytes(32, USER_KEYS_INVALID)], ["self_sig", bytes(SIGNATURE_LEN, USER_KEYS_INVALID)],
+];
+/** The caller's own user keys, with the sealed seeds; the body of `PUT /api/sharing/keys/self` too. @type {Spec} */
+const ownKeys = [...userKeys, ["keys_wrap", bytes(KEYS_WRAP_LEN, USER_KEYS_INVALID)], ["vk_epoch", int()]];
+/** One share of the outgoing list. @type {Spec} */
+const outgoingShare = [
+  ["share_id", id], ["item_id", id], ["recipient_id", id], ["recipient_email", email],
+  ["key_generation", generation("bad_request")], ["recipient_keys", nested(userKeys)], ["paused", bool],
+  ["created_at", int()],
+];
+/** One item of the outgoing list: shared now or before, with its newest signed revision. @type {Spec} */
+const outgoingItem = [["item_id", id], ["signed_rev", int()], ["ik_commit", b32], ["rekey_due", bool]];
+/** One share of the inbox. @type {Spec} */
+const inboxShare = [
+  ["share_id", id], ["sharer_id", id], ["sharer_vault_id", id], ["sharer_email", email],
+  ["sharer_keys", nested(userKeys)], ["item_id", id], ["rev", int()], ["key_generation", generation("bad_request")],
+  ["ik_seal", bytes(IK_SEAL_LEN)], ["grant_sig", signature], ["created_at", int()],
+];
+/** The write of a stop, a re-key or a resume: a live row under a new item key. @type {Spec} */
+const stopWrite = [["base_rev", int()], ["blob", b], ["tag", b32], ["idem", id]];
+/** A share that stays, sealed again. @type {Spec} */
+const reseal = [
+  ["share_id", id], ["key_generation", generation("bad_request")], ["ik_seal", bytes(IK_SEAL_LEN)],
+  ["grant_sig", signature],
+];
+
 /** One operation of a batch: a put request with the item id in the body. @type {Spec} */
 const batchOp = [
   ["id", id], ["base_rev", int()], ["blob", b, true], ["tag", b32, true], ["deleted", bool, true],
@@ -461,6 +555,38 @@ export const SHAPES = Object.freeze({
   invite_check_req: [["invite", inviteToken]],
   invite_check_res: [["expires_at", int()], ["invited_by", actorName]],
   account_events_res: [["events", eventList], ["more", bool]],
+  // Sharing (delivery 2). `keys` in an answer is the public part only; only `keys/self` has `keys_wrap`.
+  user_keys_self_res: ownKeys,
+  user_keys_put_req: ownKeys,
+  lookup_req: [["email", email]],
+  lookup_res: [["account_id", id], ["email", email], ["keys", nested(userKeys)]],
+  contacts_res: [["rev", int()], ["blob", contactsBlob, true]],
+  contacts_put_req: [["base_rev", int()], ["blob", contactsBlob]],
+  contacts_put_res: [["rev", int()]],
+  current_rev_res: [["current_rev", int()]],
+  share_create_req: [
+    ["share_id", id], ["item_id", id], ["recipient_id", id], ["key_generation", generation("bad_request")],
+    ["ik_seal", bytes(IK_SEAL_LEN)], ["grant_sig", signature], ["rev", int()], ["ik_commit", b32],
+    ["row_sig", signature],
+  ],
+  share_create_res: [["share_id", id]],
+  outgoing_res: [["shares", capped(outgoingShare, MAX_SHARES_OUT)], ["items", capped(outgoingItem, MAX_OUTGOING_ITEMS)]],
+  inbox_res: [["shares", capped(inboxShare, MAX_SHARES_IN)]],
+  shared_row_res: [
+    ["share_id", id], ["item_id", id], ["rev", int()], ["blob", b], ["tag", b32], ["ik_commit", b32],
+    ["row_sig", signature],
+  ],
+  row_unsigned_res: [["error", oneOf("row_unsigned")], ["signed_rev", int()]],
+  stop_req: [
+    ["item_id", id], ["stop", shareIds], ["write", nested(stopWrite)], ["ik_commit", b32], ["row_sig", signature],
+    ["reseal", capped(reseal, MAX_RECIPIENTS_PER_ITEM)],
+  ],
+  resume_req: [
+    ["item_id", id], ["write", nested(stopWrite)], ["ik_commit", b32], ["row_sig", signature],
+    ["reseal", capped(reseal, MAX_RECIPIENTS_PER_ITEM)],
+  ],
+  stop_res: [["rev", int()], ["seq", int()]],
+  row_sig_req: [["item_id", id], ["rev", int()], ["ik_commit", b32], ["row_sig", signature]],
 });
 
 /**
@@ -584,6 +710,8 @@ export const ERROR_STATUS = Object.freeze({
   import_window_open: 409, import_window_invalid: 409,
   dpop_invalid: 401, token_expired: 401, token_reused: 401, device_revoked: 401,
   invite_invalid: 403, email_taken: 409,
+  no_sharing_keys: 409, key_changed: 409, shares_changed: 409, row_unsigned: 409,
+  grant_invalid: 422, row_sig_invalid: 422, user_keys_invalid: 422,
 });
 
 /**
@@ -632,6 +760,19 @@ function conflictRowIsValid(value) {
   const neither = !present(value, "blob") && !present(value, "tag");
   if (value.deleted) return value.current_rev >= 1 && neither;
   return value.current_rev === 0 ? neither : rows;
+}
+
+/**
+ * The shares a stop, a re-key or a resume names: at most {@link MAX_RECIPIENTS_PER_ITEM} in `stop` and `reseal`
+ * together, each once. Whether they are exactly the item's active shares is the server's to check.
+ * @param {string[]} stop
+ * @param {{ share_id: string }[]} resealed
+ */
+function checkShares(stop, resealed) {
+  const ids = [...stop, ...resealed.map((r) => r.share_id)];
+  if (ids.length > MAX_RECIPIENTS_PER_ITEM || new Set(ids).size !== ids.length) {
+    refuse("stop and reseal name at most 10 shares together, each once");
+  }
 }
 
 /**
@@ -684,6 +825,14 @@ export function checkStep(kind, value) {
     if (!conflictRowIsValid(value)) {
       refuse("a conflict answer is a live row (blob and tag), a deleted one or an absent one (neither)");
     }
+  }
+  if (kind === "contacts_res" && (value.rev === 0) !== !present(value, "blob")) {
+    refuse("a contact book is there exactly when rev is not 0");
+  }
+  if (kind === "stop_req") checkShares(value.stop, value.reseal);
+  if (kind === "resume_req") {
+    if (value.reseal.length === 0) refuse("a resume reseals the resumed share");
+    checkShares([], value.reseal);
   }
   if (kind !== "put_item_req") return;
   const has = (/** @type {string} */ key) => value[key] !== undefined && value[key] !== null;

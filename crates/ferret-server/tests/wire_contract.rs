@@ -30,6 +30,13 @@ use ferret_server::wire::{
     AccountEventJson, AccountEventsRes, ActorJson, INVITE_CHARS, InviteCheckReq, InviteCheckRes,
     InviteToken, MAX_ACTOR_NAME, MAX_EVENTS_PAGE,
 };
+use ferret_server::wire::{
+    ContactsPutReq, ContactsPutRes, ContactsRes, CurrentRevRes, IK_COMMIT_LEN, IK_SEAL_LEN,
+    InboxRes, KEYS_WRAP_LEN, LookupReq, LookupRes, MAX_CONTACTS_BLOB, MAX_EMAIL_BYTES,
+    MAX_KEY_GENERATION, MAX_OUTGOING_ITEMS, MAX_RECIPIENTS_PER_ITEM, MAX_SHARES_IN, MAX_SHARES_OUT,
+    OutgoingRes, ROW_UNSIGNED, ResumeReq, RowSigReq, RowUnsignedRes, SIGNATURE_LEN, ShareCreateReq,
+    ShareCreateRes, SharedRowRes, StopReq, StopRes, UserKeysJson, UserKeysPutReq, UserKeysSelfRes,
+};
 use ferret_server_auth::{AuthError, DenyReason, Malformed, SessionScope};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -156,6 +163,24 @@ fn round_trip(shape: &str, text: &str) -> Result<String, serde_json::Error> {
         "invite_check_req" => through::<InviteCheckReq>(text),
         "invite_check_res" => through::<InviteCheckRes>(text),
         "account_events_res" => through::<AccountEventsRes>(text),
+        "user_keys_self_res" => through::<UserKeysSelfRes>(text),
+        "user_keys_put_req" => through::<UserKeysPutReq>(text),
+        "lookup_req" => through::<LookupReq>(text),
+        "lookup_res" => through::<LookupRes>(text),
+        "contacts_res" => through::<ContactsRes>(text),
+        "contacts_put_req" => through::<ContactsPutReq>(text),
+        "contacts_put_res" => through::<ContactsPutRes>(text),
+        "current_rev_res" => through::<CurrentRevRes>(text),
+        "share_create_req" => through::<ShareCreateReq>(text),
+        "share_create_res" => through::<ShareCreateRes>(text),
+        "outgoing_res" => through::<OutgoingRes>(text),
+        "inbox_res" => through::<InboxRes>(text),
+        "shared_row_res" => through::<SharedRowRes>(text),
+        "row_unsigned_res" => through::<RowUnsignedRes>(text),
+        "stop_req" => through::<StopReq>(text),
+        "resume_req" => through::<ResumeReq>(text),
+        "stop_res" => through::<StopRes>(text),
+        "row_sig_req" => through::<RowSigReq>(text),
         other => panic!("no shape for the fixture kind {other}"),
     }
 }
@@ -220,6 +245,73 @@ const SHAPES: &[&str] = &[
     "invite_check_req",
     "invite_check_res",
     "account_events_res",
+    "user_keys_self_res",
+    "user_keys_put_req",
+    "lookup_req",
+    "lookup_res",
+    "contacts_res",
+    "contacts_put_req",
+    "contacts_put_res",
+    "current_rev_res",
+    "share_create_req",
+    "share_create_res",
+    "outgoing_res",
+    "inbox_res",
+    "shared_row_res",
+    "row_unsigned_res",
+    "stop_req",
+    "resume_req",
+    "stop_res",
+    "row_sig_req",
+];
+
+/// The shapes of sharing (`/api/sharing/*`).
+const L2_SHAPES: &[&str] = &[
+    "user_keys_self_res",
+    "user_keys_put_req",
+    "lookup_req",
+    "lookup_res",
+    "contacts_res",
+    "contacts_put_req",
+    "contacts_put_res",
+    "current_rev_res",
+    "share_create_req",
+    "share_create_res",
+    "outgoing_res",
+    "inbox_res",
+    "shared_row_res",
+    "row_unsigned_res",
+    "stop_req",
+    "resume_req",
+    "stop_res",
+    "row_sig_req",
+];
+
+/// The fixtures of sharing, in name order.
+const L2_FIXTURES: &[&str] = &[
+    "contacts_put_req.json",
+    "contacts_put_res.json",
+    "contacts_res.empty.json",
+    "contacts_res.json",
+    "current_rev_res.json",
+    "inbox_res.empty.json",
+    "inbox_res.json",
+    "lookup_req.json",
+    "lookup_res.json",
+    "outgoing_res.empty.json",
+    "outgoing_res.json",
+    "resume_req.json",
+    "row_sig_req.json",
+    "row_unsigned_res.json",
+    "share_create_req.json",
+    "share_create_res.json",
+    "shared_row_res.json",
+    "stop_req.json",
+    "stop_req.rekey.json",
+    "stop_res.json",
+    "user_keys_put_req.json",
+    "user_keys_put_req.rotation.json",
+    "user_keys_self_res.json",
 ];
 
 /// The shapes of several accounts: registration with an invitation, the check
@@ -944,6 +1036,18 @@ fn check_step(shape: &str, text: &str) -> Result<(), &'static str> {
         "restore_rows_res" => {
             let page: RestoreRowsRes = serde_json::from_str(text).unwrap();
             page.validate().map_err(|e| e.code())
+        }
+        "contacts_res" => {
+            let book: ContactsRes = serde_json::from_str(text).unwrap();
+            book.validate().map_err(|e| e.code())
+        }
+        "stop_req" => {
+            let stop: StopReq = serde_json::from_str(text).unwrap();
+            stop.validate().map_err(|e| e.code())
+        }
+        "resume_req" => {
+            let resume: ResumeReq = serde_json::from_str(text).unwrap();
+            resume.validate().map_err(|e| e.code())
         }
         _ => Ok(()),
     }
@@ -2018,6 +2122,61 @@ fn invalid_cases_are_refused_the_same_way_in_rust_and_js() {
             .any(|case| case.shape == "register_start_req_invite"
                 && case.error == "malformed_registration_request")
     );
+
+    // The shapes of sharing, the same way.
+    let l2: Vec<&Invalid> = cases
+        .iter()
+        .filter(|case| L2_SHAPES.contains(&case.shape.as_str()))
+        .collect();
+    assert!(l2.len() >= 500, "found only {} cases", l2.len());
+    for case in &l2 {
+        assert_refused(case);
+    }
+    for shape in L2_SHAPES {
+        assert!(l2.iter().any(|case| case.shape == *shape), "{shape}");
+    }
+    for shape in ["contacts_res", "stop_req", "resume_req"] {
+        assert!(
+            l2.iter()
+                .any(|case| case.shape == shape && case.layer == "validate"),
+            "{shape}"
+        );
+    }
+    for code in ["user_keys_invalid", "too_large"] {
+        assert!(l2.iter().any(|case| case.error == code), "{code}");
+    }
+    // An item key sealed in 79 and 81 bytes, 11 shares in `reseal`, an e-mail
+    // of 255 characters and a key generation of 0, wherever they occur.
+    for name in [
+        "share_create_req ik_seal one short",
+        "share_create_req ik_seal one long",
+        "inbox_res share ik_seal one short",
+        "inbox_res share ik_seal one long",
+        "stop_req reseal ik_seal one short",
+        "stop_req reseal ik_seal one long",
+        "stop_req with 11 in reseal",
+        "resume_req with 11 in reseal",
+        "stop_req with 11 in stop",
+        "stop_req: 4 in stop and 7 in reseal",
+        "lookup_req email 255 characters",
+        "lookup_req email 255 bytes in 128 characters",
+        "lookup_res email 255 characters",
+        "inbox_res share sharer_email 255 characters",
+        "outgoing_res share recipient_email 255 characters",
+        "user_keys_put_req key_generation 0",
+        "user_keys_put_req key_generation 2^32",
+        "lookup_res keys key_generation 0",
+        "share_create_req key_generation 0",
+        "stop_req reseal key_generation 0",
+        "contacts_put_req blob of 65 537 bytes",
+        "contacts_res: rev 0 with a book",
+        "resume_req: an empty reseal",
+    ] {
+        assert!(
+            l2.iter().any(|case| case.name == name),
+            "no case named {name}"
+        );
+    }
 }
 
 #[test]
@@ -3462,11 +3621,16 @@ fn invite_codes_have_their_statuses_on_both_sides() {
         assert_eq!(ApiError::coded(code).status.as_u16(), status, "{code}");
         assert_eq!(golden[code], status, "{code} in error_statuses.json");
     }
-    // They close the list, after the codes of devices, so the older list is
-    // unchanged.
-    let new = ["invite_invalid", "email_taken"];
-    assert_eq!(&ERROR_CODES[ERROR_CODES.len() - 2..], new);
-    assert_eq!(&codes[codes.len() - 2..], new);
+    // They follow the codes of devices, so the older list is unchanged; only
+    // the codes of sharing come after them.
+    let at = ERROR_CODES
+        .iter()
+        .position(|c| *c == "invite_invalid")
+        .unwrap();
+    assert_eq!(ERROR_CODES[at - 1], "device_revoked");
+    assert_eq!(&ERROR_CODES[at..at + 2], ["invite_invalid", "email_taken"]);
+    assert_eq!(ERROR_CODES[at + 2], "no_sharing_keys");
+    assert_eq!(codes, ERROR_CODES);
 }
 
 #[test]
@@ -3561,4 +3725,841 @@ fn an_event_kind_is_1_to_64_of_a_to_z_and_underscore_and_a_name_at_most_254_char
     assert!(check("").is_ok(), "an invitation whose maker is gone");
     assert!(check(&"a".repeat(254)).is_ok());
     assert!(check(&"a".repeat(255)).is_err());
+}
+
+// ---------------------------------------------------------- sharing
+
+#[test]
+fn wire_contract_fixtures_cover_every_sharing_shape() {
+    // `web/test/unit/wire.test.mjs` reads the same files under the same names.
+    let all = fixtures();
+    let l2: Vec<&(String, String)> = all
+        .iter()
+        .filter(|(_, shape)| L2_SHAPES.contains(&shape.as_str()))
+        .collect();
+    assert_eq!(
+        l2.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(),
+        L2_FIXTURES
+    );
+    for (name, shape) in &l2 {
+        let text = read(name);
+        let text = text.trim_end_matches('\n');
+        assert_eq!(
+            round_trip(shape, text).unwrap_or_else(|e| panic!("{name}: {e}")),
+            text,
+            "{name} changes when it is read and written"
+        );
+        assert_eq!(check_step(shape, text), Ok(()), "{name}");
+        assert!(
+            !has_null(&serde_json::from_str::<Value>(text).unwrap()),
+            "{name}"
+        );
+    }
+    for shape in L2_SHAPES {
+        assert!(SHAPES.contains(shape), "{shape}");
+    }
+    assert_eq!(
+        (IK_SEAL_LEN, KEYS_WRAP_LEN, SIGNATURE_LEN, IK_COMMIT_LEN),
+        (80, 104, 64, 32)
+    );
+    assert_eq!(KEYS_WRAP_LEN, 24 + 64 + 16, "nonce, two seeds, tag");
+    assert_eq!(IK_SEAL_LEN, 32 + 32 + 16, "enc, the item key, tag");
+    assert_eq!(MAX_KEY_GENERATION, u64::from(u32::MAX));
+    assert_eq!(
+        (
+            MAX_RECIPIENTS_PER_ITEM,
+            MAX_SHARES_OUT,
+            MAX_SHARES_IN,
+            MAX_OUTGOING_ITEMS,
+            MAX_CONTACTS_BLOB,
+            MAX_EMAIL_BYTES
+        ),
+        (10, 1_000, 1_000, 10_000, 65_536, 254)
+    );
+
+    // The caller's own keys, in the order the server writes them; the upload
+    // has the same fields, and a rotation a higher generation.
+    let own: UserKeysSelfRes = parse("user_keys_self_res.json");
+    assert!(read("user_keys_self_res.json").starts_with(r#"{"key_generation":1,"sign_public":""#));
+    assert_eq!(
+        keys(&json_of("user_keys_self_res.json")),
+        BTreeSet::from([
+            "key_generation",
+            "sign_public",
+            "seal_public",
+            "self_sig",
+            "keys_wrap",
+            "vk_epoch"
+        ])
+    );
+    let put: UserKeysPutReq = parse("user_keys_put_req.json");
+    assert_eq!(put, own);
+    let rotation: UserKeysPutReq = parse("user_keys_put_req.rotation.json");
+    assert_eq!(rotation.key_generation, own.key_generation + 1);
+    assert_ne!(rotation.sign_public, own.sign_public);
+    assert_ne!(rotation.keys_wrap, own.keys_wrap);
+    // Another account's keys are the public part only, never `keys_wrap`.
+    let public = serde_json::to_value(own.public()).unwrap();
+    assert_eq!(
+        keys(&public),
+        BTreeSet::from(["key_generation", "sign_public", "seal_public", "self_sig"])
+    );
+    let lookup: LookupRes = parse("lookup_res.json");
+    let asked: LookupReq = parse("lookup_req.json");
+    assert_eq!(lookup.email, asked.email);
+    assert_eq!(keys(&json_of("lookup_res.json")["keys"]), keys(&public));
+    for (name, path) in [
+        ("inbox_res.json", "/shares/0/sharer_keys"),
+        ("outgoing_res.json", "/shares/0/recipient_keys"),
+    ] {
+        let part = json_of(name).pointer(path).unwrap().clone();
+        assert_eq!(keys(&part), keys(&public), "{name}");
+        let read: UserKeysJson = serde_json::from_value(part).unwrap();
+        assert_eq!(read.key_generation, 1, "{name}");
+    }
+
+    // The contact book: none at revision 0; an upload stores `base_rev + 1`.
+    let empty: ContactsRes = parse("contacts_res.empty.json");
+    assert_eq!((empty.rev, empty.blob.is_none()), (0, true));
+    let book: ContactsRes = parse("contacts_res.json");
+    let upload: ContactsPutReq = parse("contacts_put_req.json");
+    let stored: ContactsPutRes = parse("contacts_put_res.json");
+    assert_eq!(upload.base_rev, book.rev);
+    assert_eq!(stored.rev, upload.base_rev + 1);
+    let current: CurrentRevRes = parse("current_rev_res.json");
+    assert_eq!(current.current_rev, stored.rev);
+
+    // A share: the answer names it, and the outgoing list has it with its item.
+    let share: ShareCreateReq = parse("share_create_req.json");
+    let made: ShareCreateRes = parse("share_create_res.json");
+    assert_eq!(made.share_id, share.share_id);
+    assert_eq!(share.recipient_id, lookup.account_id);
+    let outgoing: OutgoingRes = parse("outgoing_res.json");
+    let first = &outgoing.shares[0];
+    assert_eq!(
+        (first.share_id, first.item_id, first.recipient_id),
+        (share.share_id, share.item_id, share.recipient_id)
+    );
+    assert_eq!(first.recipient_email, lookup.email);
+    assert!(outgoing.shares.iter().any(|s| s.paused), "a paused share");
+    assert!(
+        outgoing
+            .shares
+            .iter()
+            .all(|s| outgoing.items.iter().any(|item| item.item_id == s.item_id))
+    );
+    let shared = outgoing
+        .items
+        .iter()
+        .find(|item| item.item_id == share.item_id)
+        .unwrap();
+    assert_eq!(
+        (shared.signed_rev, shared.ik_commit, shared.rekey_due),
+        (share.rev, share.ik_commit, false)
+    );
+    assert!(
+        outgoing.items.iter().any(
+            |item| item.rekey_due && !outgoing.shares.iter().any(|s| s.item_id == item.item_id)
+        ),
+        "an item whose last share ended without a re-key"
+    );
+    let none: OutgoingRes = parse("outgoing_res.empty.json");
+    assert!(none.shares.is_empty() && none.items.is_empty());
+
+    // The inbox carries the sharer's vault, which the item's AAD names; the
+    // row of the share is its newest signed revision.
+    let inbox: InboxRes = parse("inbox_res.json");
+    let received = &inbox.shares[0];
+    assert_ne!(received.sharer_vault_id, received.sharer_id);
+    let row: SharedRowRes = parse("shared_row_res.json");
+    assert_eq!(
+        (row.share_id, row.item_id, row.rev),
+        (received.share_id, received.item_id, received.rev)
+    );
+    assert!(parse::<InboxRes>("inbox_res.empty.json").shares.is_empty());
+    let waiting: RowUnsignedRes = parse("row_unsigned_res.json");
+    assert_eq!(waiting.error, ROW_UNSIGNED);
+    assert_eq!(waiting, RowUnsignedRes::new(waiting.signed_rev));
+    assert_eq!(
+        serde_json::to_string(&RowUnsignedRes::new(3)).unwrap(),
+        r#"{"error":"row_unsigned","signed_rev":3}"#
+    );
+
+    // A stop ends one share and reseals the other; a re-key ends none and
+    // reseals both; a resume reseals both and has no `stop`.
+    let stop: StopReq = parse("stop_req.json");
+    assert_eq!(stop.stop, [share.share_id]);
+    assert_eq!(stop.reseal.len(), 1);
+    assert_eq!(stop.reseal[0].key_generation, 2);
+    let rekey: StopReq = parse("stop_req.rekey.json");
+    assert!(rekey.stop.is_empty());
+    assert_eq!(rekey.reseal.len(), outgoing.shares.len());
+    let resume: ResumeReq = parse("resume_req.json");
+    assert_eq!(resume.reseal.len(), outgoing.shares.len());
+    assert!(!keys(&json_of("resume_req.json")).contains("stop"));
+    assert_eq!(
+        keys(&json_of("stop_req.json")["write"]),
+        BTreeSet::from(["base_rev", "blob", "tag", "idem"])
+    );
+    let answer: StopRes = parse("stop_res.json");
+    assert_eq!(answer.rev, stop.write.base_rev + 1);
+    let signed: RowSigReq = parse("row_sig_req.json");
+    assert_eq!(signed.item_id, share.item_id);
+    assert_eq!(
+        signed.ik_commit, share.ik_commit,
+        "an edit keeps the item key"
+    );
+
+    // The bytes have the sizes of the spec.
+    assert_eq!(
+        len_of(&json_of("user_keys_self_res.json")["keys_wrap"]),
+        104
+    );
+    assert_eq!(len_of(&json_of("share_create_req.json")["ik_seal"]), 80);
+    assert_eq!(len_of(&json_of("share_create_req.json")["grant_sig"]), 64);
+    assert_eq!(len_of(&json_of("shared_row_res.json")["row_sig"]), 64);
+    assert_eq!(len_of(&json_of("shared_row_res.json")["ik_commit"]), 32);
+    assert!(len_of(&json_of("contacts_res.json")["blob"]) <= MAX_CONTACTS_BLOB);
+}
+
+#[test]
+fn sharing_codes_have_their_statuses_on_both_sides() {
+    let golden: serde_json::Map<String, Value> =
+        serde_json::from_str(&read("error_statuses.json")).unwrap();
+    let codes: Vec<String> = serde_json::from_str(&read("error_codes.json")).unwrap();
+    let sharing = [
+        ("no_sharing_keys", 409),
+        ("key_changed", 409),
+        ("shares_changed", 409),
+        ("row_unsigned", 409),
+        ("grant_invalid", 422),
+        ("row_sig_invalid", 422),
+        ("user_keys_invalid", 422),
+    ];
+    for (code, status) in sharing {
+        assert!(ERROR_CODES.contains(&code), "{code}");
+        assert_eq!(
+            ferret_server::error::status_of(code).as_u16(),
+            status,
+            "{code}"
+        );
+        assert_eq!(ApiError::coded(code).status.as_u16(), status, "{code}");
+        assert_eq!(golden[code], status, "{code} in error_statuses.json");
+    }
+    // They close the list, after the codes of several accounts, so every older
+    // code keeps its place.
+    let new: Vec<&str> = sharing.iter().map(|(code, _)| *code).collect();
+    assert_eq!(&ERROR_CODES[ERROR_CODES.len() - new.len()..], &new[..]);
+    assert_eq!(&codes[codes.len() - new.len()..], &new[..]);
+    assert_eq!(
+        ERROR_CODES[ERROR_CODES.len() - new.len() - 1],
+        "email_taken"
+    );
+    assert_eq!(ROW_UNSIGNED, "row_unsigned");
+}
+
+#[test]
+fn every_existing_fixture_is_unchanged_byte_for_byte() {
+    // No wire shape of an older release changes (GC 99): every fixture that
+    // was there before sharing has the SHA-256 it had. The lists of codes and
+    // of invalid inputs grow at their end, and are checked by their own tests.
+    let before: &[(&str, &str)] = &[
+        (
+            "account_events_res.empty.json",
+            "210167aa140b28bbfc2df6c2883df320bca47eca7d43c4913d0fbc9719b235b7",
+        ),
+        (
+            "account_events_res.json",
+            "956490147d1091b51412147fb01a0f9b99f9170402d05c129b74751af5dd3e93",
+        ),
+        (
+            "account_events_res.more.json",
+            "93e1105f6b8eb04a2c8669b44f43023fea7a59a85a560d4b06ef0987a050d0a8",
+        ),
+        (
+            "batch_req.json",
+            "620f09d88011a9a063358f80e88f7b4f7c15f4fd17bae1dae45eb0d97f8eddab",
+        ),
+        (
+            "batch_req_import.json",
+            "260438ccd855002e1e4ee137eac4ff272e1e6047b96adacdae7fe71535786b28",
+        ),
+        (
+            "batch_res.json",
+            "1def404205199ea50222696215dc5069be60ee16134eb6ea21074ec021faf45e",
+        ),
+        (
+            "batch_res.restore_epoch_changed.json",
+            "6d400204beacf7bd1e80875ba300d9cea4a066a219c8b4603e56966f8f399577",
+        ),
+        (
+            "challenge_res.json",
+            "3cf9b30e2df723edf96eb43485d67b97562d7ea88bc7c5089eb4eadcbd9b899c",
+        ),
+        (
+            "change.deleted.json",
+            "dd35bff6335286ebae38ab17a3785f42e0a43db6fa5044df19f7d8112794eb5b",
+        ),
+        (
+            "change.live.json",
+            "a58b761e6e64c5997d8dc53477cfa78b6ff8c20e70e286e124824f7a6ae06372",
+        ),
+        (
+            "changes_res.empty.json",
+            "fbbeb9dfe01269f04e9a39daf340b280148f22ffea19aa5a2c0edf8d8ae6aac6",
+        ),
+        (
+            "changes_res.json",
+            "526b55027180b2a294f7195de34f17c28bf6e1512ccbfca30ddf42793f256d9d",
+        ),
+        (
+            "checkpoint.json",
+            "54d7c83206543f59b935ba7788de0c2938a5d98c1e83395f69fb914373b14856",
+        ),
+        (
+            "checkpoint_head.json",
+            "cab7cb824272bdf00f89eafb1be4000df43dca0883a853de08a358665cade3f1",
+        ),
+        (
+            "checkpoint_put_req.json",
+            "fa902b63eb198134f1e44e39d180d1d497cc1c6c4a680a597b2774fcf55be294",
+        ),
+        (
+            "checkpoint_put_req.restore_epoch.json",
+            "5eb3280cf0b25a926b00e7eb7c4401508d99dea39b2a4845e4b38783dbf4e4d9",
+        ),
+        (
+            "checkpoint_put_res.json",
+            "aa540cbfddb7d6cf092068f12a5d0181a6d38c2bb773f132a6915382d464de37",
+        ),
+        (
+            "checkpoint_stale_res.json",
+            "681f244eb3865ef432838f656cd53ab0f973f06bb1a89c3b1c3fd6fd97940a76",
+        ),
+        (
+            "conflict_res.absent.json",
+            "6a8d8f722a2ad94febab7aff44dd0d735db41e9038f7a77c7cecf57f3adedb28",
+        ),
+        (
+            "conflict_res.deleted.json",
+            "35b9d779aa39c592d1c49cf59c6a42e09726044f9fa995ee5fb82d9dea16e8cf",
+        ),
+        (
+            "conflict_res.live.json",
+            "78923fa817f45b095f9f37994ee148332b9d39b3162fbe669cbab1f1f61af726",
+        ),
+        (
+            "devices_res.empty.json",
+            "29acfbb6109bf6a44bc4998a570f95d220a2840e7eb532580682057dd217478b",
+        ),
+        (
+            "devices_res.json",
+            "23fa1555f9fad53db2e0f7607ddf6df844ef0e172d0a14421b0aa6726206c418",
+        ),
+        (
+            "devices_res.more.json",
+            "1d5d96e25884bf043bca7802028ca6acdd55f8e31219235cad9a2d016f7b92a5",
+        ),
+        (
+            "dpop_jwk.json",
+            "4ec76157d4257a2dbfcf6da42b47ea72b3bd9501af8bd4129c1bae9e96e354b0",
+        ),
+        (
+            "error_res.json",
+            "3341bff062d83e3afeb943f83bbb079f5b45cc050e796ec282dde50b5906cb31",
+        ),
+        (
+            "handoff_redeem_req.json",
+            "715ff3826f8c3ca4ad98e23fe772c3032a0a07806d8d65be63a1e65694c8befa",
+        ),
+        (
+            "handoff_redeem_res.json",
+            "4ea4e9a78a5a250b6c520fbf776561575b071116cc3ac1aefea992424abe98df",
+        ),
+        (
+            "handoff_req.json",
+            "998d66d915249090f2bb76398a3deed57690b70322b2afb26841554d5cb4ed91",
+        ),
+        (
+            "handoff_req.reauth.json",
+            "19e31e0a93bc379e42b397941b604dd7ef64d5b0192a978533b58ace89b62ba2",
+        ),
+        (
+            "handoff_res.json",
+            "bedb0939bc7790da687c04f0ae6a0e417b8863efc049acb74ea84d4c6b78c7eb",
+        ),
+        (
+            "headers.json",
+            "b6f38f9b346744e2c81f5800eb77ade251c299129b6526074ab071b5b1ca1940",
+        ),
+        (
+            "import_window_req.json",
+            "452a2210718d7fca185b3c61f86417224d8a0fe115cb96971ae5a3365e204f76",
+        ),
+        (
+            "import_window_res.json",
+            "068fcabd39047dee3e38da4ca6ef0c2e5f8a81daa3c7f7c56a47bfacc8f2e594",
+        ),
+        (
+            "invite_check_req.json",
+            "a6ac7cc19cbfa2b1b91e1441e2d3eb22df9bbe0852dd24c7ac44664eb857b07a",
+        ),
+        (
+            "invite_check_res.json",
+            "ae8db0f206bf0f6f7483cc9a65da7dec8c8112389dd8b353cb184f2c3a53e8b0",
+        ),
+        (
+            "items_res.json",
+            "a36a3f41be639cc52a64b4901bb5487581e652244f03a07347f0273687e9218a",
+        ),
+        (
+            "items_res.last.json",
+            "f001cdb3df3a37c4ea63f88bcbfd922ce77accb428ca9a1142c30da6d44f779f",
+        ),
+        (
+            "login_finish_req.device.json",
+            "5495692df050d8c23ca62581f7c4f4897a6e22c5f6249f343c02bd8cc912ea0b",
+        ),
+        (
+            "login_finish_req.json",
+            "9266c302d9b93cfcb6551ee73d4bbc2221b0e4338d28f65a68c90b0805be9a0a",
+        ),
+        (
+            "login_finish_req.minimal.json",
+            "35e73c9cf5ad3e4c9126cf1b9eaf21f2f40dadcaf620bfea580b213da7e5404b",
+        ),
+        (
+            "login_finish_req.reauth.json",
+            "11879deb48a900f769ba189b928e7a61e48590a1434384187640db737eb81208",
+        ),
+        (
+            "login_finish_res.device.json",
+            "e9d4d5adb4f1a9fc546d911d6693fdbd7c3ea318380195e978981ed0ed4e52df",
+        ),
+        (
+            "login_finish_res.json",
+            "fb46417eed46c0d6dc46ffd6ac89bfee471d126e144483762e0c5b854d44482d",
+        ),
+        (
+            "login_start_req.json",
+            "93dc0ae0caf0513d228dbcfa7977118623b57f04278e1dcbc98a10202ccc6d8e",
+        ),
+        (
+            "login_start_req.reauth.json",
+            "213ed84992ebb8fb7e27b76dd23e31c921dab5b11a33026f16f9a93b567acf20",
+        ),
+        (
+            "login_start_res.json",
+            "59447011872206d81063907e95d201ca5bd7663549db5c391aa70bdf2b48a343",
+        ),
+        (
+            "methods_res.json",
+            "ac9d191b66ea0621d8b26b4f68cfdc28944407040f3bcbaedd8c73de498ecb62",
+        ),
+        (
+            "password_put_req.json",
+            "1cb6ffc00c5a3d0faa129d8e28e7452109e31ff8cc7dcc075d2aae4fbccd59d9",
+        ),
+        (
+            "password_put_res.json",
+            "5faa978b059e64c3335a6220e853ea3d8341fc5acbb9b348a4599d22e60bc68f",
+        ),
+        (
+            "put_item_req.live.json",
+            "f83e6bfee98ccef8c7020edf803a8f84e601b16c9f78d737239a5f4a55e612ff",
+        ),
+        (
+            "put_item_req.restore_epoch.json",
+            "537b52faaa5d8c4ab34c2267a776cef311453366899b0b6d8a4074410c27db09",
+        ),
+        (
+            "put_item_req.resurrect.json",
+            "e07a22e486581fdc8e826f2d14b20bb7a85ef6063e86ec58687c19386e4885b6",
+        ),
+        (
+            "put_item_req.tombstone.json",
+            "da5dd3a1abb248154e22fb2843a27815376fc5f698d84876161082e704cc0a9e",
+        ),
+        (
+            "put_item_res.json",
+            "8e3b989c3ea87a97e7adaf71ebd6b2116ddcce6feab11e61c0b1fffe0dd024a3",
+        ),
+        (
+            "put_item_res.replayed.json",
+            "08a8ad26e2218d6a5054ca8d479fdfea76d14b6ffc83707ab3a15697f20123f6",
+        ),
+        (
+            "recover_req.json",
+            "175bb1fc23e71bc27f703acdbaca2bd6aa7773a7274d3ce3a5cc0efde33b9647",
+        ),
+        (
+            "recover_res.json",
+            "247c3a246ff97eb2a4788005d24ca807f065569cf4f2ab3b8ad770376824ee20",
+        ),
+        (
+            "recovery_put_req.json",
+            "af4ee10b4ee005e5bb84a1bcf59d94435494b9c86ea9af1f3831a468df0465b1",
+        ),
+        (
+            "recovery_put_res.json",
+            "e8ee49e5fe510f0a8cb6bb54137de2c03e485446b3cf3bf5009ac4bad698ea43",
+        ),
+        (
+            "recovery_res.json",
+            "3553109e07205a8adbcb9ae5a8869895fd6f78e5d140cba4b719bca19df1fe80",
+        ),
+        (
+            "redeem_req.json",
+            "10efa9134c90d75b7d006f8db5e830d71424698f1091094d55a1e882dbf5a236",
+        ),
+        (
+            "redeem_res.json",
+            "7801afa3360ddce5cce4bce208a0dfbeec0db36d08e392eed4ad377bfc395b4c",
+        ),
+        (
+            "register_finish_req.json",
+            "c6c1d0325d08ebdcae1c2e6d982de7fe9603e9746fb1480b54389b52b6d52a20",
+        ),
+        (
+            "register_finish_req.minimal.json",
+            "4f5cf657a960d6f892b1a2d7af59cdb88f0cb6b1259463b7fcc4f4e68eb3c010",
+        ),
+        (
+            "register_finish_res.json",
+            "8953f07a8ef2e339f61e3417d63129e2c4489c894c735712c97b5b1c92af2d55",
+        ),
+        (
+            "register_start_req.invite.json",
+            "7b632303b550f8ff36f1e74ae3308095fe35f234821df6de9256e7cb19938a73",
+        ),
+        (
+            "register_start_req.json",
+            "98950a8e736fe08de4faaa190a8d3c63f87a1f2c164b4f4f08279fcede4bc20e",
+        ),
+        (
+            "register_start_req.no_token.json",
+            "06f9b016d30181c9c95dff527762d1798e69c382426207838e748da54e5e56d1",
+        ),
+        (
+            "register_start_res.json",
+            "db294fa8f5c5d57d4d5c7b1672c21691faa46bb0b660f2a0035a0c070ce535d1",
+        ),
+        (
+            "reregister_start_req.json",
+            "14bf87e20963aa08b3445e3188def49ba0a6f3b888cb7dc449155121c408a956",
+        ),
+        (
+            "reregister_start_res.json",
+            "b961800713ca1be39db2eb04f6bfa40eaae767d199d55f2d0b6f9aa2e008f313",
+        ),
+        (
+            "restore_epoch_changed_res.json",
+            "92bb9e3644b91e890828c5916d33318d8d999953dfcddfa7dfb0e3da0a7e8431",
+        ),
+        (
+            "restore_rows_res.empty.json",
+            "f394c01e9d3193790535d872169b744e2c0cdaf06e8fdda8354b5f5e0c3455a2",
+        ),
+        (
+            "restore_rows_res.json",
+            "155de6287be32af318bd1c4ef6ab41a6d8ac406dd2975b239f737374b427fd15",
+        ),
+        (
+            "restore_rows_res.last.json",
+            "6b24a36a784ad5f83d9561c42a34b4492185ff6709b719293077f93c7e9cf0a8",
+        ),
+        (
+            "revoke_all_res.json",
+            "11b6f8422670e1989f4ce9b3b269bed3400e69b36dba84268a76676781bff319",
+        ),
+        (
+            "sealed_row.json",
+            "7c31dc6b9f715bcc27e0d992ee9de9fe576e962d7fda0fe1b277bf13e7f2333b",
+        ),
+        (
+            "session_res.admin.json",
+            "05dd0981a23ee77d590d98e39cf44f07082b09b94bf419d890354144cbc7fecc",
+        ),
+        (
+            "session_res.json",
+            "686621f0fa14024854836835e4505d43d45a0f9471e4fa145dd8d352bcae3660",
+        ),
+        (
+            "sync_event.json",
+            "aa540cbfddb7d6cf092068f12a5d0181a6d38c2bb773f132a6915382d464de37",
+        ),
+        (
+            "token_refresh_req.json",
+            "479ed51c6f43e6be5f10f5b0faf4a20479cc9607e3f85a9fabad3c65c55a482d",
+        ),
+        (
+            "token_res.json",
+            "5bb456dc242170c9e8daecbd4fb9459090f5122244604abcf46de1d28d5edcef",
+        ),
+        (
+            "token_revoke_req.json",
+            "4edd9a55e2d5b0fc62b769c355f361cf891a56e9cafb89dbcd52245bd32f49d5",
+        ),
+        (
+            "wrap.passkey.json",
+            "d681c0c402c7ee614a96747bfb40b1d5c91fb1716d8aaf1b1fe9bd653c6508fe",
+        ),
+        (
+            "wrap.password.json",
+            "e1bdb2ae9bd20135c1635bf6ba118f65c69af5749dd4debaa1c7d965e95441f7",
+        ),
+        (
+            "wrap.recovery.json",
+            "36c6e6a2de6d14f5698ff110f6ea211997614fd7c56836ba3e90509b3422c6ad",
+        ),
+    ];
+    assert_eq!(before.len(), 87);
+    for (name, sha256) in before {
+        let bytes = fs::read(dir().join(name)).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let digest: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        assert_eq!(&digest, sha256, "{name} changed");
+    }
+    // Every file is either one of those, one of sharing, or one that grows.
+    let known: BTreeSet<&str> = before
+        .iter()
+        .map(|(name, _)| *name)
+        .chain(L2_FIXTURES.iter().copied())
+        .chain([
+            "generate.mjs",
+            "invalid.json",
+            "error_codes.json",
+            "error_statuses.json",
+        ])
+        .collect();
+    for entry in fs::read_dir(dir()).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        assert!(known.contains(name.as_str()), "{name} is new");
+    }
+}
+
+#[test]
+fn sharing_lists_have_their_caps() {
+    let refused = |error: serde_json::Error| refusal_code(&error.to_string()).to_string();
+    // The outgoing list: 1 000 shares and 10 000 items.
+    let outgoing = json_of("outgoing_res.json");
+    let share = outgoing["shares"][0].clone();
+    let item = outgoing["items"][0].clone();
+    let with = |shares: usize, items: usize| json!({ "shares": vec![share.clone(); shares], "items": vec![item.clone(); items] });
+    assert!(
+        serde_json::from_value::<OutgoingRes>(with(MAX_SHARES_OUT, MAX_OUTGOING_ITEMS)).is_ok()
+    );
+    for (shares, items) in [(MAX_SHARES_OUT + 1, 0), (0, MAX_OUTGOING_ITEMS + 1)] {
+        let error = serde_json::from_value::<OutgoingRes>(with(shares, items)).unwrap_err();
+        assert_eq!(refused(error), "bad_request", "{shares} {items}");
+    }
+    // The inbox: 1 000 shares.
+    let received = json_of("inbox_res.json")["shares"][0].clone();
+    let inbox = |n: usize| json!({ "shares": vec![received.clone(); n] });
+    assert!(serde_json::from_value::<InboxRes>(inbox(MAX_SHARES_IN)).is_ok());
+    let error = serde_json::from_value::<InboxRes>(inbox(MAX_SHARES_IN + 1)).unwrap_err();
+    assert_eq!(refused(error), "bad_request");
+
+    // A stop: 10 shares in `stop` and `reseal` together, each once.
+    let stop = json_of("stop_req.json");
+    let sealed = stop["reseal"][0].clone();
+    let ids = |n: usize, kind: u8| -> Vec<Value> {
+        (0..n)
+            .map(|i| {
+                let mut id = [kind; 16];
+                id[15] = u8::try_from(i).unwrap();
+                json!(hex16::encode(&id))
+            })
+            .collect()
+    };
+    let reseals = |n: usize| -> Vec<Value> {
+        ids(n, 0x77)
+            .into_iter()
+            .map(|id| {
+                let mut one = sealed.clone();
+                one["share_id"] = id;
+                one
+            })
+            .collect()
+    };
+    let request = |stopped: usize, kept: usize| {
+        let mut value = stop.clone();
+        value["stop"] = json!(ids(stopped, 0x66));
+        value["reseal"] = json!(reseals(kept));
+        serde_json::from_value::<StopReq>(value)
+    };
+    for (stopped, kept) in [(0, 0), (10, 0), (0, 10), (3, 7), (1, 0)] {
+        let read = request(stopped, kept).unwrap();
+        assert_eq!(read.validate(), Ok(()), "{stopped} {kept}");
+    }
+    for (stopped, kept) in [(11, 0), (0, 11)] {
+        let error = request(stopped, kept).unwrap_err();
+        assert_eq!(refused(error), "bad_request", "{stopped} {kept}");
+    }
+    for (stopped, kept) in [(4, 7), (10, 1)] {
+        let read = request(stopped, kept).unwrap();
+        assert_eq!(
+            read.validate().map_err(|e| e.code()),
+            Err("bad_request"),
+            "{stopped} {kept}"
+        );
+    }
+    // A resume reseals 1 to 10 shares.
+    let resume = json_of("resume_req.json");
+    let resumed = |n: usize| {
+        let mut value = resume.clone();
+        value["reseal"] = json!(reseals(n));
+        serde_json::from_value::<ResumeReq>(value)
+    };
+    assert_eq!(resumed(1).unwrap().validate(), Ok(()));
+    assert_eq!(resumed(10).unwrap().validate(), Ok(()));
+    assert!(resumed(0).unwrap().validate().is_err());
+    assert!(resumed(11).is_err());
+}
+
+#[test]
+fn sharing_generations_emails_and_books_have_their_bounds() {
+    let refused = |error: serde_json::Error| refusal_code(&error.to_string()).to_string();
+    // A key generation is 1 to 2^32 - 1: out of it is `user_keys_invalid` for
+    // the user keys and `bad_request` for a share; no wire integer is always
+    // `bad_request`.
+    let own = json_of("user_keys_put_req.json");
+    let keys_at = |generation: Value| {
+        let mut value = own.clone();
+        value["key_generation"] = generation;
+        serde_json::from_value::<UserKeysPutReq>(value)
+    };
+    for good in [1_u64, MAX_KEY_GENERATION] {
+        assert_eq!(keys_at(json!(good)).unwrap().key_generation, good);
+    }
+    for (bad, code) in [
+        (json!(0), "user_keys_invalid"),
+        (json!(MAX_KEY_GENERATION + 1), "user_keys_invalid"),
+        (json!(1_u64 << 53), "bad_request"),
+        (json!(-1), "bad_request"),
+        (json!("1"), "bad_request"),
+    ] {
+        assert_eq!(refused(keys_at(bad.clone()).unwrap_err()), code, "{bad}");
+    }
+    let share = json_of("share_create_req.json");
+    let share_at = |generation: Value| {
+        let mut value = share.clone();
+        value["key_generation"] = generation;
+        serde_json::from_value::<ShareCreateReq>(value)
+    };
+    assert!(share_at(json!(MAX_KEY_GENERATION)).is_ok());
+    for bad in [json!(0), json!(MAX_KEY_GENERATION + 1)] {
+        assert_eq!(
+            refused(share_at(bad.clone()).unwrap_err()),
+            "bad_request",
+            "{bad}"
+        );
+    }
+
+    // An e-mail is 1 to 254 bytes, not characters.
+    let lookup = |email: &str| serde_json::from_value::<LookupReq>(json!({ "email": email }));
+    assert!(lookup(&"a".repeat(254)).is_ok());
+    assert!(lookup(&"\u{e9}".repeat(127)).is_ok(), "254 bytes");
+    for bad in ["", &"a".repeat(255), &format!("{}a", "\u{e9}".repeat(127))] {
+        assert_eq!(
+            refused(lookup(bad).unwrap_err()),
+            "bad_request",
+            "{}",
+            bad.len()
+        );
+    }
+
+    // A contact book is 1 to 65 536 bytes; a larger one is `too_large`.
+    let book = |n: usize| {
+        serde_json::from_value::<ContactsPutReq>(
+            json!({ "base_rev": 0, "blob": b64url::encode(&vec![7_u8; n]) }),
+        )
+    };
+    assert!(book(1).is_ok());
+    assert!(book(MAX_CONTACTS_BLOB).is_ok());
+    assert_eq!(refused(book(0).unwrap_err()), "bad_request");
+    assert_eq!(
+        refused(book(MAX_CONTACTS_BLOB + 1).unwrap_err()),
+        "too_large"
+    );
+}
+
+#[test]
+fn sharing_types_have_redacted_debug() {
+    let own: UserKeysSelfRes = parse("user_keys_self_res.json");
+    let lookup_req: LookupReq = parse("lookup_req.json");
+    let lookup: LookupRes = parse("lookup_res.json");
+    let book: ContactsRes = parse("contacts_res.json");
+    let upload: ContactsPutReq = parse("contacts_put_req.json");
+    let share: ShareCreateReq = parse("share_create_req.json");
+    let outgoing: OutgoingRes = parse("outgoing_res.json");
+    let inbox: InboxRes = parse("inbox_res.json");
+    let row: SharedRowRes = parse("shared_row_res.json");
+    let stop: StopReq = parse("stop_req.json");
+    let resume: ResumeReq = parse("resume_req.json");
+    let signed: RowSigReq = parse("row_sig_req.json");
+    let shown = [
+        (format!("{own:?}"), "UserKeysSelfRes([redacted])"),
+        (format!("{:?}", own.public()), "UserKeysJson([redacted])"),
+        (format!("{lookup_req:?}"), "LookupReq([redacted])"),
+        (format!("{lookup:?}"), "LookupRes([redacted])"),
+        (format!("{book:?}"), "ContactsRes([redacted])"),
+        (format!("{upload:?}"), "ContactsPutReq([redacted])"),
+        (
+            format!("{:?}", parse::<ContactsPutRes>("contacts_put_res.json")),
+            "ContactsPutRes([redacted])",
+        ),
+        (
+            format!("{:?}", parse::<CurrentRevRes>("current_rev_res.json")),
+            "CurrentRevRes([redacted])",
+        ),
+        (format!("{share:?}"), "ShareCreateReq([redacted])"),
+        (
+            format!("{:?}", parse::<ShareCreateRes>("share_create_res.json")),
+            "ShareCreateRes([redacted])",
+        ),
+        (format!("{outgoing:?}"), "OutgoingRes([redacted])"),
+        (
+            format!("{:?}", outgoing.shares[0]),
+            "OutgoingShareJson([redacted])",
+        ),
+        (
+            format!("{:?}", outgoing.items[0]),
+            "OutgoingItemJson([redacted])",
+        ),
+        (format!("{inbox:?}"), "InboxRes([redacted])"),
+        (
+            format!("{:?}", inbox.shares[0]),
+            "InboxShareJson([redacted])",
+        ),
+        (format!("{row:?}"), "SharedRowRes([redacted])"),
+        (
+            format!("{:?}", parse::<RowUnsignedRes>("row_unsigned_res.json")),
+            "RowUnsignedRes([redacted])",
+        ),
+        (format!("{stop:?}"), "StopReq([redacted])"),
+        (format!("{:?}", stop.write), "StopWriteJson([redacted])"),
+        (format!("{:?}", stop.reseal[0]), "ResealJson([redacted])"),
+        (format!("{resume:?}"), "ResumeReq([redacted])"),
+        (
+            format!("{:?}", parse::<StopRes>("stop_res.json")),
+            "StopRes([redacted])",
+        ),
+        (format!("{signed:?}"), "RowSigReq([redacted])"),
+    ];
+    for (shown, expected) in &shown {
+        assert_eq!(shown, expected);
+    }
+    // No e-mail and no byte of a key, a seal or a signature in any of them.
+    let all: String = shown.iter().map(|(text, _)| text.as_str()).collect();
+    for secret in [
+        lookup.email.clone(),
+        inbox.shares[0].sharer_email.clone(),
+        b64url::encode(&own.keys_wrap),
+        hex16::encode(&share.share_id),
+    ] {
+        assert!(!all.contains(&secret), "{secret}");
+    }
 }

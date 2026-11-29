@@ -186,6 +186,34 @@ const pageOfEvents = (n) =>
     actor_name: i % 2 === 0 ? "ada@example.test" : "",
   }));
 
+/** The public part of the user keys of `label` (Spec: Fase 1 § 4.5). */
+const userKeys = (label, generation = 1) => ({
+  key_generation: generation,
+  sign_public: b64(`${label} sign public`, 32),
+  seal_public: b64(`${label} seal public`, 32),
+  self_sig: b64(`${label} self sig`, 64),
+});
+/** The caller's own user keys, with the seeds sealed under the vault key. */
+const ownKeys = (generation = 1) => ({
+  ...userKeys(`own keys ${generation}`, generation),
+  keys_wrap: b64(`own keys wrap ${generation}`, 104),
+  vk_epoch: 1,
+});
+/** The write of a stop, a re-key or a resume: the item under a new item key. */
+const stopWrite = (label) => ({
+  base_rev: 4,
+  blob: envelope(`item shared ${label}`, 1, 200),
+  tag: b64(`item shared ${label} tag`, 32),
+  idem: id(`idem ${label}`),
+});
+/** A share that stays, sealed again to its recipient at `generation`. */
+const reseal = (label, generation) => ({
+  share_id: id(label),
+  key_generation: generation,
+  ik_seal: b64(`${label} new seal`, 80),
+  grant_sig: b64(`${label} new grant`, 64),
+});
+
 /** Every fixture: file name -> object. The type is the name before the first dot. */
 export function fixtures() {
   return {
@@ -567,6 +595,121 @@ export function fixtures() {
     // An account with more rows than a list holds: the first 200, and how many were left out.
     "devices_res.more.json": { devices: listedBrowsers(200), more: 7 },
     "revoke_all_res.json": { revoked: 3 },
+    // Sharing (delivery 2). The caller's own keys, as read and as uploaded
+    // (the first keys, and a rotation to the next generation).
+    "user_keys_self_res.json": ownKeys(),
+    "user_keys_put_req.json": ownKeys(),
+    "user_keys_put_req.rotation.json": ownKeys(2),
+    "lookup_req.json": { email: "grace@example.test" },
+    "lookup_res.json": { account_id: id("recipient account"), email: "grace@example.test", keys: userKeys("recipient") },
+    "contacts_res.json": { rev: 3, blob: b64("contact book 3", 1200) },
+    // An account with no book yet.
+    "contacts_res.empty.json": { rev: 0 },
+    "contacts_put_req.json": { base_rev: 3, blob: b64("contact book 4", 1216) },
+    "contacts_put_res.json": { rev: 4 },
+    "current_rev_res.json": { current_rev: 4 },
+    "share_create_req.json": {
+      share_id: id("share one"),
+      item_id: id("item shared"),
+      recipient_id: id("recipient account"),
+      key_generation: 1,
+      ik_seal: b64("share one seal", 80),
+      grant_sig: b64("share one grant", 64),
+      rev: 3,
+      ik_commit: b64("item shared ik commit", 32),
+      row_sig: b64("item shared row sig 3", 64),
+    },
+    "share_create_res.json": { share_id: id("share one") },
+    // Two shares of one item, one of them paused by a restore, and two items:
+    // the shared one, and one whose last share ended without a re-key.
+    "outgoing_res.json": {
+      shares: [
+        {
+          share_id: id("share one"),
+          item_id: id("item shared"),
+          recipient_id: id("recipient account"),
+          recipient_email: "grace@example.test",
+          key_generation: 1,
+          recipient_keys: userKeys("recipient"),
+          paused: false,
+          created_at: 1800000000,
+        },
+        {
+          share_id: id("share two"),
+          item_id: id("item shared"),
+          recipient_id: id("second recipient account"),
+          recipient_email: "hedy@example.test",
+          key_generation: 2,
+          recipient_keys: userKeys("second recipient", 2),
+          paused: true,
+          created_at: 1800000100,
+        },
+      ],
+      items: [
+        { item_id: id("item shared"), signed_rev: 3, ik_commit: b64("item shared ik commit", 32), rekey_due: false },
+        { item_id: id("item once shared"), signed_rev: 7, ik_commit: b64("item once shared ik commit", 32), rekey_due: true },
+      ],
+    },
+    "outgoing_res.empty.json": { shares: [], items: [] },
+    "inbox_res.json": {
+      shares: [
+        {
+          share_id: id("share in"),
+          sharer_id: id("sharer account"),
+          sharer_vault_id: id("sharer vault"),
+          sharer_email: "ada@example.test",
+          sharer_keys: userKeys("sharer"),
+          item_id: id("item received"),
+          rev: 3,
+          key_generation: 1,
+          ik_seal: b64("share in seal", 80),
+          grant_sig: b64("share in grant", 64),
+          created_at: 1800000000,
+        },
+      ],
+    },
+    "inbox_res.empty.json": { shares: [] },
+    "shared_row_res.json": {
+      share_id: id("share in"),
+      item_id: id("item received"),
+      rev: 3,
+      blob: envelope("item received", 1, 300),
+      tag: b64("item received tag", 32),
+      ik_commit: b64("item received ik commit", 32),
+      row_sig: b64("item received row sig 3", 64),
+    },
+    "row_unsigned_res.json": { error: "row_unsigned", signed_rev: 3 },
+    // A stop of one share that keeps the other, and a re-key (no share ends).
+    "stop_req.json": {
+      item_id: id("item shared"),
+      stop: [id("share one")],
+      write: stopWrite("stopped"),
+      ik_commit: b64("item shared stopped ik commit", 32),
+      row_sig: b64("item shared row sig 5", 64),
+      reseal: [reseal("share two", 2)],
+    },
+    "stop_req.rekey.json": {
+      item_id: id("item shared"),
+      stop: [],
+      write: stopWrite("rekeyed"),
+      ik_commit: b64("item shared rekeyed ik commit", 32),
+      row_sig: b64("item shared row sig 5 rekeyed", 64),
+      reseal: [reseal("share one", 1), reseal("share two", 2)],
+    },
+    "stop_res.json": { rev: 5, seq: 12 },
+    "resume_req.json": {
+      item_id: id("item shared"),
+      write: stopWrite("resumed"),
+      ik_commit: b64("item shared resumed ik commit", 32),
+      row_sig: b64("item shared row sig 5 resumed", 64),
+      reseal: [reseal("share two", 2), reseal("share one", 1)],
+    },
+    "row_sig_req.json": {
+      item_id: id("item shared"),
+      rev: 4,
+      ik_commit: b64("item shared ik commit", 32),
+      row_sig: b64("item shared row sig 4", 64),
+    },
   };
 }
 
@@ -641,6 +784,13 @@ export const ERROR_CODES = [
   "device_revoked",
   "invite_invalid",
   "email_taken",
+  "no_sharing_keys",
+  "key_changed",
+  "shares_changed",
+  "row_unsigned",
+  "grant_invalid",
+  "row_sig_invalid",
+  "user_keys_invalid",
 ];
 
 /**
@@ -694,6 +844,13 @@ export const STATUS_OF = {
   device_revoked: 401,
   invite_invalid: 403,
   email_taken: 409,
+  no_sharing_keys: 409,
+  key_changed: 409,
+  shares_changed: 409,
+  row_unsigned: 409,
+  grant_invalid: 422,
+  row_sig_invalid: 422,
+  user_keys_invalid: 422,
 };
 
 /**
@@ -1622,6 +1779,257 @@ export function invalidCases() {
     parse(`account_events_res event without ${field}`, "account_events_res", eventRow({ [field]: undefined }), `${field} is required`);
   }
   nested("unknown field in an event of account_events_res", "account_events_res", "account_events_res.json", ["events", 1], "an unknown field is refused inside a part");
+
+  // Sharing (delivery 2). `at` sets fields of the part at `path` of a fixture
+  // (a value of `undefined` removes the field).
+  const at = (file, path, fields) => {
+    const value = clone(file);
+    let part = value;
+    for (const step of path) part = part[step];
+    for (const [key, v] of Object.entries(fields)) {
+      if (v === undefined) delete part[key];
+      else part[key] = v;
+    }
+    return text(value);
+  };
+  /** The cases of a field of `size` bytes at `path`: one short, one long, empty, padded, not text. */
+  const sizedAt = (where, shape, file, path, field, size, code) => {
+    for (const [name, n] of [["one short", size - 1], ["one long", size + 1], ["empty", 0]]) {
+      parse(`${where} ${field} ${name}`, shape, at(file, path, { [field]: b64(`${where} ${field} ${name}`, n) }), `${field} is ${size} bytes`, code);
+    }
+    parse(`${where} ${field} with padding`, shape, at(file, path, { [field]: `${b64(`${where} ${field} pad`, size)}=` }), `${field} is strict base64url`, code);
+    parse(`${where} ${field} a number`, shape, at(file, path, { [field]: 5 }), `${field} is text`);
+  };
+  const wholeNumber = (where, shape, file, path, field) => {
+    for (const [name, value] of [["2^53", 9007199254740992], ["negative", -1], ["a string", "3"], ["a fraction", 1.5], ["null", null]]) {
+      parse(`${where} ${field} ${name}`, shape, at(file, path, { [field]: value }), `${field} is a whole number up to 2^53 - 1`);
+    }
+  };
+  const required = (where, shape, file, path, fields) => {
+    for (const field of fields) {
+      parse(`${where} without ${field}`, shape, at(file, path, { [field]: undefined }), `${field} is required`);
+    }
+  };
+  const idAt = (where, shape, file, path, field) => {
+    const good = path.reduce((part, step) => part[step], clone(file))[field];
+    for (const [name, value] of [["upper case", good.toUpperCase()], ["short", good.slice(1)], ["empty", ""], ["a number", 5]]) {
+      parse(`${where} ${field} ${name}`, shape, at(file, path, { [field]: value }), "an id is 32 lower-case hexadecimal characters");
+    }
+  };
+  const generation = (where, shape, file, path, code) => {
+    for (const [name, value] of [["0", 0], ["2^32", 4294967296]]) {
+      parse(`${where} key_generation ${name}`, shape, at(file, path, { key_generation: value }), "key_generation is 1 to 2^32 - 1", code);
+    }
+    for (const [name, value] of [["2^53", 9007199254740992], ["negative", -1], ["a string", "1"], ["a fraction", 1.5], ["null", null]]) {
+      parse(`${where} key_generation ${name}`, shape, at(file, path, { key_generation: value }), "key_generation is a whole number");
+    }
+  };
+  const emailAt = (where, shape, file, path, field) => {
+    for (const [name, value] of [
+      ["255 characters", `${"a".repeat(243)}@example.com`],
+      ["255 bytes in 128 characters", `${"é".repeat(127)}a`],
+      ["empty", ""],
+      ["a number", 5],
+      ["null", null],
+    ]) {
+      parse(`${where} ${field} ${name}`, shape, at(file, path, { [field]: value }), "an e-mail has 1 to 254 bytes");
+    }
+  };
+  const unknownAt = (where, shape, file, path) => {
+    parse(`${where} with an unknown field`, shape, at(file, path, { x: 1 }), "an unknown field is refused, also inside a part");
+  };
+  const boolAt = (where, shape, file, path, field) => {
+    for (const [name, value] of [["a string", "true"], ["a number", 1], ["null", null]]) {
+      parse(`${where} ${field} ${name}`, shape, at(file, path, { [field]: value }), `${field} is a boolean`);
+    }
+  };
+
+  // The user keys: a field of a fixed size, and a generation out of 1 to
+  // 2^32 - 1, are `user_keys_invalid`; a value of the wrong type is
+  // `bad_request`. The same rule wherever the keys are.
+  const UKI = "user_keys_invalid";
+  for (const [where, shape, file, path] of [
+    ["user_keys_put_req", "user_keys_put_req", "user_keys_put_req.json", []],
+    ["user_keys_self_res", "user_keys_self_res", "user_keys_self_res.json", []],
+    ["lookup_res keys", "lookup_res", "lookup_res.json", ["keys"]],
+    ["inbox_res sharer_keys", "inbox_res", "inbox_res.json", ["shares", 0, "sharer_keys"]],
+    ["outgoing_res recipient_keys", "outgoing_res", "outgoing_res.json", ["shares", 1, "recipient_keys"]],
+  ]) {
+    sizedAt(where, shape, file, path, "sign_public", 32, UKI);
+    sizedAt(where, shape, file, path, "seal_public", 32, UKI);
+    sizedAt(where, shape, file, path, "self_sig", 64, UKI);
+    generation(where, shape, file, path, UKI);
+    required(where, shape, file, path, ["key_generation", "sign_public", "seal_public", "self_sig"]);
+    unknownAt(where, shape, file, path);
+  }
+  for (const [where, file] of [["user_keys_put_req", "user_keys_put_req.json"], ["user_keys_self_res", "user_keys_self_res.json"]]) {
+    sizedAt(where, where, file, [], "keys_wrap", 104, UKI);
+    wholeNumber(where, where, file, [], "vk_epoch");
+    required(where, where, file, [], ["keys_wrap", "vk_epoch"]);
+  }
+  parse("user_keys_put_req keys_wrap of a password wrap's text", "user_keys_put_req", with_("user_keys_put_req.json", { keys_wrap: b64("a recovery-sized wrap", 72) }), "keys_wrap is 104 bytes", UKI);
+
+  // The lookup: an exact e-mail of 1 to 254 bytes, in the body.
+  emailAt("lookup_req", "lookup_req", "lookup_req.json", [], "email");
+  required("lookup_req", "lookup_req", "lookup_req.json", [], ["email"]);
+  parse("lookup_req email as a list", "lookup_req", text({ email: ["grace@example.test"] }), "email is text");
+  emailAt("lookup_res", "lookup_res", "lookup_res.json", [], "email");
+  idAt("lookup_res", "lookup_res", "lookup_res.json", [], "account_id");
+  required("lookup_res", "lookup_res", "lookup_res.json", [], ["account_id", "email", "keys"]);
+  parse("lookup_res keys is null", "lookup_res", with_("lookup_res.json", { keys: null }), "keys is an object");
+  parse("lookup_res with the caller's keys_wrap", "lookup_res", at("lookup_res.json", ["keys"], { keys_wrap: b64("own keys wrap 1", 104) }), "another account's keys are the public part only");
+
+  // The contact book: a revision, and a blob of 1 to 65 536 bytes; a larger
+  // one is `too_large`. A book is there exactly when the revision is not 0.
+  for (const [where, file, field] of [["contacts_res", "contacts_res.json", "rev"], ["contacts_put_req", "contacts_put_req.json", "base_rev"]]) {
+    wholeNumber(where, where, file, [], field);
+    parse(`${where} blob of 65 537 bytes`, where, with_(file, { blob: b64("a large book", 65537) }), "a contact book has at most 65 536 bytes", "too_large");
+    parse(`${where} blob empty`, where, with_(file, { blob: "" }), "a contact book is not empty");
+    parse(`${where} blob padded`, where, with_(file, { blob: "AA==" }), "not strict base64url");
+    parse(`${where} blob a number`, where, with_(file, { blob: 5 }), "blob is text");
+    unknownAt(where, where, file, []);
+  }
+  required("contacts_put_req", "contacts_put_req", "contacts_put_req.json", [], ["base_rev", "blob"]);
+  parse("contacts_put_req blob null", "contacts_put_req", with_("contacts_put_req.json", { blob: null }), "blob is required");
+  required("contacts_res", "contacts_res", "contacts_res.json", [], ["rev"]);
+  const bookWhy = "a book is there exactly when rev is not 0";
+  validate("contacts_res: rev 0 with a book", "contacts_res", with_("contacts_res.json", { rev: 0 }), bookWhy);
+  validate("contacts_res: rev 3 without a book", "contacts_res", with_("contacts_res.json", { blob: undefined }), bookWhy);
+  validate("contacts_res: rev 3 with a null book", "contacts_res", with_("contacts_res.json", { blob: null }), bookWhy);
+  for (const [where, file, field] of [["contacts_put_res", "contacts_put_res.json", "rev"], ["current_rev_res", "current_rev_res.json", "current_rev"]]) {
+    wholeNumber(where, where, file, [], field);
+    required(where, where, file, [], [field]);
+    unknownAt(where, where, file, []);
+  }
+
+  // Making a share.
+  const share = ["share_create_req", "share_create_req", "share_create_req.json", []];
+  for (const field of ["share_id", "item_id", "recipient_id"]) idAt(...share, field);
+  generation(...share, "bad_request");
+  sizedAt(...share, "ik_seal", 80, "bad_request");
+  sizedAt(...share, "grant_sig", 64, "bad_request");
+  sizedAt(...share, "ik_commit", 32, "bad_request");
+  sizedAt(...share, "row_sig", 64, "bad_request");
+  wholeNumber(...share, "rev");
+  required(...share, ["share_id", "item_id", "recipient_id", "key_generation", "ik_seal", "grant_sig", "rev", "ik_commit", "row_sig"]);
+  unknownAt(...share);
+  parse("share_create_req with the recipient's keys", "share_create_req", with_("share_create_req.json", { recipient_keys: clone("lookup_res.json").keys }), "the server reads the recipient's keys itself");
+  idAt("share_create_res", "share_create_res", "share_create_res.json", [], "share_id");
+  required("share_create_res", "share_create_res", "share_create_res.json", [], ["share_id"]);
+  unknownAt("share_create_res", "share_create_res", "share_create_res.json", []);
+
+  // The outgoing list: the shares and the items.
+  const outShare = ["outgoing_res share", "outgoing_res", "outgoing_res.json", ["shares", 0]];
+  for (const field of ["share_id", "item_id", "recipient_id"]) idAt(...outShare, field);
+  emailAt(...outShare, "recipient_email");
+  generation(...outShare, "bad_request");
+  boolAt(...outShare, "paused");
+  wholeNumber(...outShare, "created_at");
+  required(...outShare, ["share_id", "item_id", "recipient_id", "recipient_email", "key_generation", "recipient_keys", "paused", "created_at"]);
+  unknownAt(...outShare);
+  const outItem = ["outgoing_res item", "outgoing_res", "outgoing_res.json", ["items", 1]];
+  idAt(...outItem, "item_id");
+  wholeNumber(...outItem, "signed_rev");
+  sizedAt(...outItem, "ik_commit", 32, "bad_request");
+  boolAt(...outItem, "rekey_due");
+  required(...outItem, ["item_id", "signed_rev", "ik_commit", "rekey_due"]);
+  unknownAt(...outItem);
+  required("outgoing_res", "outgoing_res", "outgoing_res.json", [], ["shares", "items"]);
+  parse("outgoing_res shares is not a list", "outgoing_res", with_("outgoing_res.json", { shares: {} }), "shares is a list");
+  parse("outgoing_res items is null", "outgoing_res", with_("outgoing_res.json", { items: null }), "items is a list");
+
+  // The inbox.
+  const inShare = ["inbox_res share", "inbox_res", "inbox_res.json", ["shares", 0]];
+  for (const field of ["share_id", "sharer_id", "sharer_vault_id", "item_id"]) idAt(...inShare, field);
+  emailAt(...inShare, "sharer_email");
+  wholeNumber(...inShare, "rev");
+  generation(...inShare, "bad_request");
+  sizedAt(...inShare, "ik_seal", 80, "bad_request");
+  sizedAt(...inShare, "grant_sig", 64, "bad_request");
+  wholeNumber(...inShare, "created_at");
+  required(...inShare, [
+    "share_id", "sharer_id", "sharer_vault_id", "sharer_email", "sharer_keys", "item_id", "rev", "key_generation",
+    "ik_seal", "grant_sig", "created_at",
+  ]);
+  unknownAt(...inShare);
+  required("inbox_res", "inbox_res", "inbox_res.json", [], ["shares"]);
+  parse("inbox_res shares holds a string", "inbox_res", text({ shares: ["x"] }), "a share is an object");
+
+  // A shared row, and the answer while a newer write waits for its signature.
+  const row = ["shared_row_res", "shared_row_res", "shared_row_res.json", []];
+  idAt(...row, "share_id");
+  idAt(...row, "item_id");
+  wholeNumber(...row, "rev");
+  parse("shared_row_res blob padded", "shared_row_res", with_("shared_row_res.json", { blob: "AA==" }), "not strict base64url");
+  sizedAt(...row, "tag", 32, "bad_request");
+  sizedAt(...row, "ik_commit", 32, "bad_request");
+  sizedAt(...row, "row_sig", 64, "bad_request");
+  required(...row, ["share_id", "item_id", "rev", "blob", "tag", "ik_commit", "row_sig"]);
+  unknownAt(...row);
+  for (const value of ["conflict", "Row_unsigned", "", 409, null]) {
+    parse(`row_unsigned_res error ${JSON.stringify(value)}`, "row_unsigned_res", with_("row_unsigned_res.json", { error: value }), "error is row_unsigned");
+  }
+  wholeNumber("row_unsigned_res", "row_unsigned_res", "row_unsigned_res.json", [], "signed_rev");
+  required("row_unsigned_res", "row_unsigned_res", "row_unsigned_res.json", [], ["error", "signed_rev"]);
+
+  // A stop, a re-key and a resume: at most 10 shares in `stop` and `reseal`
+  // together, each named once.
+  const shareIds = (n, label) => Array.from({ length: n }, (_, i) => id(`${label} ${i}`));
+  const reseals = (n, label) => shareIds(n, label).map((share_id, i) => ({ ...clone("stop_req.json").reseal[0], share_id, key_generation: i + 1 }));
+  for (const [where, file] of [["stop_req", "stop_req.json"], ["resume_req", "resume_req.json"]]) {
+    const req = [where, where, file, []];
+    idAt(...req, "item_id");
+    sizedAt(...req, "ik_commit", 32, "bad_request");
+    sizedAt(...req, "row_sig", 64, "bad_request");
+    parse(`${where} with 11 in reseal`, where, with_(file, { reseal: reseals(11, "eleven") }), "a request names at most 10 shares");
+    parse(`${where} reseal is not a list`, where, with_(file, { reseal: {} }), "reseal is a list");
+    const write = [`${where} write`, where, file, ["write"]];
+    wholeNumber(...write, "base_rev");
+    parse(`${where} write blob padded`, where, at(file, ["write"], { blob: "AA==" }), "not strict base64url");
+    sizedAt(...write, "tag", 32, "bad_request");
+    idAt(...write, "idem");
+    required(...write, ["base_rev", "blob", "tag", "idem"]);
+    unknownAt(...write);
+    parse(`${where} write is a tombstone`, where, at(file, ["write"], { blob: undefined, tag: undefined, deleted: true, tomb: b64("tomb", 40) }), "the write is a live row");
+    parse(`${where} write asks to bring the item back`, where, at(file, ["write"], { resurrect: true }), "the write has no resurrect");
+    const sealed = [`${where} reseal`, where, file, ["reseal", 0]];
+    idAt(...sealed, "share_id");
+    generation(...sealed, "bad_request");
+    sizedAt(...sealed, "ik_seal", 80, "bad_request");
+    sizedAt(...sealed, "grant_sig", 64, "bad_request");
+    required(...sealed, ["share_id", "key_generation", "ik_seal", "grant_sig"]);
+    unknownAt(...sealed);
+  }
+  required("stop_req", "stop_req", "stop_req.json", [], ["item_id", "stop", "write", "ik_commit", "row_sig", "reseal"]);
+  required("resume_req", "resume_req", "resume_req.json", [], ["item_id", "write", "ik_commit", "row_sig", "reseal"]);
+  unknownAt("stop_req", "stop_req", "stop_req.json", []);
+  unknownAt("resume_req", "resume_req", "resume_req.json", []);
+  parse("resume_req with a stop", "resume_req", with_("resume_req.json", { stop: [] }), "a resume ends no share");
+  parse("stop_req with 11 in stop", "stop_req", with_("stop_req.json", { stop: shareIds(11, "stopped"), reseal: [] }), "a stop names at most 10 shares");
+  parse("stop_req stop is not a list", "stop_req", with_("stop_req.json", { stop: id("share one") }), "stop is a list");
+  parse("stop_req stop holds a number", "stop_req", with_("stop_req.json", { stop: [5] }), "stop holds ids");
+  for (const [name, value] of [["upper case", id("share one").toUpperCase()], ["short", id("share one").slice(1)], ["empty", ""]]) {
+    parse(`stop_req stop id ${name}`, "stop_req", with_("stop_req.json", { stop: [value] }), "an id is 32 lower-case hexadecimal characters");
+  }
+  const sharesWhy = "stop and reseal name at most 10 shares together, each once";
+  validate("stop_req: 4 in stop and 7 in reseal", "stop_req", with_("stop_req.json", { stop: shareIds(4, "four"), reseal: reseals(7, "seven") }), sharesWhy);
+  validate("stop_req: one share twice in stop", "stop_req", with_("stop_req.json", { stop: [id("share one"), id("share one")] }), sharesWhy);
+  validate("stop_req: one share in stop and in reseal", "stop_req", with_("stop_req.json", { reseal: [reseal("share one", 1)] }), sharesWhy);
+  validate("stop_req: one share twice in reseal", "stop_req", with_("stop_req.json", { reseal: [reseal("share two", 2), reseal("share two", 2)] }), sharesWhy);
+  validate("resume_req: an empty reseal", "resume_req", with_("resume_req.json", { reseal: [] }), "a resume reseals the resumed share");
+  validate("resume_req: one share twice in reseal", "resume_req", with_("resume_req.json", { reseal: [reseal("share one", 1), reseal("share one", 1)] }), sharesWhy);
+  for (const field of ["rev", "seq"]) wholeNumber("stop_res", "stop_res", "stop_res.json", [], field);
+  required("stop_res", "stop_res", "stop_res.json", [], ["rev", "seq"]);
+  unknownAt("stop_res", "stop_res", "stop_res.json", []);
+
+  // The signature of a row after an ordinary write.
+  const sig = ["row_sig_req", "row_sig_req", "row_sig_req.json", []];
+  idAt(...sig, "item_id");
+  wholeNumber(...sig, "rev");
+  sizedAt(...sig, "ik_commit", 32, "bad_request");
+  sizedAt(...sig, "row_sig", 64, "bad_request");
+  required(...sig, ["item_id", "rev", "ik_commit", "row_sig"]);
+  unknownAt(...sig);
 
   return cases;
 }
