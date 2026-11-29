@@ -2,8 +2,9 @@
 // which item a captured form is about, decided in the core without reading a
 // password out; a new login with the web vault's fields and the frame's origin;
 // an update that changes the password and nothing else, with the old one kept
-// in the item's history; a stale revision refused; and no write anywhere in the
-// extension's own code but this one module's.
+// in the item's history; a stale revision refused; and no write or deletion
+// anywhere in the extension's own code but the writers' (this module, the
+// passkey writer and the writer of the popup's edit form, itemWrite.mjs).
 //
 // The core and the engine are fakes here with the core's draft rules (a field
 // sent by its id alone keeps its label, kind, value and unknown keys; a key left
@@ -12,7 +13,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { createOfferWriter, FIELD_LABELS, folderNames, labelLanguage, MAX_REUSED, PASSWORD_FIELD } from "../../src/background/offerWrite.mjs";
 import { capture, fakeVault, idOf, item, NEW, OLD, ORIGIN, PAGE_URL, SECRETS, SESSION, syncWorld } from "./offerWriteWorld.mjs";
@@ -49,14 +50,23 @@ function assertNothingRevealed(asked) {
 // ---------------------------------------------------------------- save
 
 test("save_makes_a_login_with_the_web_vault_field_ids_and_labels_and_the_origin_as_url_with_host_match", async () => {
-  // The web vault's own labels, ids and kinds (edit.mjs and its catalogs).
+  // The web vault's own labels, ids and kinds (edit.mjs, the draft rules it uses in items/draft.mjs, and its catalogs).
   for (const lang of ["en", "nb"]) {
     const catalog = JSON.parse(readFileSync(join(webDir, "src", "locales", lang, "vault.json"), "utf8"));
-    assert.deepEqual(FIELD_LABELS[/** @type {"en" | "nb"} */ (lang)], { username: catalog["vault.edit.username"], password: catalog["vault.edit.password"] }, lang);
+    const labels = FIELD_LABELS[/** @type {"en" | "nb"} */ (lang)];
+    // The two a login from an offer gets (the others are checked in itemWrite.test.mjs).
+    assert.deepEqual({ username: labels.username, password: labels.password }, { username: catalog["vault.edit.username"], password: catalog["vault.edit.password"] }, lang);
   }
   const edit = readFileSync(join(webDir, "src", "views", "edit.mjs"), "utf8");
-  assert.match(edit, /set\("username", t\("vault\.edit\.username"\), "text",/);
-  assert.match(edit, /set\("password", t\("vault\.edit\.password"\), "password",/);
+  assert.match(edit, /\{ username: t\("vault\.edit\.username"\), password: t\("vault\.edit\.password"\) \}/);
+  // The web vault's draft rules (items/draft.mjs, which both clients use) make the same fields from the same labels.
+  const { itemDraft } = await import(pathToFileURL(join(webDir, "src", "items", "draft.mjs")).href);
+  for (const lang of /** @type {const} */ (["en", "nb"])) {
+    const rules = itemDraft({ isNew: true, type: "login", fields: [], urls: [], hasNotes: false }, { name: "x", favorite: false, username: "ola", password: NEW }, FIELD_LABELS[lang]);
+    const offered = writerOver([], { language: lang });
+    await offered.writer.save(capture(), { name: "x", username: "ola", folder: null });
+    assert.deepEqual(offered.writes[0].draft.fields, rules.fields, lang);
+  }
 
   const w = writerOver([]);
   const page = capture({ frameUrl: "https://www.example.org/account/login?next=/x#top", origin: "https://www.example.org" });
@@ -547,7 +557,7 @@ const SYNC_ENGINE_METHODS = Object.freeze([
 
 /**
  * Every place in sync.mjs where the engine appears and is not one of the allowed forms: a call of one of
- * SYNC_ENGINE_METHODS, its making, the running record, and the offer writer's options.
+ * SYNC_ENGINE_METHODS, its making, the running record, and the options of the writers (offers, passkeys, the edit form).
  * @param {string} source
  */
 function engineLeaks(source) {
@@ -564,13 +574,15 @@ function engineLeaks(source) {
     if (/^engine\s*,/.test(after) && /createOfferWriter\(\{\s*$/.test(before)) continue;
     // The passkey writer (the `passkeys` feature), made by the sync from the factory it is given.
     if (/^engine\s*,/.test(after) && /passkeyWrite\(\{\s*$/.test(before)) continue;
+    // The writer of the popup's edit form (the `edit` feature), made by the sync through the generated module.
+    if (/^engine\s*,/.test(after) && /createItemWriter\(\{\s*$/.test(before)) continue;
     if (/^engine\s*,\s*writer\s*,/.test(after) && /const run = \{\s*$/.test(before)) continue;
     out.push(code.slice(Math.max(0, at - 30), at + 40).replace(/\s+/g, " "));
   }
   return out;
 }
 
-test("sync_passes_the_engine_only_to_the_offer_writer", async () => {
+test("sync_passes_the_engine_only_to_the_writers", async () => {
   const source = readFileSync(join(extensionDir, "src", "background", "sync.mjs"), "utf8");
   assert.deepEqual(engineLeaks(source), []);
   // The check finds the ways an engine could leave (positive controls).
@@ -581,10 +593,12 @@ test("sync_passes_the_engine_only_to_the_offer_writer", async () => {
     "matchHost({ engine });",
     "items: () => run.engine,",
     "run.engine.remove(id);",
+    "run.engine.restoreFromTrash(id);",
+    "createItemWriterLike({ engine, language });",
   ]) {
     assert.notDeepEqual(engineLeaks(leak), [], leak);
   }
-  assert.deepEqual(engineLeaks("const engine = createEngine({ api }); createOfferWriter({ engine, liveClient }); const run = { engine, writer, api }; run.engine.stop(); engine.on('state', f);"), []);
+  assert.deepEqual(engineLeaks("const engine = createEngine({ api }); createOfferWriter({ engine, liveClient }); createItemWriter({ engine, liveClient }); const run = { engine, writer, api }; run.engine.stop(); engine.on('state', f);"), []);
 
   // At run time: the host hands out its items to read, never the engine or a method of it that writes.
   const world = await syncWorld([item(1, { username: "ola" })]);
@@ -601,6 +615,13 @@ test("sync_passes_the_engine_only_to_the_offer_writer", async () => {
   };
   assert.equal(reaches(world.sync), false, "nothing the sync host returns holds the engine");
   assert.equal(reaches(items), false);
+  // The writer of the edit form (the test build has the `edit` feature): its operations, never the engine.
+  const itemWriter = /** @type {any} */ (world.sync).itemWriter();
+  assert.deepEqual(Object.keys(itemWriter).sort(), ["open", "remove", "save", "undo"]);
+  assert.equal(reaches(itemWriter), false, "the edit writer holds the engine only in its closure");
+  // After a lock the sync hands out no writer.
+  await world.coreHost.lock("manual");
+  assert.equal(/** @type {any} */ (world.sync).itemWriter(), null);
   // The engine was made once, by the sync, with the options of the shared engine.
   assert.equal(world.madeWith.length, 1);
 });
@@ -636,22 +657,82 @@ const ALLOWED_WRITES = Object.freeze({
   "background/pinHost.mjs": ["alarms.create", "windows.create", "windows.update"],
   "background/menus.mjs": ["menus.create"],
   "background/fillFlow.mjs": ["tabs.create"],
-  // The popup and the settings page open the web vault in a tab ("Manage in the web vault").
-  "pages/popup.mjs": ["browser.tabs.create", "browser.tabs.create", "browser.tabs.create", "browser.windows.create"],
+  // The popup and the settings page open the web vault in a tab ("Manage in the web vault", and "Open the web vault" for an
+  // item the popup does not edit).
+  "pages/popup.mjs": ["browser.tabs.create", "browser.tabs.create", "browser.tabs.create", "browser.tabs.create", "browser.windows.create"],
   "pages/settings.mjs": ["browser.tabs.create"],
   "background/sync.mjs": ["run.writer.update"],
   "background/offerWrite.mjs": ["engine.create", "engine.update"],
 });
-/** The same for files of a feature that is off in a release (the `passkeys` feature): checked where the package has them. */
+/** The same for files of a feature (`passkeys`; `edit`, which a release has off): checked where the package has them. */
 const ALLOWED_FEATURE_WRITES = Object.freeze({
   // The passkey chooser window (one at a time).
   "background/passkeyRequests.mjs": ["tabs.update", "windows.create"],
   // The passkey writer: never the engine's create (a new passkey goes to the server directly), only an ordinary change after the
   // server's yes: a passkey nobody got leaves its item again, and the folder the person chose goes on a new item.
   "background/passkeyWrite.mjs": ["engine.update", "engine.update"],
+  // The writer of the popup's edit form (the `edit` feature): a new item and a change, from the user's form.
+  "background/itemWrite.mjs": ["engine.create", "engine.update"],
 });
 
-test("only_offer_write_calls_engine_create_or_update", async () => {
+/**
+ * Every place in a file's code that reaches a `remove` or a `restoreFromTrash` (the engine's deletion and its way back from
+ * the trash), in the same forms as `writesIn`.
+ * @param {string} text
+ * @returns {string[]}
+ */
+function deletesIn(text) {
+  const code = withoutComments(text);
+  /** @type {string[]} */
+  const out = [];
+  for (const m of code.matchAll(/((?:[\w$]+\s*\??\.\s*)*[\w$]+|[)\]])?\s*\??\.\s*(remove|restoreFromTrash)\b/g)) {
+    out.push(`${(m[1] ?? "").replace(/\s+/g, "").replace(/\?/g, "")}.${m[2]}`);
+  }
+  for (const m of code.matchAll(/\[\s*["'`](remove|restoreFromTrash)["'`]\s*\]/g)) out.push(`[${m[1]}]`);
+  for (const m of code.matchAll(/\{[^{}]*\b(remove|restoreFromTrash)\b[^{}]*\}\s*=(?!=)/g)) out.push(`{${m[1]}} =`);
+  return out.sort();
+}
+
+/**
+ * The only `remove` and `restoreFromTrash` the extension's own code may reach, per file of the package: the browser's
+ * (storage, permissions, menus, tabs, windows), the DOM's and the never-lists', and none of the engine's.
+ * @type {Readonly<Record<string, string[]>>}
+ */
+const ALLOWED_DELETES = Object.freeze({
+  "background/captureHost.mjs": ["never.remove", "never.remove"],
+  "background/clipboard.mjs": ["storageSession.remove"],
+  "background/httpsAccess.mjs": ["permissions.remove"],
+  "background/localUnlock.mjs": ["session.remove"],
+  "background/lock.mjs": ["storageSession.remove"],
+  "background/main.mjs": ["browser.permissions.remove"],
+  "background/menus.mjs": ["menus.remove"],
+  "background/passkeyCleanup.mjs": ["storageLocal.remove"],
+  "background/session.mjs": ["storageLocal.remove", "storageLocal.remove"],
+  "background/sync.mjs": ["permissions.remove"],
+  "pages/captureSettings.mjs": ["capture.never.remove", "capture.never.remove"],
+  "pages/conflictCard.mjs": ["classList.remove"],
+  "pages/olderState.mjs": ["form.remove"],
+  "pages/popupList.mjs": ["button.remove"],
+  "pages/unlockWindow.mjs": ["browser.tabs.remove"],
+});
+/** The same for files of a feature that is off in a release (`passkeys`, `edit`): checked where the package has them. */
+const ALLOWED_FEATURE_DELETES = Object.freeze({
+  "background/passkeyNever.mjs": ["list.remove"],
+  "background/passkeyRequests.mjs": ["windows.remove"],
+  "background/passkeySettings.mjs": ["never.remove", "never.remove"],
+  // A new passkey item that nobody got leaves again.
+  "background/passkeyWrite.mjs": ["engine.remove"],
+  "pages/passkey.mjs": ["browser.tabs.remove"],
+  "pages/providerSettings.mjs": ["passkeys.settings.never.remove", "passkeys.settings.never.remove"],
+  // The edit form's "Move to trash" and its "Undo".
+  "background/itemWrite.mjs": ["engine.remove", "engine.restoreFromTrash"],
+  // ... which the edit operations reach through the writer, never the engine.
+  "background/editFlow.mjs": ["itemWriter.remove"],
+  // The text of "Remove code" in the edit form (the code goes on save, through the writer).
+  "pages/itemForm.mjs": ["edit.totp.remove"],
+});
+
+test("only_the_writers_call_engine_create_update_remove_or_restore", async () => {
   const shared = new Set(/** @type {string[]} */ (JSON.parse(readFileSync(join(extensionDir, "shared.json"), "utf8"))).map((p) => `shared/${p}`));
   // The matcher finds every form of reaching the two methods.
   for (const [text, found] of /** @type {Array<[string, string[]]>} */ ([
@@ -671,6 +752,18 @@ test("only_offer_write_calls_engine_create_or_update", async () => {
     assert.deepEqual(writesIn(text), found, text);
   }
   assert.deepEqual(writesIn("const created = a.createdAt; x.updateFound(); if (a == { create }) {} // engine.create(x)"), []);
+  // And every form of reaching a deletion or a restore from the trash.
+  for (const [text, found] of /** @type {Array<[string, string[]]>} */ ([
+    ["await engine.remove(id);", ["engine.remove"]],
+    ["await run.engine\n  .restoreFromTrash(id);", ["run.engine.restoreFromTrash"]],
+    ["await engine?.remove?.(id);", ["engine.remove"]],
+    ["e[\"restoreFromTrash\"](id);", ["[restoreFromTrash]"]],
+    ["const { remove, list } = engine;", ["{remove} ="]],
+    ["const writer = engine; await writer.remove(id);", ["writer.remove"]],
+  ])) {
+    assert.deepEqual(deletesIn(text), found, text);
+  }
+  assert.deepEqual(deletesIn("x.removeEventListener('abort', f); const removed = a.removedAt; // engine.remove(id)"), []);
 
   for (const variant of ["release", "test"]) {
     for (const manifest of ["mv3", "mv2"]) {
@@ -699,14 +792,21 @@ test("only_offer_write_calls_engine_create_or_update", async () => {
             if (path === "background/test-only/writeProbe.mjs") {
               // The same for the probe that edits a test item through the engine.
               assert.ok(writesIn(text).includes("running.update"), `${manifest}: the check finds the rename probe's write`);
+              // And its deletion.
+              assert.ok(deletesIn(text).includes("running.remove"), `${manifest}: the check finds the probe's deletion`);
             }
             continue;
           }
           scanned.push(path);
           assert.deepEqual(writesIn(text), [...(ALLOWED_WRITES[path] ?? ALLOWED_FEATURE_WRITES[path] ?? [])].sort(), `${variant} ${manifest}: ${path}`);
+          assert.deepEqual(deletesIn(text), [...(ALLOWED_DELETES[path] ?? ALLOWED_FEATURE_DELETES[path] ?? [])].sort(), `${variant} ${manifest}: ${path} (deletions)`);
         }
-        for (const path of Object.keys(ALLOWED_WRITES)) assert.ok(scanned.includes(path), `${variant} ${manifest}: ${path} is in the package`);
-        if (variant === "test") for (const path of Object.keys(ALLOWED_FEATURE_WRITES)) assert.ok(scanned.includes(path), `${manifest}: ${path} is in the test package`);
+        for (const path of [...Object.keys(ALLOWED_WRITES), ...Object.keys(ALLOWED_DELETES)]) assert.ok(scanned.includes(path), `${variant} ${manifest}: ${path} is in the package`);
+        // Both variants have the `edit` feature on (a release since its gate): its writer is in each package, and it is
+        // scanned like every other file.
+        for (const path of [...Object.keys(ALLOWED_FEATURE_WRITES), ...Object.keys(ALLOWED_FEATURE_DELETES)]) {
+          assert.ok(scanned.includes(path), `${variant} ${manifest}: ${path} is in the package`);
+        }
         assert.deepEqual(makers, ["background/sync.mjs"], `${variant} ${manifest}: only the sync makes an engine`);
         // The test build's hooks get the sync's engine only as the second argument of their factory.
         assert.deepEqual(factories, ["background/sync.mjs"], `${variant} ${manifest}: the engine's factory is named in the sync only`);

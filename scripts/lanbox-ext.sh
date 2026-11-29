@@ -17,17 +17,21 @@
 #                                 <dir>/gate-shots/<channel>/.
 #   scripts/lanbox-ext.sh e2e [--channel ...] [--manifest ...] [--grep <name>] [--headed] [--no-up] [--passkey-rp]
 #                                 the same runner against the end-to-end stack: starts a
-#                                 stack of its own with `lanbox-ferret-test.sh e2e-up`
+#                                 stack of its own for each channel, one after the other (a
+#                                 channel makes entries in the stack's one account, and the
+#                                 web vault draws a list of 150 items or more as a window of
+#                                 rows, so a second channel on the same account would not find
+#                                 its items in it), with `lanbox-ferret-test.sh e2e-up`
 #                                 (a compose project, network, host names and volumes
 #                                 named for this run, FERRET_E2E_SUFFIX=x<8 hex>, on a
 #                                 free FERRET_E2E_SUBNET), so two runs never touch each
 #                                 other's stack, and removes it again (`e2e-down`) when
-#                                 the run ends. It takes the stack's CA from `e2e-ca`,
+#                                 the channel's run ends. It takes the stack's CA from `e2e-ca`,
 #                                 starts the stack's Chromium browser server
 #                                 (`e2e-chromium`) and joins the stack's network, the
 #                                 only network that step has. With FERRET_E2E_SUFFIX
-#                                 set, it uses that stack (started with `e2e-up` unless
-#                                 --no-up) and leaves it up: run
+#                                 set, it uses that stack for every channel (started with `e2e-up`
+#                                 unless --no-up) and leaves it up: run
 #                                 `scripts/lanbox-ferret-test.sh e2e-down` afterwards.
 #                                 With FERRET_SHOTS_OUT=<dir> the screenshots the specs take are unpacked
 #                                 into <dir>/gate-shots/<channel>/, as for the firefox step.
@@ -42,7 +46,7 @@
 #   scripts/lanbox-ext.sh gate [--channel release|esr] [--manifest mv3|mv2]
 #                                 the extension's gate run: the firefox step, then
 #                                 the e2e step (default manifest mv2, the Firefox
-#                                 build), with the screenshots the e2e specs take
+#                                 build; each channel on a stack of its own, as for e2e), with the screenshots the e2e specs take
 #                                 unpacked into test-results/out/gate-shots/ (or
 #                                 $FERRET_EXT_OUT_DIR/gate-shots/), then the detection
 #                                 matrix of the corpus, of the hold-out set and of the
@@ -119,7 +123,9 @@
 # letters, digits and dashes, at most 63 characters; adds the label dev.run and
 # the name ferret-$DEV_RUN-<pid>), DEV_TITLE (adds the label dev.title) and
 # FERRET_EXT_STACK_SCRIPT (the script that starts the end-to-end stack, default
-# scripts/lanbox-ferret-test.sh).
+# scripts/lanbox-ferret-test.sh) and FERRET_STEP_TIMEOUT (seconds: the limit for the
+# whole run of one channel in the runner, passed to extension/test/firefox/run.sh; its
+# default there depends on the step).
 set -euo pipefail
 export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 
@@ -135,6 +141,14 @@ if [ "$cpus" -gt 8 ]; then
   echo "lanbox-ext.sh: FERRET_CPUS is capped at 8" >&2
   exit 2
 fi
+# A limit the caller gives goes into the runner's environment: whole seconds, and not 0 (which `timeout` reads as no limit).
+case "${FERRET_STEP_TIMEOUT:-}" in
+  "") ;;
+  0* | *[!0-9]*)
+    echo "lanbox-ext.sh: FERRET_STEP_TIMEOUT must be a whole number of seconds above 0" >&2
+    exit 2
+    ;;
+esac
 # shellcheck disable=SC2206
 docker_args=(${FERRET_DOCKER_ARGS:---context unraid})
 
@@ -576,6 +590,7 @@ make_run() {
     -e FERRET_MEASURE_SCENARIOS="$scenario_list"
     -e FERRET_MEASURE_MINUTES="$window_minutes"
     -e FERRET_MEASURE_POLL_MS="${FERRET_MEASURE_POLL_MS:-}"
+    -e FERRET_STEP_TIMEOUT="${FERRET_STEP_TIMEOUT:-}"
     --tmpfs /work:exec,size=2g
     --tmpfs /tmp:exec,size=2g
     --tmpfs /home/ferret:uid=10001,gid=10001,size=1g
@@ -640,21 +655,37 @@ passkey_rp_setup() {
 
 if [ "$mode" = e2e ]; then
   if [ "$passkey_rp" = 1 ]; then passkey_rp_setup; fi
-  e2e_setup
   rc=0
-  if [ -n "${FERRET_SHOTS_OUT:-}" ]; then
-    # As for the firefox step: the screenshots the specs take come back as a tar archive and are unpacked into
-    # $FERRET_SHOTS_OUT/gate-shots/, also after a failure.
-    mkdir -p "$FERRET_SHOTS_OUT"
-    make_run "${channel:-release,esr}" "" e2e 1
-    "${run[@]}" < "$work/in.tar" > "$work/shots.tar" || rc=$?
-    if [ -s "$work/shots.tar" ]; then
-      tar -x --no-same-owner -C "$FERRET_SHOTS_OUT" < "$work/shots.tar" || rc=$?
+  # Each channel runs on a stack of its own, one after the other, as the matrix does: a channel makes entries in the stack's one
+  # account, and from 150 items on the web vault draws its list as a window of rows, so the specs of a second channel on the same
+  # account would not find the items they made in it. A stack the caller names is used as it is, for every channel. The logs of
+  # each stack are read for a sentinel before it goes.
+  first_channel=1
+  for ch in ${channel:-release esr}; do
+    if [ "$first_channel" -eq 1 ]; then
+      e2e_setup
+    elif [ -n "$own_stack" ]; then
+      scan_stack_logs_for_sentinels || { [ "$rc" -ne 0 ] || rc=1; }
+      e2e_reset
+      e2e_setup
     fi
-  else
-    make_run "${channel:-release,esr}" ""
-    "${run[@]}" < "$work/in.tar" || rc=$?
-  fi
+    first_channel=0
+    one=0
+    if [ -n "${FERRET_SHOTS_OUT:-}" ]; then
+      # As for the firefox step: the screenshots the specs take come back as a tar archive and are unpacked into
+      # $FERRET_SHOTS_OUT/gate-shots/, also after a failure.
+      mkdir -p "$FERRET_SHOTS_OUT"
+      make_run "$ch" "e2e-$ch" e2e 1
+      "${run[@]}" < "$work/in.tar" > "$work/shots.tar" || one=$?
+      if [ -s "$work/shots.tar" ]; then
+        tar -x --no-same-owner -C "$FERRET_SHOTS_OUT" < "$work/shots.tar" || one=$?
+      fi
+    else
+      make_run "$ch" "e2e-$ch"
+      "${run[@]}" < "$work/in.tar" || one=$?
+    fi
+    [ "$one" -eq 0 ] || rc=$one
+  done
   scan_stack_logs_for_sentinels || { [ "$rc" -ne 0 ] || rc=1; }
   exit "$rc"
 fi
@@ -726,18 +757,24 @@ if [ "$mode" = gate ]; then
   status=0
   make_run "${channel:-release,esr}" "gate-firefox" firefox
   "${run[@]}" < "$work/in.tar" || { status=$?; echo "lanbox-ext.sh: gate: the firefox step failed ($status)" >&2; }
-  e2e_setup
-  make_run "${channel:-release,esr}" "gate-e2e" e2e 1
-  rc=0
-  "${run[@]}" < "$work/in.tar" > "$work/shots.tar" || rc=$?
-  if [ -s "$work/shots.tar" ]; then
-    tar -x --no-same-owner -C "$out_dir" < "$work/shots.tar" || rc=$?
-  fi
-  if [ "$rc" -ne 0 ]; then
-    echo "lanbox-ext.sh: gate: the e2e step failed ($rc)" >&2
-    status=$rc
-  fi
-  scan_stack_logs_for_sentinels || { echo "lanbox-ext.sh: gate: the stack's logs were not clean of sentinel PINs" >&2; status=1; }
+  # Each channel of the e2e step on a stack of its own (as for e2e), its logs read for a sentinel before the next one starts.
+  first_channel=1
+  for ch in ${channel:-release esr}; do
+    if [ "$first_channel" -eq 0 ]; then e2e_reset; fi
+    first_channel=0
+    e2e_setup
+    make_run "$ch" "gate-e2e-$ch" e2e 1
+    rc=0
+    "${run[@]}" < "$work/in.tar" > "$work/shots.tar" || rc=$?
+    if [ -s "$work/shots.tar" ]; then
+      tar -x --no-same-owner -C "$out_dir" < "$work/shots.tar" || rc=$?
+    fi
+    if [ "$rc" -ne 0 ]; then
+      echo "lanbox-ext.sh: gate: the e2e step on $ch failed ($rc)" >&2
+      status=$rc
+    fi
+    scan_stack_logs_for_sentinels || { echo "lanbox-ext.sh: gate: the logs of the $ch stack were not clean of sentinel PINs" >&2; status=1; }
+  done
   echo "lanbox-ext.sh: gate: screenshots are in $out_dir/gate-shots/ (exit status $status)" >&2
   # The detection matrix: the corpus, the hold-out set and the parity set, each channel on a stack of its own. What a container writes comes
   # out as a tar archive on stdout and is unpacked, also after a failure.

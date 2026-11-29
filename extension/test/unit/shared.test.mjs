@@ -52,6 +52,9 @@ const EXPECTED_LIST = [
   "flows/setupQr.mjs",
   "flows/signin.mjs",
   "i18n.mjs",
+  "items/draft.mjs",
+  "items/totpModel.mjs",
+  "items/totpPreview.mjs",
   "store/activitySeen.mjs",
   "store/cache.mjs",
   "store/exportReminder.mjs",
@@ -82,6 +85,12 @@ const EXPECTED_LIST = [
 test("the_shared_list_is_exactly_the_agreed_one", () => {
   const list = realList();
   assert.deepEqual(list, EXPECTED_LIST);
+});
+
+test("shared_list_has_the_three_item_modules", () => {
+  // The web vault's draft rules and one-time password model, which the popup's item form uses too.
+  const items = ["items/draft.mjs", "items/totpModel.mjs", "items/totpPreview.mjs"];
+  for (const list of [realList(), EXPECTED_LIST]) assert.deepEqual(list.filter((path) => path.startsWith("items/")), items);
 });
 
 /**

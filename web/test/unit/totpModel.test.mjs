@@ -3,7 +3,7 @@
 // RFC 6238 vectors first, so every other test can trust it.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { groupCode, labelOf, namesOwnHost, readInput, uriFromSecret, withoutUnknownParams } from "../../src/views/totpModel.mjs";
+import { groupCode, labelOf, namesOwnHost, readInput, uriFromSecret, withoutUnknownParams } from "../../src/items/totpModel.mjs";
 import { codeTicker } from "../../src/views/totpTicker.mjs";
 import { RFC_SECRET, encodeBase32, parseUri, reference } from "./totpHelpers.mjs";
 import { fakeClock, settle } from "./vaultHelpers.mjs";

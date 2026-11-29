@@ -84,9 +84,17 @@ for channel in "$@"; do
   case "$channel" in release | esr) ;; *) echo "run.sh: channel $channel is not release or esr" >&2; exit 1 ;; esac
 done
 
-# A limit for the whole run of one channel, so a stuck browser cannot hold the container.
+# A limit for the whole run of one channel, so a stuck browser cannot hold the container. A spec file has a limit of its own
+# (test_timeout, which ends a file whose browser hangs); this one ends a run that hangs outside a file, and must leave room for
+# every file of the step. FERRET_STEP_TIMEOUT (lanbox-ext.sh passes it in) sets another one.
 step_timeout="${FERRET_STEP_TIMEOUT:-1500}"
 test_timeout=600000
+if [ "$mode" = e2e ]; then
+  # The end-to-end files each start a world of their own on the stack (a browser, a signed-in account, often the web vault in a
+  # tab). One channel of the whole step took about 45 minutes on the build host at the gate of editing in the extension (the
+  # editing files alone 8 to 9): an hour and a half leaves room for a slower host without letting a hung run sit for long.
+  step_timeout="${FERRET_STEP_TIMEOUT:-5400}"
+fi
 if [ "$mode" = matrix ]; then
   # Every case in two channels takes a while; the limit is for one channel.
   step_timeout="${FERRET_STEP_TIMEOUT:-5400}"

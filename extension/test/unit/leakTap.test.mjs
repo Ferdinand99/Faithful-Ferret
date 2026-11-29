@@ -50,3 +50,27 @@ test("the_tap_refuses_needles_it_cannot_use", async () => {
   }
   await assert.rejects(tap.ops.leak_watch.run(null, { cmd: "other" }, /** @type {any} */ ({})), /invalid_input/);
 });
+
+test("the_tap_names_the_type_of_a_ui_message_that_held_a_needle_and_never_its_value", async () => {
+  // The edit specs allow what the user typed in the one request that carries it (`item_save`), so a hit on the UI port says
+  // the message's type: a short protocol name, never anything else of the message.
+  const tap = createLeakTap();
+  await tap.ops.leak_watch.run(null, { cmd: "start", needles: [NEEDLE] }, /** @type {any} */ ({}));
+  const port = fakePort("ferret-ui");
+  tap.tapPort(port);
+  port.receive(JSON.stringify({ v: 1, id: "u1", type: "item_save", body: { password: NEEDLE } }));
+  port.postMessage(JSON.stringify({ v: 1, id: "u1", type: "item_save", body: { ok: true, echo: NEEDLE } }));
+  port.receive({ type: "totp_preview", body: { totp_secret: NEEDLE } });
+  // A type that is not a protocol name (or a message that is no JSON) is named by the port alone.
+  port.receive(JSON.stringify({ type: `bad type ${NEEDLE}`, body: NEEDLE }));
+  port.receive(`not json ${NEEDLE}`);
+  const read = await tap.ops.leak_watch.run(null, { cmd: "read" }, /** @type {any} */ ({}));
+  assert.deepEqual(read.hits, [
+    "received on ferret-ui (item_save)",
+    "sent on ferret-ui (item_save)",
+    "received on ferret-ui (totp_preview)",
+    "received on ferret-ui",
+    "received on ferret-ui",
+  ]);
+  assert.equal(JSON.stringify(read).includes(NEEDLE), false, "the answer never holds the needle");
+});

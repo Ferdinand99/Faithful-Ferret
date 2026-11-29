@@ -18,6 +18,9 @@
 //            an item that matches the page, and filling it there is the step a
 //            phishing page needs.
 //
+// Either kind can also open its item in the popup's edit form (the `edit` feature: editFlow.mjs reads `refs`; to edit
+// is not to fill), and the view of an item then says whether it may be edited (`editable`, `edit_reason`).
+//
 // "Fill" (`fill`): the reference must be a "fill" reference of this session for
 // this tab; the frames are fetched again and each must still be there with the
 // same origin and document and still match the item (the page matching, which
@@ -75,7 +78,7 @@
 // has that class left out when the core makes the password again. After the fill the
 // background holds an offer to save the value, marked as generated.
 
-import { FRAME_UNCHECKED, encode } from "../shared/protocol.mjs";
+import { EDIT_REASONS, FRAME_UNCHECKED, encode } from "../shared/protocol.mjs";
 import { confirmFrame } from "./frames.mjs";
 import { frameChainShown, injectFill } from "./inject.mjs";
 
@@ -279,9 +282,14 @@ const isWebAddress = (url) => typeof url === "string" && url.length <= 2048 && /
  *   timers?: { setTimeout: (fn: () => void, ms: number) => unknown, clearTimeout: (id: unknown) => void },
  *   reportTimeoutMs?: number,
  *   resultTimeoutMs?: number,
+ *   editableBy?: ((summary: any) => boolean) | null,
+ *   editReasonOf?: ((summary: any) => string | null) | null,
  * }} options `source` is the page matching (null: no page has candidates, so nothing can be filled); `fillContext`
  *   notes what was filled where (null: nothing is noted); `generator` holds the generated values (null: no generated
- *   fill); `offers` is given what was filled so it can hold an offer to save it (null: no offer is made)
+ *   fill); `offers` is given what was filled so it can hold an offer to save it (null: no offer is made);
+ *   `editableBy` and `editReasonOf` are the edit form's gate (itemWrite.mjs, through the generated `edit.gen.mjs`): with
+ *   them the view of an item says whether the popup may offer "Edit" and why not; null (a build without the `edit`
+ *   feature): the view says nothing of it
  * @typedef {{
  *   tabId: number, frameId: number, documentId?: string, frameUrl: string, kind: "signup" | "change" | "reset", password: string, expiresAt: number,
  * }} GeneratedMeta what the store of offers is told after a generated fill: the frame and the document that were
@@ -308,6 +316,8 @@ export function createFillHost({
   },
   reportTimeoutMs = REPORT_TIMEOUT_MS,
   resultTimeoutMs = RESULT_TIMEOUT_MS,
+  editableBy = null,
+  editReasonOf = null,
 }) {
   const refs = createRefs({ random });
   /** The frames of the fill that runs now, by request id. @type {Map<string, Pending>} */
@@ -507,8 +517,25 @@ export function createFillHost({
         favorite: view?.favorite === true,
         urls,
         copyable,
+        ...editMarks(entry.itemId, view),
       };
     });
+  }
+
+  /**
+   * Whether the popup may offer "Edit" on an item, and why not: the edit form's one gate on the item's summary, and a
+   * body of a newer schema. Nothing in a build without the edit form. (A value over the form's limits is found when the
+   * form opens.)
+   * @param {string} itemId @param {any} view
+   * @returns {{ editable?: boolean, edit_reason?: string }}
+   */
+  function editMarks(itemId, view) {
+    if (typeof editableBy !== "function" || typeof editReasonOf !== "function") return {};
+    const summary = /** @type {any} */ (engine().list().find((s) => s.id === itemId));
+    if (summary === undefined) return { editable: false, edit_reason: "missing" };
+    const reason = editReasonOf(summary) ?? (view?.read_only === true ? "read_only" : null);
+    if (reason === null && editableBy(summary) === true) return { editable: true };
+    return { editable: false, ...(typeof reason === "string" && EDIT_REASONS.includes(reason) ? { edit_reason: reason } : {}) };
   }
 
   /** @param {{ session: string, ref: string, field: string }} args */

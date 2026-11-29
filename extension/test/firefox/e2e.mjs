@@ -209,10 +209,10 @@ export async function extensionSignIn(session, fields) {
 }
 
 
-/** @param {string} channel */
-export async function start(channel) {
+/** @param {string} channel @param {Record<string, string | number | boolean>} [prefs] more preferences of the profile (the leak scans' console ones) */
+export async function start(channel, prefs = {}) {
   assert.ok(process.env.FERRET_E2E_CA_PEM, "FERRET_E2E_CA_PEM is not set (run through scripts/lanbox-ext.sh e2e)");
-  const session = await launch({ channel, prefs: KEEP_BACKGROUND });
+  const session = await launch({ channel, prefs: { ...KEEP_BACKGROUND, ...prefs } });
   await session.waitFor(() => session.addonInfo(TEST_ADDON_ID), 30_000, "the add-on");
   return session;
 }

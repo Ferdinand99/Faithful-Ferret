@@ -89,7 +89,10 @@ export const UI_PORT = "ferret-ui";
 export const LOCK_CHOICES = Object.freeze([15, 30, 60, 300, 900, 1800, 3600, 14_400, 28_800, 86_400]);
 export const DEFAULT_LOCK_SECONDS = 900;
 
-/** Keys that no schema may carry, except where `SECRET_KEY_EXCEPTIONS` says so. */
+/**
+ * Keys that no schema may carry, except where `SECRET_KEY_EXCEPTIONS` says so. `card_number` and `card_code` are a card's
+ * number and security code as the user types them into Ferret's edit form (the `edit` feature).
+ */
 export const FORBIDDEN_KEYS = Object.freeze([
   "password",
   "current_password",
@@ -100,6 +103,8 @@ export const FORBIDDEN_KEYS = Object.freeze([
   "vk",
   "pin",
   "prf_output",
+  "card_number",
+  "card_code",
 ]);
 
 /**
@@ -126,6 +131,11 @@ export const SECRET_KEY_EXCEPTIONS = Object.freeze({
   prf_unlock: Object.freeze(["prf_output"]),
   // The passkey chooser's verification step: the PIN or a passkey's 32 bytes, one way (a request only).
   passkey_verify: Object.freeze(["pin", "prf_output"]),
+  // Ferret's edit form (the `edit` feature; design document, section 10.11): what the user typed or generated in it, up to
+  // the background in `item_save` (a request only), and the pasted one-time code text up in `totp_preview` with the preview's
+  // code down in its reply. The stored password, TOTP secret, card number and security code never go down: no reply has them.
+  item_save: Object.freeze(["password", "totp_secret", "card_number", "card_code"]),
+  totp_preview: Object.freeze(["totp_secret", "code"]),
 });
 
 /**
@@ -148,7 +158,37 @@ export const TYPED_CREDENTIAL_KEYS = Object.freeze({
   prf_unlock: Object.freeze(["prf_output"]),
   // The passkey chooser's verification step.
   passkey_verify: Object.freeze(["mp", "sk", "pin", "prf_output"]),
+  // Ferret's edit form (the `edit` feature): a typed or generated password, a pasted one-time code, a card's number and
+  // security code, from the popup to the background, one way.
+  item_save: Object.freeze(["password", "totp_secret", "card_number", "card_code"]),
+  totp_preview: Object.freeze(["totp_secret"]),
 });
+
+/**
+ * Marks whose names look like a secret but carry none: a boolean or a host. The reply of `item_edit_open` says whether the
+ * item has a password, a card number or a security code (never one of them) and the site of its passkey (a host, never the
+ * passkey); the reply of `item_delete` says whether the item had a passkey. Each is allowed in exactly these replies to an
+ * extension page, never in a request and never anywhere else.
+ */
+export const MARK_KEYS = Object.freeze({
+  item_edit_open: Object.freeze(["has_password", "passkey_site", "has_card_number", "has_card_code"]),
+  item_delete: Object.freeze(["has_passkey"]),
+});
+
+/**
+ * The limits of Ferret's edit form, in characters (design document, section 10.11): what the user typed goes up within them,
+ * and what the background sends down for editing too (an item with a stored value over them is not editable, `too_long`,
+ * and is never clipped). `card` is each field of a card.
+ */
+export const EDIT_LIMITS = Object.freeze({ name: 512, email: 512, username: 512, password: 1024, url: 2048, totp: 2048, notes: 16_384, card: 64 });
+
+/**
+ * Why an item cannot be edited in the popup: it has a newer schema (`read_only`), is damaged, quarantined, blocked, in
+ * conflict or missing on the server, is of a type the popup does not edit (`web_only`: an identity or another type), has a
+ * stored value over EDIT_LIMITS (`too_long`), or someone else shared it with the user (`shared`, kept for sharing and
+ * not used before it).
+ */
+export const EDIT_REASONS = Object.freeze(["read_only", "damaged", "quarantined", "blocked", "conflict", "missing", "web_only", "too_long", "shared"]);
 
 /**
  * The reason of a refused fill when the frame of the form lies below a frame
@@ -294,6 +334,16 @@ const pkSite = object({
   rp_id: string({ min: 1, max: 300 }),
   rp_id_unicode: string({ min: 1, max: 300 }),
 });
+
+// ---------------------------------------------------------------- editing items (the `edit` feature): what the popup sees
+
+// An edit reference and an Undo reference: a random name the background gives the popup session for one item, as a `ref`.
+const editRef = ref;
+const editReason = string({ max: 16, oneOf: EDIT_REASONS });
+const editText = (/** @type {number} */ max) => string({ max });
+// A value the user typed into a write-only field: never empty (an empty field is left out and keeps the stored one).
+const typedSecret = (/** @type {number} */ max) => string({ min: 1, max });
+const cardText = editText(EDIT_LIMITS.card);
 
 /** Extension page to background. Each type has a request and a reply. */
 export const UI_TYPES = defineTypes({
@@ -648,7 +698,8 @@ export const UI_TYPES = defineTypes({
     reply: okReply,
   },
   // What the popup shows of one item: the name, the user name, the addresses and which values can be copied. A
-  // password or a code is never part of it.
+  // password or a code is never part of it. `editable` (the `edit` feature; absent without it): the popup may offer
+  // "Edit", and `edit_reason` says why not when it may not.
   item: {
     request: object({ ref }),
     reply: object(
@@ -661,8 +712,121 @@ export const UI_TYPES = defineTypes({
         favorite: boolean(),
         urls: array(string({ max: 2048 }), { max: 16 }),
         copyable: array(field, { max: 3 }),
+        editable: boolean(),
+        edit_reason: editReason,
       },
-      { optional: ["reason", "name", "username", "type", "favorite", "urls", "copyable"] },
+      { optional: ["reason", "name", "username", "type", "favorite", "urls", "copyable", "editable", "edit_reason"] },
+    ),
+  },
+  // Editing in the popup (the `edit` feature; design document, section 10.11), from a top-level extension page only.
+  // `item_edit_open`: Edit on an item the page holds a reference of (`fill` or `copy`); the answer is an `edit_id` for this
+  // page session, bound to the item and the revision it was opened at, and what the form shows: the name, e-mail, user name
+  // and first address, a note's text and a login's notes, a card's holder, brand and expiry, and marks for what is stored
+  // and never sent (a password, a one-time code, a passkey and its site, a card number, a security code).
+  item_edit_open: {
+    request: object({ ref }),
+    reply: object(
+      {
+        ok: boolean(),
+        reason,
+        edit_id: editRef,
+        type: itemType,
+        name: editText(EDIT_LIMITS.name),
+        username: editText(EDIT_LIMITS.username),
+        email: editText(EDIT_LIMITS.email),
+        url: editText(EDIT_LIMITS.url),
+        notes: editText(EDIT_LIMITS.notes),
+        card_holder: cardText,
+        card_brand: cardText,
+        card_exp_month: cardText,
+        card_exp_year: cardText,
+        has_password: boolean(),
+        has_totp: boolean(),
+        has_card_number: boolean(),
+        has_card_code: boolean(),
+        passkey_site: host,
+        editable: boolean(),
+        edit_reason: editReason,
+      },
+      {
+        optional: [
+          "reason", "edit_id", "type", "name", "username", "email", "url", "notes", "card_holder", "card_brand", "card_exp_month", "card_exp_year",
+          "has_password", "has_totp", "has_card_number", "has_card_code", "passkey_site", "editable", "edit_reason",
+        ],
+      },
+    ),
+  },
+  // "Save" in the form: with `edit_id` the item opened for editing, without it a new item (a login, a note or a card). Only
+  // what the form shows and the user changed is sent; an empty password, one-time code, card number or security code
+  // field is left out and keeps the stored one. `remove_totp`: "Remove code". `ref`: a reference to the saved item for
+  // this page session.
+  item_save: {
+    request: object(
+      {
+        edit_id: editRef,
+        type: string({ max: 8, oneOf: ["login", "note", "card"] }),
+        name: editText(EDIT_LIMITS.name),
+        username: editText(EDIT_LIMITS.username),
+        email: editText(EDIT_LIMITS.email),
+        password: typedSecret(EDIT_LIMITS.password),
+        url: editText(EDIT_LIMITS.url),
+        totp_secret: typedSecret(EDIT_LIMITS.totp),
+        remove_totp: boolean(),
+        notes: editText(EDIT_LIMITS.notes),
+        card_holder: cardText,
+        card_brand: cardText,
+        card_number: typedSecret(EDIT_LIMITS.card),
+        card_exp_month: cardText,
+        card_exp_year: cardText,
+        card_code: typedSecret(EDIT_LIMITS.card),
+      },
+      {
+        optional: [
+          "edit_id", "username", "email", "password", "url", "totp_secret", "remove_totp", "notes",
+          "card_holder", "card_brand", "card_number", "card_exp_month", "card_exp_year", "card_code",
+        ],
+      },
+    ),
+    reply: object({ ok: boolean(), reason, pending: boolean(), ref }, { optional: ["reason", "pending", "ref"] }),
+  },
+  // What a new login is filled in with from the tab the popup is about: the background reads the top frame's address
+  // itself; the name is the host without `www.`, the address the origin (http and https only), `host` the host to show.
+  item_new_prefill: {
+    request: object({ tab_id: tabId }),
+    reply: object(
+      { ok: boolean(), reason, name: editText(EDIT_LIMITS.name), url: editText(EDIT_LIMITS.url), host },
+      { optional: ["reason", "name", "url", "host"] },
+    ),
+  },
+  // "Move to trash" in the form: the answer has an `undo_id` for this page session, and says whether the item had a passkey.
+  item_delete: {
+    request: object({ edit_id: editRef }),
+    reply: object(
+      { ok: boolean(), reason, undo_id: editRef, pending: boolean(), has_passkey: boolean() },
+      { optional: ["reason", "undo_id", "pending", "has_passkey"] },
+    ),
+  },
+  // "Undo" on the line after a deletion (`reason`: `undo_offline`, `not_in_trash`, `vault_locked`, …).
+  item_undo: { request: object({ undo_id: editRef }), reply: okReply },
+  // The preview of a pasted one-time code: the text and the item's name (the label of a bare secret) go up; the facts of
+  // the code and the code itself come down, never the secret. `own_host`: the issuer or the label names the host of the
+  // signed-in Ferret server.
+  totp_preview: {
+    request: object({ totp_secret: typedSecret(EDIT_LIMITS.totp), name: editText(EDIT_LIMITS.name) }),
+    reply: object(
+      {
+        ok: boolean(),
+        reason,
+        issuer: string({ max: 512 }),
+        label: string({ max: 512 }),
+        digits: integer({ min: 6, max: 8 }),
+        period: integer({ min: 1, max: 120 }),
+        algorithm: string({ max: 8, oneOf: ["SHA1", "SHA256", "SHA512"] }),
+        code: string({ min: 6, max: 8, pattern: /^[0-9]{6,8}$/ }),
+        seconds_left: integer({ min: 0, max: 120 }),
+        own_host: boolean(),
+      },
+      { optional: ["reason", "issuer", "label", "digits", "period", "algorithm", "code", "seconds_left", "own_host"] },
     ),
   },
   // The current one-time code of an item and the seconds it still holds, made in the core from the device's clock, for the

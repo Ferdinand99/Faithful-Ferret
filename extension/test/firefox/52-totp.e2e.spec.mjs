@@ -175,6 +175,10 @@ test("the_popup_shows_copies_and_fills_the_one_time_code_and_offers_it_after_the
       // The row of the item without a code has no entry for it.
       await openCopyMenu(1);
       assert.equal(await page.visible('[data-e2e-row="1"] [data-role="copy-totp"]'), false, `${channel}: no code entry for an item without a code`);
+      // A click elsewhere closes that menu, as a person closes it before reaching for the other row (an open menu can cover the
+      // other row's button, and no search that lands late builds the list again under it).
+      await page.click('[data-role="vault-name"]');
+      await session.waitFor(async () => !(await page.visible('[data-e2e-row="1"] [data-role="copy-password"]')), 20_000, "the copy menu of row 1 closed");
       // The row of the item with a code copies it.
       // The list can draw its rows again between the menu showing and the press (the mark is lost with the row): open the menu and
       // press again.

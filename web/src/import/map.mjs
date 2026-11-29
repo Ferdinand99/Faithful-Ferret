@@ -475,7 +475,7 @@ export function noteDraft(item, context) {
 }
 
 /** The card fields: key in the file, id and label key of the draft, kind. */
-const CARD_FIELDS = /** @type {const} */ ([
+export const CARD_FIELDS = /** @type {const} */ ([
   ["cardholderName", "cardholder_name", "text"],
   ["brand", "brand", "text"],
   ["number", "number", "hidden"],

@@ -7,8 +7,10 @@
 //                 browser lists in all
 //   item_probe    makes one item with the sync engine (the extension writes no
 //                 items in this release; the tests need entries to match), with
-//                 an optional user name, password and one-time-code address
-//                 (`otpauth://totp/...`) the test made up
+//                 an optional user name, e-mail, password and one-time-code address
+//                 (`otpauth://totp/...`) the test made up; for the end-to-end tests
+//                 of editing also a note or a card (`item_type`), more addresses,
+//                 further fields, notes, folders and the favourite mark
 //   match_bench   seals `n` items in the open vault (kept in memory here, never
 //                 stored or sent), then times the real `matchItems` over them for
 //                 one page: the items are opened and viewed as the sync engine
@@ -64,15 +66,36 @@ export function createMatchProbe({ engine, webNavigation = /** @type {any} */ (g
       async run(_client, args) {
         const running = engine();
         if (running === null) throw fail("sync_not_running");
-        if (!text(args?.name, 256) || !text(args?.url, 2048) || !["host", "domain", "exact"].includes(args?.matching)) throw fail("invalid_input");
+        const type = args?.item_type ?? "login";
+        if (!text(args?.name, 256) || !["login", "note", "card"].includes(type)) throw fail("invalid_input");
+        if (type === "login" && (!text(args?.url, 2048) || !["host", "domain", "exact"].includes(args?.matching))) throw fail("invalid_input");
         /** @type {Record<string, unknown>} */
-        const draft = { item_type: "login", name: args.name, favorite: false, urls: [{ url: args.url, matching: args.matching }] };
+        const draft = { item_type: type, name: args.name, favorite: args.favorite === true };
+        if (type === "login") {
+          // More addresses after the first, each with its own matching (the end-to-end tests of editing see that an edit keeps them).
+          const more = Array.isArray(args.more_urls) ? args.more_urls : [];
+          if (more.length > 4 || more.some((/** @type {any} */ u) => !text(u?.url, 2048) || !["host", "domain", "exact"].includes(u?.matching))) throw fail("invalid_input");
+          draft.urls = [{ url: args.url, matching: args.matching }, ...more.map((/** @type {any} */ u) => ({ url: u.url, matching: u.matching }))];
+        }
         /** @type {Array<Record<string, string>>} */
         const fields = [];
         if (text(args.username, 256)) fields.push({ id: "username", label: "Username", kind: "text", value: args.username });
+        if (text(args.email, 256)) fields.push({ id: "email", label: "E-mail", kind: "email", value: args.email });
         // A password of the test's own making, so the adversarial specs can see where a fill puts it.
         if (text(args.password, 256)) fields.push({ id: "password", label: "Password", kind: "password", value: args.password });
+        // Further fields of the test's making: a card's fields, or the custom fields of a login.
+        const extra = Array.isArray(args.fields) ? args.fields : [];
+        if (extra.length > 8 || extra.some((/** @type {any} */ f) => !text(f?.id, 64) || !text(f?.label, 64) || !["text", "email", "hidden"].includes(f?.kind) || !text(f?.value, 256))) throw fail("invalid_input");
+        for (const f of extra) fields.push({ id: f.id, label: f.label, kind: f.kind, value: f.value });
         if (fields.length > 0) draft.fields = fields;
+        if (args.notes !== undefined) {
+          if (!text(args.notes, 4096)) throw fail("invalid_input");
+          draft.notes = args.notes;
+        }
+        if (args.folders !== undefined) {
+          if (!Array.isArray(args.folders) || args.folders.length > 4 || args.folders.some((/** @type {unknown} */ f) => !text(f, 64))) throw fail("invalid_input");
+          draft.folders = [...args.folders];
+        }
         // A one-time-code secret of the test's own making, so the matrix can see where a fill puts the code.
         if (args.totp !== undefined) {
           if (!text(args.totp, 512) || !args.totp.startsWith("otpauth://totp/")) throw fail("invalid_input");

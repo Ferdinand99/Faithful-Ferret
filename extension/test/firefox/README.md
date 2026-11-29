@@ -112,6 +112,21 @@ for texts that must never be in it. The PINs that the specs use as sentinels sta
 `scripts/lanbox-ext.sh` also reads the logs of every container of the stack for that text. `66` injects the test bridge's two
 content-script probes (`content.unlock_flood`, `content.unlock_storage`, in `test/bridge.mjs`) into a test page.
 
+## The edit specs
+
+`54-edit` runs the popup's edit form on the test build's canned page (`pages/test-only/itemFormPage.html`), with no vault: the
+layout in the popup's frame, Tab, Enter, the masked fields, and Firefox's offers to save (none, with a plain password field as the
+control that is offered). `53-edit` (with `53-edit-items`, `53-edit-trash` and `53-edit-leak`, whose cases are in `editCases.mjs`: the runner gives a spec
+file at most ten minutes) and `82-u6-end-to-end` run against the end-to-end stack (the list is in `docs/TESTING-U6.md`) and share
+`editWorld.mjs`: a world of `adversary.mjs` with the vault kept open, items made with the test build's `item_probe` (a
+login with more addresses, custom fields, notes, folders and the favourite mark, a note or a card), the real popup in a window of its
+own driven through its search, the row's menu, "Edit", "+ New", Save, "Move to trash" and "Undo", and the web vault's item page and
+trash read as a person reads them. The cases of each `53` file share one browser per channel, in a suite named for the feature, so
+`--grep edit` runs them. Its leak case reuses the scans of `passkeyLeak.mjs`: the message watch (`leak_watch`) names the type of a UI
+message that held a needle, so what the user typed is allowed in the popup's `item_save` and `totp_preview` requests only. The
+typed password and note start with the sentinel prefix above, so the run's scan of the stack's logs looks for them too. `76` and
+`53` share the stack's second account through `secondAccount.mjs`.
+
 ## The detection matrix
 
 `scripts/lanbox-ext.sh matrix [--channel release|esr] [--manifest mv3|mv2] [--part fill|capture|all] [--set corpus|holdout|parity] [--grep <case id>]`
