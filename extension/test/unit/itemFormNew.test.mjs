@@ -140,18 +140,24 @@ const NOTE = ["edit-notes"];
 const CARD = ["edit-card-holder", "edit-card-brand", "edit-card-number", "edit-card-exp-month", "edit-card-exp-year", "edit-card-code"];
 
 /**
- * The vault list with "+ New" and an item whose view has "Edit", wired to a canned background.
- * @param {{ tabId?: number | null, answer?: (type: string, body: any) => any }} [o]
+ * The vault list with "+ New" and an item whose view has "Edit", wired to a canned background. `timers` is the clock of the
+ * list's search delay (the real one by default); `queries` keeps the query of every list the vault built.
+ * @param {{ tabId?: number | null, answer?: (type: string, body: any) => any, timers?: any }} [o]
  */
-async function listWorld({ tabId = 7, answer } = {}) {
+async function listWorld({ tabId = 7, answer, timers = globalThis } = {}) {
   const doc = /** @type {any} */ (useDocument());
   doc.addEventListener = () => {};
   const p = await parts();
   const row = { ref: REF, name: "Example", username: "anna", favorite: false, type: "login", site: false, hasTotp: false, insecure: false, frameId: null };
   const view = { ok: true, name: "Example", username: "anna", type: "login", favorite: false, urls: [], copyable: ["username"], editable: true };
+  /** @type {string[]} */
+  const queries = [];
   const list = {
     page: async () => null,
-    list: async () => ({ favorites: null, all: { rows: [row], total: 1 }, count: 1 }),
+    list: async (/** @type {{ query: string }} */ { query }) => {
+      queries.push(query);
+      return { favorites: null, all: { rows: [row], total: 1 }, count: 1 };
+    },
     search: async () => ({ rows: [], total: 0 }),
     item: async () => structuredClone(view),
     copy: async () => ({ ok: true }),
@@ -167,9 +173,33 @@ async function listWorld({ tabId = 7, answer } = {}) {
     onFilled: () => {},
     onGrant: () => {},
     edit: { createForm: p.createItemForm, createToast: p.createTrashToast, ui: { request: bg.request }, options: { load: async () => p.readOptions(null) }, serverHost: "vault.example.com", openWebVault: () => {} },
+    timers,
   });
   await vault.reload();
-  return { doc, p, bg, vault, el: (/** @type {string} */ role) => /** @type {any} */ (one(vault.root, role)) };
+  return { doc, p, bg, vault, queries, el: (/** @type {string} */ role) => /** @type {any} */ (one(vault.root, role)) };
+}
+
+/** A clock whose timers run only when the test says so: `due()` counts the waiting ones, `run()` runs them. */
+function manualClock() {
+  /** @type {Map<number, () => void>} */
+  const waiting = new Map();
+  let next = 1;
+  return {
+    timers: {
+      setTimeout: (/** @type {() => void} */ fn) => {
+        waiting.set(next, fn);
+        return next++;
+      },
+      clearTimeout: (/** @type {number} */ id) => void waiting.delete(id),
+    },
+    due: () => waiting.size,
+    async run() {
+      const fns = [...waiting.values()];
+      waiting.clear();
+      for (const fn of fns) fn();
+      await settle();
+    },
+  };
 }
 
 test("a_new_login_is_prefilled_from_the_tab_and_has_a_generated_password", async () => {
@@ -480,4 +510,55 @@ test("delete_needs_no_confirmation_and_is_never_the_default_button", async () =>
   } finally {
     /** @type {any} */ (globalThis).confirm = before;
   }
+});
+
+test("a_search_that_would_land_late_never_takes_the_view_a_form_or_a_menu_away", async () => {
+  // The control: a search that nobody interrupts is made when its delay is over.
+  const c = manualClock();
+  const plain = await listWorld({ timers: c.timers });
+  await typeInto(plain.el("search"), "Exa");
+  assert.equal(c.due(), 1, "the search waits for the typing to stop");
+  await c.run();
+  assert.equal(plain.queries.at(-1), "Exa", "the list is built for the typed text");
+
+  // An item's view opened from a row while the search still waits: the view stays, and back in the list the search is the box's.
+  const v = manualClock();
+  const viewed = await listWorld({ timers: v.timers });
+  await typeInto(viewed.el("search"), "Exa");
+  await click(viewed.el("menu-view"));
+  assert.equal(v.due(), 0, "opening the item's view drops the waiting search");
+  await v.run();
+  assert.ok(viewed.el("item-name"), "the item's view is still there");
+  assert.equal(viewed.el("item-row"), null, "no list was built in its place");
+  // The edit form opened from that view stays too.
+  await click(viewed.el("item-edit"));
+  await v.run();
+  assert.ok(viewed.el("item-form"), "the edit form is still there");
+  await click(viewed.el("edit-cancel"));
+  await click(viewed.el("back"));
+  assert.equal(viewed.queries.at(-1), "Exa", "the list after the view searches for what the box holds");
+
+  // "+ New" while the search still waits: the new form stays.
+  const n = manualClock();
+  const fresh = await listWorld({ timers: n.timers });
+  await typeInto(fresh.el("search"), "Exa");
+  await click(fresh.el("vault-new"));
+  assert.equal(n.due(), 0, "opening the new form drops the waiting search");
+  await n.run();
+  assert.ok(fresh.el("item-form"), "the new form is still there");
+  await click(fresh.el("edit-cancel"));
+  assert.equal(fresh.queries.at(-1), "Exa");
+
+  // A row's menu opened while the search still waits: the menu stays open on the row the user chose.
+  const m = manualClock();
+  const menu = await listWorld({ timers: m.timers });
+  const before = menu.queries.length;
+  await typeInto(menu.el("search"), "Exa");
+  // The menu moves the focus to its first entry; the stand-in page has no selector queries.
+  menu.el("row-menu").querySelector = () => null;
+  await click(menu.el("more"));
+  assert.equal(m.due(), 0, "opening a row's menu drops the waiting search");
+  await m.run();
+  assert.equal(menu.queries.length, before, "no list was built under the menu");
+  assert.equal(menu.el("row-menu").hidden, false, "the menu is still open");
 });

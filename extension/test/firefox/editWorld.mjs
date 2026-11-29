@@ -113,21 +113,32 @@ export async function showItem(w, name) {
     }
   });
   await w.session.type(search, name);
-  // The list searches 150 ms after the last key, and a row can show for an earlier part of the name already: a search that lands
-  // after the row was opened builds the list again in the view's place. The last one is waited for.
-  await sleep(800);
-  await w.session.waitFor(
-    () => w.session.content((/** @type {string} */ wanted) => {
-      for (const old of document.querySelectorAll("[data-e2e-row]")) old.removeAttribute("data-e2e-row");
-      const row = [...document.querySelectorAll('[data-role="item-row"]')].find((r) => r.querySelector('[data-role="row-name"]')?.textContent?.replace(" ★", "").trim() === wanted);
-      if (!row) return false;
-      row.setAttribute("data-e2e-row", "1");
-      return true;
-    }, name),
-    SLOW,
-    `the row of ${name} in the popup`,
-  );
-  await w.page.click('[data-e2e-row] [data-role="more"]');
+  // The list searches 150 ms after the last key, and the row can show for an earlier part of the name already. It is opened at
+  // once, with no wait for the last search: opening the row's menu drops the search that still waits, so no list is built again
+  // under the menu or in the view's place. A search that landed before the menu opened (the row was built again between the find
+  // and the click) is what a person sees too: the row is found again.
+  for (let attempt = 1; ; attempt += 1) {
+    await w.session.waitFor(
+      () => w.session.content((/** @type {string} */ wanted) => {
+        for (const old of document.querySelectorAll("[data-e2e-row]")) old.removeAttribute("data-e2e-row");
+        const row = [...document.querySelectorAll('[data-role="item-row"]')].find((r) => r.querySelector('[data-role="row-name"]')?.textContent?.replace(" ★", "").trim() === wanted);
+        if (!row) return false;
+        row.setAttribute("data-e2e-row", "1");
+        return true;
+      }, name),
+      SLOW,
+      `the row of ${name} in the popup`,
+    );
+    const [more] = await w.session.findAll('[data-e2e-row] [data-role="more"]');
+    try {
+      assert.ok(more, `the menu button of ${name}'s row`);
+      await w.session.click(more);
+      break;
+    } catch (error) {
+      if (attempt >= 3) throw error;
+    }
+  }
+  // The menu is open: from here no search builds the list again, so its entry is clicked with no second find.
   await w.page.click('[data-e2e-row] [data-role="menu-view"]');
   await w.page.waitVisible('[data-role="item-name"]', SLOW);
 }

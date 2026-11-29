@@ -20,7 +20,7 @@ done.
 
 | What | What it checks | Command |
 | --- | --- | --- |
-| Extension unit tests and type check | The writer (the draft, the one gate for writes, the revision a save is made from, delete and Undo), the background's operations (the edit reference, the one-time code preview, the prefill from the tab), the form (what it shows and sends, the masked fields, the wipe on save, cancel and lock), the line with "Undo", the message schemas (no stored secret in any reply), every text in every language | `scripts/lanbox-ext.sh unit --wasm tree` |
+| Extension unit tests and type check | The writer (the draft, the one gate for writes, the revision a save is made from, delete and Undo), the background's operations (the edit reference, the one-time code preview, the prefill from the tab), the form (what it shows and sends, the masked fields, the wipe on save, cancel and lock), the line with "Undo", a search that would land after an item's view, a form or a row's menu opened (it is dropped, and the box's text is the next list's query), the message schemas (no stored secret in any reply), every text in every language | `scripts/lanbox-ext.sh unit --wasm tree` |
 | The writer over the real core | An edit keeps folders, notes, a passkey, custom fields and unknown keys; a new password goes to the history; a card edit with the number and code left empty keeps both | `scripts/lanbox.sh --exec sh -c 'scripts/build-wasm.sh && scripts/build-wasm.sh --test && node --test tests/node/*.test.mjs'` (`itemWrite.test.mjs`, `editFlow.test.mjs`) |
 | The web vault | The shared draft and one-time code modules give the web vault the same drafts as before | `scripts/lanbox-web.sh --wasm tree unit` |
 | The Firefox suite, Release and ESR, MV2 and MV3 | The form in the popup's own frame: the layout and scrolling, the order of Tab, Enter saves and never deletes, the masked fields, Firefox offers to save nothing of a login or a card (with a control that is offered) | `scripts/lanbox-ext.sh firefox --grep edit --wasm tree --channel <c> --manifest <m>` |
@@ -101,6 +101,9 @@ out, and on Linux it goes into the primary selection.
    *Expected:* the password is unchanged, and there is no new line under "Previous passwords".
 5. Change the first website.
    *Expected:* filling works on the new site, and the second website is unchanged.
+6. Type `U6-test` quickly into the search and, at once, open a row's menu and "View", then "Edit".
+   *Expected:* the item's view and then the form stay; the list is not built again over them. Back in the list, it shows what the
+   search box holds.
 
 ### 3. One-time codes (about 10 minutes)
 

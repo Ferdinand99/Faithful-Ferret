@@ -126,17 +126,19 @@ const initialOf = (name) => ([...name.trim()][0] ?? "?").toLocaleUpperCase();
  *   onFilled: () => void,
  *   onGrant: (origin: string) => void,
  *   edit?: EditParts | null,
+ *   timers?: { setTimeout(fn: () => void, ms: number): unknown, clearTimeout(id: any): void },
  * }} options `tabId` is the tab whose page the popup is about (null: none); `onFilled` runs after a fill worked;
- *   `onGrant` opens the tab that asks for a frame's host permission; `edit`: null in a build without the feature
+ *   `onGrant` opens the tab that asks for a frame's host permission; `edit`: null in a build without the feature;
+ *   `timers`: the clock of the search's delay (a test's own)
  */
-export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = null }) {
+export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = null, timers = globalThis }) {
   const t = texts.t;
   /** The filter by type that is on, or null. @type {string | null} */
   let type = null;
   let query = "";
   /** Counts the loads: an answer to an older load is dropped. */
   let generation = 0;
-  /** @type {ReturnType<typeof setTimeout> | null} */
+  /** The search that waits for the typing to stop (SEARCH_DELAY_MS), if one does. @type {unknown} */
   let searchTimer = null;
   /** @type {ReturnType<typeof setTimeout> | null} */
   let toastTimer = null;
@@ -210,6 +212,18 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
         })
       : null;
   const root = el("div", { class: "ff-vault", "data-role": "vault" }, picker, searchRow, chips, body, trash?.root ?? null, toast);
+
+  /**
+   * The search that still waits for the typing to stop is not made: the user picked from the list on show (a row's menu,
+   * an item's view, a form), and a list built under that choice would take the menu, the view or the form away. The text
+   * in the box is the query all the same, so the list that is built next (back from the item, the sync) searches for it.
+   */
+  function settleSearch() {
+    if (searchTimer === null) return;
+    timers.clearTimeout(searchTimer);
+    searchTimer = null;
+    query = input.value;
+  }
 
   /** Empties and drops the edit form on show (before anything else is shown, and when the vault locks). */
   function endForm() {
@@ -344,6 +358,7 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
       const wasOpen = openMenu?.button === button;
       closeMenus();
       if (wasOpen) return;
+      settleSearch();
       menu.hidden = false;
       button.setAttribute("aria-expanded", "true");
       openMenu = {
@@ -406,6 +421,7 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
       copy: (field, done) => copy(row.ref, field, done),
       onOpen: (close) => {
         closeMenus();
+        settleSearch();
         openMenu = { button: /** @type {HTMLElement} */ (button), close };
       },
       onClose: () => {
@@ -571,6 +587,7 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
 
   /** Shows one item: its name, user name and addresses, and what can be copied. Never a value that is secret. @param {Row} row */
   async function showItem(row) {
+    settleSearch();
     generation += 1;
     const mine = generation;
     showing = "item";
@@ -697,6 +714,7 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
    */
   async function openForm(row) {
     if (!canEdit || edit === null) return;
+    settleSearch();
     generation += 1;
     const mine = generation;
     showing = "form";
@@ -758,6 +776,7 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
    */
   async function openNew() {
     if (!canEdit || edit === null) return;
+    settleSearch();
     generation += 1;
     const mine = generation;
     showing = "form";
@@ -848,8 +867,8 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
   });
 
   input.addEventListener("input", () => {
-    if (searchTimer !== null) clearTimeout(searchTimer);
-    searchTimer = setTimeout(() => {
+    if (searchTimer !== null) timers.clearTimeout(searchTimer);
+    searchTimer = timers.setTimeout(() => {
       searchTimer = null;
       query = input.value;
       void reload();
