@@ -47,6 +47,10 @@ test("the_sharing_constructions_are_in_the_spec", () => {
     "hash = SHA-256(ik_seal) ])",
     "**IK is never wrapped to an unconfirmed key.**",
     "**Only IK crosses accounts.**",
+    // Every row a recipient may open is signed by the sharer, over the blob and its tag.
+    "**The sharer signs every shared row.**",
+    'TLV[ label="ferret/v1/shared-row", suite, account_id (the sharer), vault_id,\n                     item_id, rev, key_generation (the sharer\'s),\n                     hash = SHA-256(blob ‖ tag) ])',
+    "refuses a row without a signature (`shared_row_unsigned`) or with a wrong one (`shared_row_invalid`), keeping the last good version.",
   ]) {
     assert.ok(items.includes(rule), rule);
   }
@@ -62,13 +66,29 @@ test("the_sharing_constructions_are_in_the_spec", () => {
     assert.ok(tags.includes(row), row);
   }
   assert.ok(section("## 3. Primitives and libraries").includes("KEM `0x0020`, KDF `0x0001`, AEAD `0x0003`"), "the HPKE suite");
+
+  // A recipient cannot change the item for anyone: that is a rule of A11, not a known limit.
+  assert.ok(
+    section("### 2.2 Attackers and what they must not achieve").includes(
+      "so even together with the server she cannot show anyone a version the sharer did not write;",
+    ),
+    "A11",
+  );
+  assert.equal(spec.includes("Several recipients of one item cannot check each other"), false, "the old limit is gone");
+  // The core's rekey refuses an account with user keys unless the sharing parts come along.
+  assert.ok(
+    section("### 4.7 Full rekey (F-03)").includes(
+      "The core's rekey (`UnlockedVault::rekey`) refuses an account that has user keys unless the call carries these parts.",
+    ),
+    "4.7",
+  );
 });
 
 test("the_extensions_sharing_routes_and_messages_are_in_the_spec", () => {
   const api = section("### 8.2 API (behind an access token, or a session cookie for the web vault)");
   assert.ok(
     api.includes(
-      "Only `PUT /api/sharing/keys/self`, the signed upload of the user keys (§ 4.6), takes the session cookie alone. With `GET /api/vault/policy`, which takes a token too (§ 4.6, § 11) and which the list above leaves out, **20 routes take a token**; every other route still refuses one.",
+      "Only `PUT /api/sharing/keys/self`, the signed upload of the user keys (§ 4.6), takes the session cookie alone. With `GET /api/vault/policy`, which takes a token too (§ 4.6, § 11) and which the list above leaves out, **21 routes take a token**; every other route still refuses one.",
     ),
     "20 token routes",
   );
