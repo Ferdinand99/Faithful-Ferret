@@ -70,7 +70,7 @@ test("exports_list_is_exactly_the_documented_one", () => {
     "Vault.sharing_record_open", "Vault.sharing_record_seal", "Vault.user_keys_action", "Vault.user_keys_open",
     "Vault.user_keys_new", "Vault.user_keys_rotate", "Vault.user_keys_commit", "Vault.contacts_open",
     "Vault.contacts_list", "Vault.contact_candidate", "Vault.contact_confirm", "Vault.contact_remove",
-    "Vault.contacts_floor", "Vault.contacts_seal", "Vault.contacts_commit", "Vault.contacts_rollback",
+    "Vault.contacts_floor", "Vault.contacts_rebase", "Vault.contacts_seal", "Vault.contacts_commit", "Vault.contacts_rollback",
     "Vault.share_seal", "Vault.row_sign", "Vault.rekey_item", "Vault.share_open", "Vault.open_shared_item",
     "Vault.share_close",
   ];

@@ -282,6 +282,7 @@ export const BYTES_ARGS = {
   // sealed, typed so that nothing but bytes reaches Rust.
   sharing_record_open: [[0, true, false]],
   contacts_open: [[1, true, false]],
+  contacts_rebase: [[1, false, false]],
   contact_remove: [[0, false, false]],
   share_seal: [[2, false, false]],
   row_sign: [[1, true, false]],
@@ -505,6 +506,7 @@ export const F64_ARGS = {
   // and a revision of a shared item.
   sharing_record_open: [[1, "u64"]],
   contacts_open: [[0, "u64"]],
+  contacts_rebase: [[0, "u64"]],
   contact_confirm: [[1, "millis"]],
   contacts_floor: [[1, "u64"]],
   contacts_commit: [[0, "u64"]],

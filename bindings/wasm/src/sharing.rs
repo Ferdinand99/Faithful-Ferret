@@ -21,7 +21,8 @@
 //!                            user_keys_commit() after 200/201     -> { code }
 //!                contacts_open(rev, blob | null)
 //! confirm:       contact_candidate(public, email) -> { code, state, pending }
-//!                contact_confirm(pending, now_ms) -> { rev, blob }   (PUT the book)
+//!                contact_confirm(pending, now_ms, active | null) -> { rev, blob }   (PUT the book)
+//! restored:      contacts_rebase(own_rev, own_blob) -> { rev, blob }       (the newer copy goes up again)
 //!                contacts_commit(rev) after the server took it, else contacts_rollback()
 //! share:         share_seal(handle, recipient, share_id)        (POST shares)
 //! after an edit: row_sign(handle, ik_commit | null)             (PUT row-sig)
@@ -343,6 +344,17 @@ struct RemainingDto {
     recipient: PublicDto,
 }
 
+/// A share that is active in the inbox: its floor is never dropped to make
+/// room in the book.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ActiveDto {
+    #[serde(with = "b16")]
+    sharer_id: [u8; 16],
+    #[serde(with = "b16")]
+    item_id: [u8; 16],
+}
+
 /// A new grant (`share_seal`, `rekey_item`).
 #[derive(Serialize)]
 struct GrantOutDto {
@@ -461,6 +473,11 @@ struct ContactDto<'a> {
     code: String,
     /// Whether exactly these keys were confirmed on this device.
     here: bool,
+    /// Whether the device's pin for this contact refuses the book's keys (a
+    /// lower generation, or other keys at the pinned one): an attack, or a
+    /// book a restore brought back. The contact is refused until a new
+    /// comparison of all 30 digits: warn.
+    refused: bool,
 }
 
 #[derive(Serialize)]
@@ -742,8 +759,8 @@ impl Vault {
     }
 
     /// The contacts: `[{ account_id, email, key_generation, verified_at,
-    /// code, here }]`, where `here` says the keys were confirmed on this
-    /// device.
+    /// code, here, refused }]`, where `here` says the keys were confirmed on
+    /// this device and `refused` that the device's pin refuses them.
     pub fn contacts_list(&self) -> Result<JsValue, JsValue> {
         run(|| {
             let sharing = &self.inner()?.sharing;
@@ -760,6 +777,11 @@ impl Vault {
                     verified_at: c.verified_at,
                     code: code_of(&c.keys),
                     here: record.confirmed_here(&c.keys),
+                    refused: record.contact_pin(&c.keys.account_id).is_some_and(|pin| {
+                        c.keys.key_generation < pin.key_generation
+                            || (c.keys.key_generation == pin.key_generation
+                                && !pin.same_keys(&c.keys))
+                    }),
                 })
                 .collect();
             to_js(&list)
@@ -812,14 +834,47 @@ impl Vault {
     /// contact confirmed, sealed as the next revision, `{ rev, blob }`, for
     /// `PUT /api/sharing/contacts`. It is kept aside: `contacts_commit(rev)`
     /// once the server has it, `contacts_rollback()` otherwise. A 101st
-    /// contact or a book that does not fit is `contacts_full`.
-    pub fn contact_confirm(&mut self, pending: u32, now_ms: f64) -> Result<JsValue, JsValue> {
+    /// contact is `contacts_full`. `active` is `null`, or the shares that
+    /// are active in the inbox now (`[{ sharer_id, item_id }]`): then a book
+    /// that does not fit drops the floors of ended shares, oldest first,
+    /// until it does, and never the floor of an active share. A book that
+    /// still does not fit is `contacts_full`.
+    pub fn contact_confirm(
+        &mut self,
+        pending: u32,
+        now_ms: f64,
+        active: JsValue,
+    ) -> Result<JsValue, JsValue> {
         run(|| {
             let now = js_time(now_ms)?;
+            let active: Option<Vec<(AccountId, ItemId)>> =
+                if active.is_null() || active.is_undefined() {
+                    None
+                } else {
+                    let list: Vec<ActiveDto> = from_js_list(active)?;
+                    Some(
+                        list.iter()
+                            .map(|a| {
+                                (
+                                    AccountId::from_bytes(a.sharer_id),
+                                    ItemId::from_bytes(a.item_id),
+                                )
+                            })
+                            .collect(),
+                    )
+                };
             let inner = self.inner_mut()?;
             let candidate = inner.sharing.candidates.get(&pending).ok_or(Fail::Handle)?;
             let mut next = inner.sharing.book()?.book.clone();
-            next.confirm(&candidate.email, candidate.public.clone(), now)?;
+            match &active {
+                None => next.confirm(&candidate.email, candidate.public.clone(), now)?,
+                Some(active) => next.confirm_making_room(
+                    &candidate.email,
+                    candidate.public.clone(),
+                    now,
+                    |sharer, item| active.iter().any(|(s, i)| s == sharer && i == item),
+                )?,
+            }
             let keys = candidate.public.pinned();
             let out = inner.sharing.stage(&inner.vault, next, Some(keys))?;
             inner.sharing.candidates.remove(&pending);
@@ -872,6 +927,25 @@ impl Vault {
             let inner = self.inner_mut()?;
             let next = inner.sharing.book()?.book.clone();
             inner.sharing.stage(&inner.vault, next, None)
+        })
+    }
+
+    /// After a restore the user accepted, the server can hold an older book
+    /// than this device's own copy (`rev`, `blob`: the book this device last
+    /// had, as it stored it). That copy, sealed as the next revision of the
+    /// book the server holds (opened with `contacts_open`), kept aside as for
+    /// `contact_confirm`: the newer book goes up again. A copy that is not
+    /// newer than the server's book is `invalid_input`; one that does not
+    /// open is `decrypt`.
+    pub fn contacts_rebase(&mut self, rev: f64, blob: Vec<u8>) -> Result<JsValue, JsValue> {
+        run(|| {
+            let rev = js_u64(rev)?;
+            let inner = self.inner_mut()?;
+            if rev <= inner.sharing.book()?.rev {
+                return Err(Fail::Input);
+            }
+            let own = open_contacts(&inner.vault, rev, &blob)?;
+            inner.sharing.stage(&inner.vault, own, None)
         })
     }
 
@@ -1262,6 +1336,10 @@ impl Shaped for SharedRowDto {
         ("ik_commit", &ANY),
         ("row_sig", &ANY),
     ]);
+}
+
+impl Shaped for ActiveDto {
+    const SHAPE: Shape = Shape::Obj(&[("sharer_id", &ANY), ("item_id", &ANY)]);
 }
 
 impl Shaped for RemainingDto {

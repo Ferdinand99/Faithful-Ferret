@@ -490,3 +490,67 @@ test("a_re_key_that_keeps_a_share_needs_the_book_and_a_stop_does_not", () => {
   assert.equal(code(() => vault.rekey_item(item.handle, keep, false)), "invalid_state");
   assert.equal(vault.rekey_item(item.handle, [], false).item.rev, 2);
 });
+
+test("after_an_accepted_restore_the_devices_newer_book_goes_up_again", () => {
+  // The device holds book 2; a restore brought the server back to book 1.
+  const alice = withKeys(newAccount("sharing-rebase"));
+  const bob = withKeys(otherAccount("sharing-rebase-bob", 0x30));
+  const carol = withKeys(otherAccount("sharing-rebase-carol", 0x40));
+  const first = confirm(alice, bob, "bob@example.test");
+  const second = confirm(alice, carol, "carol@example.test");
+  assert.equal(second.rev, 2);
+  // In the same restore epoch the older book is refused.
+  assert.equal(code(() => alice.vault.contacts_open(first.rev, first.blob)), "contacts_older");
+  // After the restore is accepted the server's book opens, and the device's copy goes up as its next revision.
+  alice.vault.sharing_record_open(alice.vault.sharing_record_seal(), 1);
+  assert.deepEqual(alice.vault.contacts_open(first.rev, first.blob), { rev: 1, count: 1 });
+  assert.equal(code(() => alice.vault.contacts_rebase(1, first.blob)), "invalid_input", "not newer than the server's");
+  assert.equal(code(() => alice.vault.contacts_rebase(3, second.blob)), "decrypt", "another revision");
+  const up = alice.vault.contacts_rebase(second.rev, second.blob);
+  assert.equal(up.rev, 2, "the next revision of the server's book");
+  alice.vault.contacts_commit(up.rev);
+  assert.deepEqual(alice.vault.contacts_list().map((c) => c.email).sort(), ["bob@example.test", "carol@example.test"]);
+  // What went up opens on another device at the server's revision.
+  const other = signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
+  other.sharing_record_open(null, 1);
+  assert.deepEqual(other.contacts_open(up.rev, up.blob), { rev: 2, count: 2 });
+});
+
+test("a_contact_whose_book_keys_the_pin_refuses_is_marked", () => {
+  const { alice, bob } = pair();
+  assert.deepEqual(alice.vault.contacts_list().map((c) => c.refused), [false]);
+  // A copy of the book with Bob's first keys (sealed as revision 2, never stored).
+  const firstKeysBook = alice.vault.contacts_seal();
+  alice.vault.contacts_rollback();
+  // Bob rotates and Alice confirms his new keys: her device pins generation 2.
+  const rotated = bob.vault.user_keys_rotate();
+  bob.vault.user_keys_commit();
+  const candidate = alice.vault.contact_candidate(publicOf(bob.vault, rotated), "bob@example.test");
+  assert.equal(candidate.state, "changed");
+  alice.vault.contacts_commit(alice.vault.contact_confirm(candidate.pending, NOW).rev);
+  assert.deepEqual(alice.vault.contacts_list().map((c) => [c.key_generation, c.refused]), [[2, false]]);
+  // After an accepted restore a book with Bob's first keys opens, and the pin refuses that contact: warn.
+  alice.vault.sharing_record_open(alice.vault.sharing_record_seal(), 1);
+  assert.deepEqual(alice.vault.contacts_open(firstKeysBook.rev, firstKeysBook.blob), { rev: firstKeysBook.rev, count: 1 });
+  assert.deepEqual(alice.vault.contacts_list().map((c) => [c.key_generation, c.refused]), [[1, true]]);
+  assert.equal(code(() => alice.vault.contact_candidate(bob.pub, "bob@example.test")), "contact_key_older");
+});
+
+test("a_confirmation_takes_the_active_shares_and_refuses_a_list_that_is_not_one", () => {
+  const { alice, bob } = pair();
+  const item = aliceItem(alice);
+  const s = alice.vault.share_seal(item.handle, bob.pub, fill(16, 0x92));
+  const share = bob.vault.share_open(grantOf(alice, s), alice.pub);
+  bob.vault.contacts_commit(bob.vault.contacts_floor(share, 1).rev);
+  // With the active shares named, a confirmation that fits goes as it does without them.
+  const carol = withKeys(otherAccount("sharing-room-carol", 0x40));
+  const candidate = bob.vault.contact_candidate(carol.pub, "carol@example.test");
+  const active = [{ sharer_id: alice.vault.context().account_id, item_id: s.item_id }];
+  bob.vault.contacts_commit(bob.vault.contact_confirm(candidate.pending, NOW, active).rev);
+  assert.deepEqual(bob.vault.contacts_list().map((c) => c.email).sort(), ["alice@example.test", "carol@example.test"]);
+  // A list that does not name shares is refused, and so is a value that is not a list.
+  for (const bad of [[{ sharer_id: fill(16, 1) }], [{ sharer_id: fill(16, 1), item_id: fill(8, 2) }], { sharer_id: fill(16, 1) }]) {
+    const again = bob.vault.contact_candidate(carol.pub, "carol@example.test");
+    assert.equal(code(() => bob.vault.contact_confirm(again.pending, NOW, bad)), "invalid_input");
+  }
+});

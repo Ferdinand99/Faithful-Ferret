@@ -118,6 +118,11 @@ export interface SharingContact {
   code: string;
   /** Whether exactly these keys were confirmed on this device. */
   here: boolean;
+  /**
+   * Whether the device's pin for this contact refuses the book's keys (a lower generation, or other keys at the
+   * pinned one): the contact is refused until a new comparison of all 30 digits. Warn.
+   */
+  refused: boolean;
 }
 
 /** `vault.contact_candidate(public, email)`. */
