@@ -272,6 +272,15 @@ impl UserKeys {
         keys
     }
 
+    /// `seed_s ‖ seed_x`, for the tests that look for the seeds in what
+    /// leaves the binding (behind `test-support`, never in a release).
+    #[cfg(feature = "test-support")]
+    pub fn test_seeds(&self) -> [u8; SEEDS_LEN] {
+        let mut out = [0u8; SEEDS_LEN];
+        out.copy_from_slice(self.seeds.as_flattened());
+        out
+    }
+
     /// `sk_x` as HPKE serializes it (clamped), for the RFC 9180 known-answer
     /// test only (behind `test-support`, never in a release).
     #[cfg(feature = "test-support")]

@@ -362,13 +362,13 @@ export const INTERNAL_FILES = [
   "tlv", "unicode", "codes", "kdf", "wrap", "unlock", "item", "padding", "cbor-limits",
   "tomb-tag", "checkpoint", "proofs", "rekey", "export", "opaque", "account", "totp",
   "passkey", "passkey_import", "origin", "sheet", "methods", "sync", "url-match", "recovery_renew", "generator", "pin",
+  "sharing_keys", "sharing_share",
 ].map((n) => `${n}.json`);
 
 /**
  * The files of `vectors/internal/` that no WASM runner reads: the server half
- * of the login has no WebAssembly binding, and the WebAssembly binding has no
- * sharing functions yet; every case in them is `native-only`. They are listed
- * so that a new file cannot be forgotten, not run; the Rust tests and
- * `tools/xcheck` read them.
+ * of the login has no WebAssembly binding; every case in them is
+ * `native-only`. They are listed so that a new file cannot be forgotten, not
+ * run; the Rust tests and `tools/xcheck` read them.
  */
-export const NATIVE_ONLY_FILES = ["server-opaque", "server-secrets", "sharing_keys", "sharing_share"].map((n) => `${n}.json`);
+export const NATIVE_ONLY_FILES = ["server-opaque", "server-secrets"].map((n) => `${n}.json`);

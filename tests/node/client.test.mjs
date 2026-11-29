@@ -287,6 +287,33 @@ test("the_secret_key_bit_of_a_setup_qr_must_be_a_boolean_before_wasm_bindgen_coe
   }
 });
 
+test("the_after_restore_flag_of_a_re_key_and_the_sharing_arguments_are_checked_before_wasm_bindgen_coerces_them", async () => {
+  // The string "false" would let a re-key lower the sharing record's entry of an item.
+  const { client, made } = setup();
+  const received = () => made.vault.reduce((n, w) => n + w.received.length, 0);
+  for (const value of ["false", 0, undefined, null, 1, ""]) {
+    const e = await rejection(client.vault.rekey_item(1, [], value));
+    assert.equal(e.code, "invalid_input", String(value));
+  }
+  // A handle, a restore epoch, a time, an e-mail and an id of the wrong type.
+  const lone = `a${String.fromCharCode(0xd800)}`;
+  for (const [method, args] of [
+    ["share_close", ["1"]],
+    ["open_shared_item", [1.5, {}, null]],
+    ["sharing_record_open", [null, -1]],
+    ["sharing_record_open", ["blob", 0]],
+    ["contact_confirm", [1, Date.now() * 1000]],
+    ["contacts_commit", ["2"]],
+    ["contact_candidate", [{}, 7]],
+    ["contact_candidate", [{}, lone]],
+    ["contact_remove", [[1, 2]]],
+    ["share_seal", [1, {}, "id"]],
+  ]) {
+    assert.equal((await rejection(client.vault[method](...args))).code, "invalid_input", method);
+  }
+  assert.equal(received(), 0, "nothing reached the worker");
+});
+
 test("u32_arguments_are_checked_before_wasm_bindgen_coerces_them", async () => {
   const { client } = setup();
   const bad = [4294967297, 1.9, -1, "3", NaN, Infinity, null, undefined, {}];

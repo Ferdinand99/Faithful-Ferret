@@ -16,11 +16,8 @@
       "title": "epoch 1",
       "op": "sharing.vk_derive",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -39,11 +36,8 @@
       "title": "epoch 2: both keys change",
       "op": "sharing.vk_derive",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -62,11 +56,8 @@
       "title": "other account",
       "op": "sharing.vk_derive",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "202122232425262728292a2b2c2d2e2f",
@@ -85,11 +76,8 @@
       "title": "first keys at generation 1",
       "op": "sharing.user_keys.seal",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [
         "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
         "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f",
@@ -118,11 +106,8 @@
       "title": "a rotation to generation 2, new seeds",
       "op": "sharing.user_keys.seal",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [
         "1112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30",
         "5152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f70",
@@ -151,11 +136,8 @@
       "title": "the largest generation, 2^32 - 1, at epoch 2",
       "op": "sharing.user_keys.seal",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [
         "22232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f4041",
         "62636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f8081",
@@ -184,11 +166,8 @@
       "title": "another account",
       "op": "sharing.user_keys.seal",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [
         "333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152",
         "737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192",
@@ -217,11 +196,8 @@
       "title": "generation 0, before any draw",
       "op": "sharing.user_keys.seal",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -237,11 +213,8 @@
       "title": "generation 2^32, before any draw",
       "op": "sharing.user_keys.seal",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -257,11 +230,8 @@
       "title": "generation 1",
       "op": "sharing.user_keys.open",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -289,11 +259,8 @@
       "title": "generation 2",
       "op": "sharing.user_keys.open",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -321,11 +288,8 @@
       "title": "the largest generation at epoch 2",
       "op": "sharing.user_keys.open",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -353,11 +317,8 @@
       "title": "another vault key",
       "op": "sharing.user_keys.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -381,11 +342,8 @@
       "title": "the vault is at epoch 2",
       "op": "sharing.user_keys.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -409,11 +367,8 @@
       "title": "the stored vk_epoch is not the vault's",
       "op": "sharing.user_keys.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -437,11 +392,8 @@
       "title": "the stored generation is 2",
       "op": "sharing.user_keys.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -465,11 +417,8 @@
       "title": "one changed byte of keys_wrap",
       "op": "sharing.user_keys.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -493,11 +442,8 @@
       "title": "one changed byte of the self-signature",
       "op": "sharing.user_keys.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -521,11 +467,8 @@
       "title": "another seal_public",
       "op": "sharing.user_keys.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -549,11 +492,8 @@
       "title": "another account's keys and self-signature",
       "op": "sharing.user_keys.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -577,11 +517,8 @@
       "title": "the public part names another account",
       "op": "sharing.user_keys.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -605,11 +542,8 @@
       "title": "generation 0",
       "op": "sharing.user_keys.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -633,11 +567,8 @@
       "title": "the pinned keys, in the pin's restore epoch",
       "op": "sharing.user_keys.open",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -673,11 +604,8 @@
       "title": "a higher generation than the pin (another device rotated)",
       "op": "sharing.user_keys.open",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -713,11 +641,8 @@
       "title": "generation 1 shown to a device that pinned generation 2",
       "op": "sharing.user_keys.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -749,11 +674,8 @@
       "title": "the same after a newer accepted restore epoch: never opened, the device rotates forward",
       "op": "sharing.user_keys.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -785,11 +707,8 @@
       "title": "generation 1",
       "op": "sharing.user_keys.verify",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "public": {
@@ -808,11 +727,8 @@
       "title": "generation 2^32 - 1",
       "op": "sharing.user_keys.verify",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "public": {
@@ -831,11 +747,8 @@
       "title": "a changed self-signature",
       "op": "sharing.user_keys.verify",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "public": {
@@ -853,11 +766,8 @@
       "title": "the generation the signature does not cover",
       "op": "sharing.user_keys.verify",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "public": {
@@ -875,11 +785,8 @@
       "title": "a swapped seal_public",
       "op": "sharing.user_keys.verify",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "public": {
@@ -897,11 +804,8 @@
       "title": "a sign_public of small order",
       "op": "sharing.user_keys.verify",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "public": {
@@ -919,11 +823,8 @@
       "title": "generation 0",
       "op": "sharing.user_keys.verify",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "public": {
@@ -941,11 +842,8 @@
       "title": "the keys of user_keys_seal/valid/001",
       "op": "sharing.code",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -963,11 +861,8 @@
       "title": "another account's keys",
       "op": "sharing.code",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "202122232425262728292a2b2c2d2e2f",
@@ -985,11 +880,8 @@
       "title": "a group with leading zeros",
       "op": "sharing.code",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1007,11 +899,8 @@
       "title": "a group with leading zeros",
       "op": "sharing.code",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1029,11 +918,8 @@
       "title": "seal_public as given",
       "op": "sharing.code",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1051,11 +937,8 @@
       "title": "one bit of seal_public changed: another code",
       "op": "sharing.code",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1073,11 +956,8 @@
       "title": "sign_public and seal_public swapped: another code",
       "op": "sharing.code",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1095,11 +975,8 @@
       "title": "an empty book at rev 1",
       "op": "sharing.contacts.seal",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [
         "0102030405060708090a0b0c0d0e0f101112131415161718"
       ],
@@ -1121,11 +998,8 @@
       "title": "a contact, floors of two sharers, unknown keys, rev 7",
       "op": "sharing.contacts.seal",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [
         "02030405060708090a0b0c0d0e0f10111213141516171819"
       ],
@@ -1147,11 +1021,8 @@
       "title": "opens and writes the same CBOR back",
       "op": "sharing.contacts.open",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1171,11 +1042,8 @@
       "title": "opens and writes the same CBOR back",
       "op": "sharing.contacts.open",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1195,11 +1063,8 @@
       "title": "the same blob presented at a lower rev",
       "op": "sharing.contacts.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1216,11 +1081,8 @@
       "title": "the same blob presented at a higher rev",
       "op": "sharing.contacts.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1237,11 +1099,8 @@
       "title": "the vault at epoch 2",
       "op": "sharing.contacts.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1258,11 +1117,8 @@
       "title": "another account",
       "op": "sharing.contacts.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "202122232425262728292a2b2c2d2e2f",
@@ -1279,11 +1135,8 @@
       "title": "one changed byte",
       "op": "sharing.contacts.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1300,11 +1153,8 @@
       "title": "more than 65 536 bytes",
       "op": "sharing.contacts.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1321,11 +1171,8 @@
       "title": "schema 2 is not read",
       "op": "sharing.contacts.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1342,11 +1189,8 @@
       "title": "one account listed twice",
       "op": "sharing.contacts.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1363,11 +1207,8 @@
       "title": "one item listed twice under a sharer",
       "op": "sharing.contacts.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1384,11 +1225,8 @@
       "title": "an empty record",
       "op": "sharing.record.seal",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [
         "0708090a0b0c0d0e0f101112131415161718191a1b1c1d1e"
       ],
@@ -1409,23 +1247,20 @@
       "title": "a record with every field and an unknown key",
       "op": "sharing.record.seal",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [
         "08090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
       ],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
-        "record": "a766736368656d610164626f6f6ba261720c61651a69248100636f776ea5616150101112131415161718191a1b1c1d1e1f6167016173582003a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b861785820b259f6ee92dcba0111850b13b3f6dccc827726f9b08235ab62922b6b3f3f2a1961651a69248100656974656d73815838a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5010000000000000009d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef6470696e7381a4616150202122232425262728292a2b2c2d2e2f616701617358204e30e537da0d74adc0642b2c330da7732994c460585e39a70a1dd511a608c47b617858202f27d5d7e054733776ac3dc5f0eee3370c58c0a4cd73f6199f61974bd22a7a15646865726581a4616150202122232425262728292a2b2c2d2e2f616701617358204e30e537da0d74adc0642b2c330da7732994c460585e39a70a1dd511a608c47b617858202f27d5d7e054733776ac3dc5f0eee3370c58c0a4cd73f6199f61974bd22a7a15656c6174657202",
+        "record": "a766736368656d610164626f6f6ba261720c61651a69248100636f776ea5616150101112131415161718191a1b1c1d1e1f6167016173582003a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b861785820b259f6ee92dcba0111850b13b3f6dccc827726f9b08235ab62922b6b3f3f2a1961651a69248100656974656d73815840a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5010000000000000009d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef00000000692481006470696e7381a4616150202122232425262728292a2b2c2d2e2f616701617358204e30e537da0d74adc0642b2c330da7732994c460585e39a70a1dd511a608c47b617858202f27d5d7e054733776ac3dc5f0eee3370c58c0a4cd73f6199f61974bd22a7a15646865726581a4616150202122232425262728292a2b2c2d2e2f616701617358204e30e537da0d74adc0642b2c330da7732994c460585e39a70a1dd511a608c47b617858202f27d5d7e054733776ac3dc5f0eee3370c58c0a4cd73f6199f61974bd22a7a15656c6174657202",
         "vault_id": "303132333435363738393a3b3c3d3e3f",
         "vk": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
         "vk_epoch": "1"
       },
       "expect": {
-        "blob": "08090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6566772c686122f7b63ec288339099ced16f5f4570d069749d5a8b7b5667cea7760fe613411c543b0a3c1eece780083d274cc40b44c1d641c72eaf169845d26f801581bc1ccd9057b2fc4ae2fc47d543956dc47fee5f3bbc28c5a913f69bb7619f727553223a25a11aebb6269fd5c6266c1a66069f8fbfac3662091d9dad0962913fb51260cad2ef365fecf14184ea5ea5c40e922e9b8a6d4ccf004f99686d5feac178b02512c374de91f2cde17646012cc51f8ec61b28bf1cbf04dc434236a08f146214b2d73515dfd61ef5c094d49ff672b766b9809b2ba94e6894f3608030ed287f45113c5379b744da6a58f994ff5a62716fea076a6f6970706427fa8f2cddab6e4d8b39c40f617e72a5eaaab94f15e3407f752d03ef75c38c42d1377b74a0fee69619bd9813fd00fd3aa68e6f2ccb184f81a62615201ecf12207568a3373970a1f1fc72c3c027d235626747726d4c1d1cf731a5dd7b0adc58ed4527ae2371879d4e3b6121038767c59973de784e5b50e06bd21b4d8c159b96e775981e09dc3cd808c1f1eb8f36e480b2aa2d08d61ddf430c90305a67bfac41f6178a978419c18a48c5af0590278bb7a7707a5ba08761f7362b3de887d4fb931a53d763afa4b5c8bc3e0efd915e885d99ae12f526a33af96f55e7b465bdc04b7a19ccdd37f5e45b10bfe0706a1b7bdbd1c3eb1911d7b0d763fbf89fabd529fb829b62210687e55247ffd2bd10f12bd1d3a505003c"
+        "blob": "08090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6566772c686122f7b63ec288339099ced16f5f4570d069749d5a8b7b5667cea7760fe613411c543b0a3c1eece780083d274cc40b44c1d641c72eaf169845d26f801581bc1ccd9057b2fc4ae2fc47d543956dc47fee5f3bbc28c5a913f69bb7619f727553223a25a11aebb6269fd5c6266c1a66069f8fbfac3662091d9dad0962913fb51260cad2ef365fec894184ea5ea5c40e922e9b8a6d4ccf004f99686d5feac178b02512c374de91f2cde17646012cc51f8ec61b28bf1cbf04dc434236a08f146214d6a75c7bc5733b94c5b49dd0a7d03722fef79323a146609cfb68c97ec66220301f5d02fb81ffa446d577c031418b71bc34ee9a80251b23faf3d9063dac5538b05752a18250f75db4462b956402bacb97673db97f75b978bfb00ae6618e6ddfc1f6a2c19ff1fbf4c89f39c4f2bf1d77c4f561b7a05a8865287d60ab3f3178a9b8b259899f52dc5433e571c913609092a3ffbe347bd902b11daa6bc570ef53bec72a10df557abbaefcfeeff1614afc6147f90c1407fd89865de59864fd215de595d4df78b6610b9feb2621f2dbebe0f454e8a53f0bded82484150a978419c18a48c5af0590278bb7a7707a5ba08761f7362b3de887d4fb931a53d763afa4b5c8bc3e0efd915e885d99ae12f526a33af96f55e7b465bdc04b7a19ccdd37f5e45b10bfe0706a1b7bdbd1c3eb1911d7b0d763fbf89fabd529fb829b62210662182161b2f82a19fd057a001cf36f31"
       },
       "expect_error": null
     },
@@ -1434,11 +1269,8 @@
       "title": "opens and writes the same CBOR back",
       "op": "sharing.record.open",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1457,21 +1289,18 @@
       "title": "opens and writes the same CBOR back",
       "op": "sharing.record.open",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
-        "blob": "08090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6566772c686122f7b63ec288339099ced16f5f4570d069749d5a8b7b5667cea7760fe613411c543b0a3c1eece780083d274cc40b44c1d641c72eaf169845d26f801581bc1ccd9057b2fc4ae2fc47d543956dc47fee5f3bbc28c5a913f69bb7619f727553223a25a11aebb6269fd5c6266c1a66069f8fbfac3662091d9dad0962913fb51260cad2ef365fecf14184ea5ea5c40e922e9b8a6d4ccf004f99686d5feac178b02512c374de91f2cde17646012cc51f8ec61b28bf1cbf04dc434236a08f146214b2d73515dfd61ef5c094d49ff672b766b9809b2ba94e6894f3608030ed287f45113c5379b744da6a58f994ff5a62716fea076a6f6970706427fa8f2cddab6e4d8b39c40f617e72a5eaaab94f15e3407f752d03ef75c38c42d1377b74a0fee69619bd9813fd00fd3aa68e6f2ccb184f81a62615201ecf12207568a3373970a1f1fc72c3c027d235626747726d4c1d1cf731a5dd7b0adc58ed4527ae2371879d4e3b6121038767c59973de784e5b50e06bd21b4d8c159b96e775981e09dc3cd808c1f1eb8f36e480b2aa2d08d61ddf430c90305a67bfac41f6178a978419c18a48c5af0590278bb7a7707a5ba08761f7362b3de887d4fb931a53d763afa4b5c8bc3e0efd915e885d99ae12f526a33af96f55e7b465bdc04b7a19ccdd37f5e45b10bfe0706a1b7bdbd1c3eb1911d7b0d763fbf89fabd529fb829b62210687e55247ffd2bd10f12bd1d3a505003c",
+        "blob": "08090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6566772c686122f7b63ec288339099ced16f5f4570d069749d5a8b7b5667cea7760fe613411c543b0a3c1eece780083d274cc40b44c1d641c72eaf169845d26f801581bc1ccd9057b2fc4ae2fc47d543956dc47fee5f3bbc28c5a913f69bb7619f727553223a25a11aebb6269fd5c6266c1a66069f8fbfac3662091d9dad0962913fb51260cad2ef365fec894184ea5ea5c40e922e9b8a6d4ccf004f99686d5feac178b02512c374de91f2cde17646012cc51f8ec61b28bf1cbf04dc434236a08f146214d6a75c7bc5733b94c5b49dd0a7d03722fef79323a146609cfb68c97ec66220301f5d02fb81ffa446d577c031418b71bc34ee9a80251b23faf3d9063dac5538b05752a18250f75db4462b956402bacb97673db97f75b978bfb00ae6618e6ddfc1f6a2c19ff1fbf4c89f39c4f2bf1d77c4f561b7a05a8865287d60ab3f3178a9b8b259899f52dc5433e571c913609092a3ffbe347bd902b11daa6bc570ef53bec72a10df557abbaefcfeeff1614afc6147f90c1407fd89865de59864fd215de595d4df78b6610b9feb2621f2dbebe0f454e8a53f0bded82484150a978419c18a48c5af0590278bb7a7707a5ba08761f7362b3de887d4fb931a53d763afa4b5c8bc3e0efd915e885d99ae12f526a33af96f55e7b465bdc04b7a19ccdd37f5e45b10bfe0706a1b7bdbd1c3eb1911d7b0d763fbf89fabd529fb829b62210662182161b2f82a19fd057a001cf36f31",
         "vault_id": "303132333435363738393a3b3c3d3e3f",
         "vk": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
         "vk_epoch": "1"
       },
       "expect": {
-        "record": "a766736368656d610164626f6f6ba261720c61651a69248100636f776ea5616150101112131415161718191a1b1c1d1e1f6167016173582003a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b861785820b259f6ee92dcba0111850b13b3f6dccc827726f9b08235ab62922b6b3f3f2a1961651a69248100656974656d73815838a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5010000000000000009d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef6470696e7381a4616150202122232425262728292a2b2c2d2e2f616701617358204e30e537da0d74adc0642b2c330da7732994c460585e39a70a1dd511a608c47b617858202f27d5d7e054733776ac3dc5f0eee3370c58c0a4cd73f6199f61974bd22a7a15646865726581a4616150202122232425262728292a2b2c2d2e2f616701617358204e30e537da0d74adc0642b2c330da7732994c460585e39a70a1dd511a608c47b617858202f27d5d7e054733776ac3dc5f0eee3370c58c0a4cd73f6199f61974bd22a7a15656c6174657202"
+        "record": "a766736368656d610164626f6f6ba261720c61651a69248100636f776ea5616150101112131415161718191a1b1c1d1e1f6167016173582003a107bff3ce10be1d70dd18e74bc09967e4d6309ba50d5f1ddc8664125531b861785820b259f6ee92dcba0111850b13b3f6dccc827726f9b08235ab62922b6b3f3f2a1961651a69248100656974656d73815840a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5010000000000000009d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef00000000692481006470696e7381a4616150202122232425262728292a2b2c2d2e2f616701617358204e30e537da0d74adc0642b2c330da7732994c460585e39a70a1dd511a608c47b617858202f27d5d7e054733776ac3dc5f0eee3370c58c0a4cd73f6199f61974bd22a7a15646865726581a4616150202122232425262728292a2b2c2d2e2f616701617358204e30e537da0d74adc0642b2c330da7732994c460585e39a70a1dd511a608c47b617858202f27d5d7e054733776ac3dc5f0eee3370c58c0a4cd73f6199f61974bd22a7a15656c6174657202"
       },
       "expect_error": null
     },
@@ -1480,15 +1309,12 @@
       "title": "the vault at epoch 2 (after a rekey)",
       "op": "sharing.record.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
-        "blob": "08090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6566772c686122f7b63ec288339099ced16f5f4570d069749d5a8b7b5667cea7760fe613411c543b0a3c1eece780083d274cc40b44c1d641c72eaf169845d26f801581bc1ccd9057b2fc4ae2fc47d543956dc47fee5f3bbc28c5a913f69bb7619f727553223a25a11aebb6269fd5c6266c1a66069f8fbfac3662091d9dad0962913fb51260cad2ef365fecf14184ea5ea5c40e922e9b8a6d4ccf004f99686d5feac178b02512c374de91f2cde17646012cc51f8ec61b28bf1cbf04dc434236a08f146214b2d73515dfd61ef5c094d49ff672b766b9809b2ba94e6894f3608030ed287f45113c5379b744da6a58f994ff5a62716fea076a6f6970706427fa8f2cddab6e4d8b39c40f617e72a5eaaab94f15e3407f752d03ef75c38c42d1377b74a0fee69619bd9813fd00fd3aa68e6f2ccb184f81a62615201ecf12207568a3373970a1f1fc72c3c027d235626747726d4c1d1cf731a5dd7b0adc58ed4527ae2371879d4e3b6121038767c59973de784e5b50e06bd21b4d8c159b96e775981e09dc3cd808c1f1eb8f36e480b2aa2d08d61ddf430c90305a67bfac41f6178a978419c18a48c5af0590278bb7a7707a5ba08761f7362b3de887d4fb931a53d763afa4b5c8bc3e0efd915e885d99ae12f526a33af96f55e7b465bdc04b7a19ccdd37f5e45b10bfe0706a1b7bdbd1c3eb1911d7b0d763fbf89fabd529fb829b62210687e55247ffd2bd10f12bd1d3a505003c",
+        "blob": "08090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6566772c686122f7b63ec288339099ced16f5f4570d069749d5a8b7b5667cea7760fe613411c543b0a3c1eece780083d274cc40b44c1d641c72eaf169845d26f801581bc1ccd9057b2fc4ae2fc47d543956dc47fee5f3bbc28c5a913f69bb7619f727553223a25a11aebb6269fd5c6266c1a66069f8fbfac3662091d9dad0962913fb51260cad2ef365fec894184ea5ea5c40e922e9b8a6d4ccf004f99686d5feac178b02512c374de91f2cde17646012cc51f8ec61b28bf1cbf04dc434236a08f146214d6a75c7bc5733b94c5b49dd0a7d03722fef79323a146609cfb68c97ec66220301f5d02fb81ffa446d577c031418b71bc34ee9a80251b23faf3d9063dac5538b05752a18250f75db4462b956402bacb97673db97f75b978bfb00ae6618e6ddfc1f6a2c19ff1fbf4c89f39c4f2bf1d77c4f561b7a05a8865287d60ab3f3178a9b8b259899f52dc5433e571c913609092a3ffbe347bd902b11daa6bc570ef53bec72a10df557abbaefcfeeff1614afc6147f90c1407fd89865de59864fd215de595d4df78b6610b9feb2621f2dbebe0f454e8a53f0bded82484150a978419c18a48c5af0590278bb7a7707a5ba08761f7362b3de887d4fb931a53d763afa4b5c8bc3e0efd915e885d99ae12f526a33af96f55e7b465bdc04b7a19ccdd37f5e45b10bfe0706a1b7bdbd1c3eb1911d7b0d763fbf89fabd529fb829b62210662182161b2f82a19fd057a001cf36f31",
         "vault_id": "303132333435363738393a3b3c3d3e3f",
         "vk": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
         "vk_epoch": "2"
@@ -1500,15 +1326,12 @@
       "title": "another account",
       "op": "sharing.record.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "202122232425262728292a2b2c2d2e2f",
-        "blob": "08090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6566772c686122f7b63ec288339099ced16f5f4570d069749d5a8b7b5667cea7760fe613411c543b0a3c1eece780083d274cc40b44c1d641c72eaf169845d26f801581bc1ccd9057b2fc4ae2fc47d543956dc47fee5f3bbc28c5a913f69bb7619f727553223a25a11aebb6269fd5c6266c1a66069f8fbfac3662091d9dad0962913fb51260cad2ef365fecf14184ea5ea5c40e922e9b8a6d4ccf004f99686d5feac178b02512c374de91f2cde17646012cc51f8ec61b28bf1cbf04dc434236a08f146214b2d73515dfd61ef5c094d49ff672b766b9809b2ba94e6894f3608030ed287f45113c5379b744da6a58f994ff5a62716fea076a6f6970706427fa8f2cddab6e4d8b39c40f617e72a5eaaab94f15e3407f752d03ef75c38c42d1377b74a0fee69619bd9813fd00fd3aa68e6f2ccb184f81a62615201ecf12207568a3373970a1f1fc72c3c027d235626747726d4c1d1cf731a5dd7b0adc58ed4527ae2371879d4e3b6121038767c59973de784e5b50e06bd21b4d8c159b96e775981e09dc3cd808c1f1eb8f36e480b2aa2d08d61ddf430c90305a67bfac41f6178a978419c18a48c5af0590278bb7a7707a5ba08761f7362b3de887d4fb931a53d763afa4b5c8bc3e0efd915e885d99ae12f526a33af96f55e7b465bdc04b7a19ccdd37f5e45b10bfe0706a1b7bdbd1c3eb1911d7b0d763fbf89fabd529fb829b62210687e55247ffd2bd10f12bd1d3a505003c",
+        "blob": "08090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f6566772c686122f7b63ec288339099ced16f5f4570d069749d5a8b7b5667cea7760fe613411c543b0a3c1eece780083d274cc40b44c1d641c72eaf169845d26f801581bc1ccd9057b2fc4ae2fc47d543956dc47fee5f3bbc28c5a913f69bb7619f727553223a25a11aebb6269fd5c6266c1a66069f8fbfac3662091d9dad0962913fb51260cad2ef365fec894184ea5ea5c40e922e9b8a6d4ccf004f99686d5feac178b02512c374de91f2cde17646012cc51f8ec61b28bf1cbf04dc434236a08f146214d6a75c7bc5733b94c5b49dd0a7d03722fef79323a146609cfb68c97ec66220301f5d02fb81ffa446d577c031418b71bc34ee9a80251b23faf3d9063dac5538b05752a18250f75db4462b956402bacb97673db97f75b978bfb00ae6618e6ddfc1f6a2c19ff1fbf4c89f39c4f2bf1d77c4f561b7a05a8865287d60ab3f3178a9b8b259899f52dc5433e571c913609092a3ffbe347bd902b11daa6bc570ef53bec72a10df557abbaefcfeeff1614afc6147f90c1407fd89865de59864fd215de595d4df78b6610b9feb2621f2dbebe0f454e8a53f0bded82484150a978419c18a48c5af0590278bb7a7707a5ba08761f7362b3de887d4fb931a53d763afa4b5c8bc3e0efd915e885d99ae12f526a33af96f55e7b465bdc04b7a19ccdd37f5e45b10bfe0706a1b7bdbd1c3eb1911d7b0d763fbf89fabd529fb829b62210662182161b2f82a19fd057a001cf36f31",
         "vault_id": "303132333435363738393a3b3c3d3e3f",
         "vk": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
         "vk_epoch": "1"
@@ -1520,11 +1343,8 @@
       "title": "a contact book is not a record",
       "op": "sharing.record.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1540,15 +1360,12 @@
       "title": "an unknown key inside the closed map book",
       "op": "sharing.record.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
-        "blob": "0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122d855738c04d00df61d907f286b91698330046d71e6784dd80134a2be02aef1f54c87f419190efe6c18455b0a06097d7da201c17593c1ed89991ffebc31837db10e9df164f5dfbac1e535b74b747c1009afb1202aaa4a46b15795b381b0bb58939604456b858ce6fb08572511960effcf6006c8beb09f303c455b0e15f7a9377d8622a5e9d6c837718bc1b9aa491aa19972f232463443c52c13e7599bbd39c1d0117f8cfb3543354233d4a712d34b84e29bf93d74527b8fd3dbb5f434145009495a7d98639c9f6f88596ed0b591315c507b73f1384a8c80820db79a53d8fdb00d8550599148b07ca52c972ed78b54e2ec95cf6c7857855aec2765b0c09360281b46e603fa2e35b7467dc4ef969332780c6af446684ec71046a6217e53ce29e3a3c0fcd6eda4fdaea4883e5028387d17f5537eb51e738486a78717496e7f7fc5ffc97144c8ded113ac12a495279b786742228ee8fbea14cd4e85cd92f21dd35df17c9e3fa024df4e4ebb8193840e51d22656913fa8b682866cb6bff44886d70986503a8b7ca1661789e1a5db8ae56d1c23bafed709485f6e81d1ab6a1358d3353e97fbce12f4952d8ed0f0e6009f190fb8b3b7025395d98ab2ee5df981589e95379a81ee55aaa6ba15b1fab9987b8d4021a07a1e9658e5bf206991bf2ede1ccb812ce93fb5e1b0d42147faf86f6d5e86c43cbb13b208053c47881b34d0d07d7a8cf2e6f10bdacf9347526b684373020718",
+        "blob": "0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122d855738c04d00df61d907f286b91698330046d71e6784dd80134a2be02aef1f54c87f419190efe6c18455b0a06097d7da201c17593c1ed89991ffebc31837db10e9df164f5dfbac1e535b74b747c1009afb1202aaa4a46b15795b381b0bb58939604456b858ce6fb08572511960effcf6006c8beb09f303c455b0e15f7a9377d8622a5e9d6c837718bc1b9aa491ad99972f232463443c52c13e7599bbd39c1d0117f8cfb3543354233d4a712d34b84e29bf93d74527b8fd3dbb5f434145009495a7d98639c9f6fec2907beaf34143d555b3abe69e80cc4c57abf925bd0f5b8058d1917ba02ef09ab4dc6ace1302ace611b9ba263be858932ce955f8cf833b6cf656f128bd0634a9a16a162a71a1d69a0ebd86d7f174cf854b69bee53b4dd1ec2fd61c3c337c4f94b9767dc24c374e5cce4d56b6a76bcc3f4c0b5c92a3808cdf7c1794cc0d6d95ae239eeca52951936c0143596d7679a99809e249221c33aad1e30f56c3ef0fcc75fca7fc579d23ab7ab671810b91a03aa47a1e67fa094c7b31650407f81c05b8a9ccf36e2dd0a7245afb604daff77e836f944ce06722cb6473c17fbce12f4952d8ed0f0e6009f190fb8b3b7025395d98ab2ee5df981589e95379a81ee55aaa6ba15b1fab9987b8d4021a07a1e9658e5bf206991bf2ede1ccb812ce93fb5e1b0d42147faf86f6d5e86c43cbb13b208053c47881b34d0d07d7a8ccdab4bac10273c835c063c47db8102bb",
         "vault_id": "303132333435363738393a3b3c3d3e3f",
         "vk": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
         "vk_epoch": "1"
@@ -1560,15 +1377,12 @@
       "title": "one item listed twice",
       "op": "sharing.record.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
-        "blob": "0c0d0e0f101112131415161718191a1b1c1d1e1f20212223b400fb8ad7eb943261ea0ac124d1453bf47e2cab4212cfa3a382d6f5df30da55589b43433f1bb119f5f6bbbe5402c4a22f566d978e886897c864b1c7a114f9bee5412b711dfe3e5082167c471f445e69c86854ef529cf473cdeba001da7ceeb59434980fdbe72ef588ffabc2649944d49e5d6be32773d2ba49ca3d1503055b06e66481742450dae4d67efeec42646233a8425be48440b71c257e3dec216fc68d25a70a8922f0a2c39545692766491a07059d3e12a9e9027c1c512fa53266359ac355da5b910ef34ef79838c596564d80d4e3bfc8210e5fa9ae57edd7a6961bc6d5dc4fce973cf1299a3666f6f21a107605a42110c3fd2ec1ab07a5d0661cd8933b107be93112e12c8c2e33fcfff7e5b7a36cd403cac402c22397fa245ab7febda126f62558152a176987c4c74f939f312ac016757581928d1b37942c5b38b9a3a8f707686cd8b54c53ad82a294fafd8170bbdfa4ae62ba8ff0edc30320203437ad9e5c386bf82cff3be4ec74ecb9a8faa75169b9561e3806384eab764d1eb783bfdf06b929fe1bff07702045aa77f04150124f656279de1b15bc11df589aabde52699e4ca94bb0cb3657a393432ff294947260186d8a039e75734ca8cd5ad9e36f38ba54948aba335e8bec0177b24be8b7e52a670297c21b2c199e85d638cef6d7e90dfff56a051c7d52d0c335016e8ce68c5ee12086c9688e18d8520b4a274124fa5546dbd4ea53e8d47d74d116c387",
+        "blob": "0c0d0e0f101112131415161718191a1b1c1d1e1f20212223b400fb8ad7eb943261ea0ac124d1453bf47e2cab4212cfa3a382d6f5df30da55589b43433f1bb119f5f6bbbe5402c4a22f566d978e886897c864b1c7a114f9bee5412b711dfe3e5082167c471f445e69c86854ef529cf473cdeba001da7ceeb59434980fdbe72ef588ffabc2649944d49e5d6be32773d2ba49ca3d1503055b06e66481742450dae4d67efe9442646233a8425be48440b71c257e3dec216fc68d25a70a8922f0a2c39545692766491a07059d3e12a9e9027c1c512fa53266359ac355da5bc93656eb3b191c606bb34d80d4e3bfc821aafa0c0bf24872039ecb17070f9b1b41e2f921923e6efefa12284e3d9c1928fbc526c9a30fadd86e14540ab895e4857b9c807cac0f78fb5ad2a7e0e22b8da942884dbd62d1d9660dcaf8d4b9eaebd4794ca9f86ccbe995316ccc568ee141f726cc984762c9a9b95e5bb1eb446b471f1534c5a61a0ba47230034310e600c887d177c9a2d768edeaed8aba1569077e505b5dfa57c9b6948add0ec20aae0f59fb1953634992c6e739325ff1a0fd887bbf40e6d7e2f65179c64572bc6c026cb03605ddff4c97ef5cd592e355e3c76cfd44e1a72c8b412e4fe3a96654b244d699a6fc1cb889560c59dbe07d5ccd86f510dab64e231137bf4dd1dfb3bf712884bd2cd0bdb80e4975fff1b34acc76d7e90dfff56a051c7d52d0c335016e8ce68c5ee12086c9688e18d8520b4a2741314dfe7d37be9cdd941ba20358c95653",
         "vault_id": "303132333435363738393a3b3c3d3e3f",
         "vk": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
         "vk_epoch": "1"
@@ -1577,18 +1391,15 @@
     },
     {
       "id": "sharing_keys/record_open/invalid/short_item",
-      "title": "an items entry of 55 bytes",
+      "title": "an items entry of 56 bytes (without its restore epoch)",
       "op": "sharing.record.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
-        "blob": "0d0e0f101112131415161718191a1b1c1d1e1f20212223240c99fe64d0cc2b3f8580bd9b7350bac3d605062aa150da201cc0026e9764aa83202aa2e1d4f0dd23036ae14c3495d297039eda88bafbdb3e91a673d4ce596eea590dbd00bbfbe08c642e9720cf3ff206bfe282b3cb99bd5c4ec1e17f4c8d99ee874da67b7fddfa17098c30143b82b20939b643413260ad2e2a360b8917ddbf9431546500ba74094ba0b47a588e3385f7c7b622ded084ba0778df3970dd7c5c1ed147ee6c1518a725ae5cccdf974bdc3018e15da576b8b633fd88b351fab456180c374a913864907c4ab3d33175675d0ff5a16922d05ea4f0e8a04932e6be8585021543cc4cbec7f1a4e6a019a07d32c581162c74567e7eb99137117a11669546cb1a74a16cf44166ecf44b4f72cd65f75715a2b42184a48e338ab56975df24aa5a7cf4c9980a91efdfa40924458109a6ac907bfd5dfb9150cf9772eb293800c220ea3da6034641414408f781d426c3f3a87c9f06d308cea990173b97f6dbb3a98e4389f7dd4830d9e6e347d29a395eea720a7cf789496fe17300b9edbd6e61a8fc2f8ae6d5ad91471031d9ab495f6f04a342263712a5370ab0513b00a705c0253634009b46acc24c0187decb131f302ec252a7cd9fc24421b22a3b226d7eea24863e11ed01b808a8aee2203ffb78cd85233fe03ebcc8b5ad3c68beab21a17e592a15fd4faa361052b547181233502727a110612422237f759aa1f866223a9314df7eb2d44dc6fd52d04d42f4fd441e45",
+        "blob": "0d0e0f101112131415161718191a1b1c1d1e1f20212223240c99fe64d0cc2b3f8580bd9b7350bac3d605062aa150da201cc0026e9764aa83202aa2e1d4f0dd23036ae14c3495d297039eda88bafbdb3e91a673d4ce596eea590dbd00bbfbe08c642e9720cf3ff206bfe282b3cb99bd5c4ec1e17f4c8d99ee874da67b7fddfa17098c30143b82b20939b643413260ad2e2a360b8917ddbf9431546500ba74094ba0b47a578e3385f7c7b622ded084ba0778df3970dd7c5c1ed147ee6c1518a725ae5cccdf974bdc3018e15da576b8b633fd88b351fab456180c374ae42c7d9761b896163144175c0cf4a66821d151a5f3e9a74831e7f083e3620768b422c012234931d9c0cdd97dc29e2886a00cc32e1da93176e4bc715d827cb4b81e76ed611ee3fcb94d457942b316cf334c149aa95a08de2d0d1c61a145dc82021501f2c180aea8043352652c63aca10bfc5efa9651cc967dea2a3907c323eb73a06526536a3c66895406cb148a71113b49d417f003444d86c752e3b5ce10ee9e3f19ff9e1559f95ef2e2365618703dc8d0cd08b5708b35a7e069553530984634633a2b6fb1cca821fb262f6609b65331479025370ab0513b00a705c0253634009b46acc24c0187decb131f302ec252a7cd9fc24421b22a3b226d7eea24863e11ed01b808a8aee2203ffb78cd85233fe03ebcc8b5ad3c68beab21a17e592a15fd4faa361052b547181233502727a110612422237f759aa1f866223a9314f2bfc9a904440fb84921a7c57dcdc99a",
         "vault_id": "303132333435363738393a3b3c3d3e3f",
         "vk": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
         "vk_epoch": "1"
@@ -1600,15 +1411,12 @@
       "title": "one account pinned twice",
       "op": "sharing.record.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
-        "blob": "0e0f101112131415161718191a1b1c1d1e1f20212223242539c7070c0dc10b9489e1480f8b6dab03e528be44d21744c6078c605a9cb8c3d580b7c7cd1077f14cd0e1d7910d2dc731c693bfcf1be740fcd51afd1b5c089131eeb0ea6ab60fc78ee5c58e9af9b453e31273de4e0f733bae30e410a3896a1b052435c2a2eb7cb5d64724a4c6037682e65f14eb0b5c0adc9291a8e113609b0763bd8b4662bf6f00a116c317c7a55a7f76dc51510b53cb8acd70f682515569bafa93c0a15bdd0ce571cd329b33535fb7afde8b4f2ef8e3b5416c28ae3d75edf0d2341bfd4f7fd726100f7c358c690acddcac80c4346453c97cf9b2793e4b0b70cb20a54eb24065f0b8a67de95b950e4d1637619cd74d6650539067f6532bcd28d511b9339ef853949c4b530b96fa5a840dbee29212f7cfa9352bdd253939b35ba350c0ab8b73dcda3db48d8cc06e00e2fc7fd957020220dc76682b5aff2b4a7f7f245efd93c17e9b52372e44c1b183ba318ad0b9531a872e3ec7beda28e743dac7d6da1a66a61d3a6a8f7f849af08cd3f74c911a95c944bd0eec3d36713f709a8de8811cb41f49da9f235615187b0d33957a43df6e3e2cc7d3b95d3c978c6aad25772ce93b63599050ac06311cc973326ab2497ca899ab63a3a8fc15a31a2bc1074e7f9e0e444eb9624b6d175931f4d7a40417e9e64f26ee4bd6a4e7c4a720368ace405d2170d11595cc27ce574d044a37ad2816987453867e386727d17fa480320e29c6d9ec0b94bbbc57bcc6c73bd803",
+        "blob": "0e0f101112131415161718191a1b1c1d1e1f20212223242539c7070c0dc10b9489e1480f8b6dab03e528be44d21744c6078c605a9cb8c3d580b7c7cd1077f14cd0e1d7910d2dc731c693bfcf1be740fcd51afd1b5c089131eeb0ea6ab60fc78ee5c58e9af9b453e31273de4e0f733bae30e410a3896a1b052435c2a2eb7cb5d64724a4c6037682e65f14eb0b5c0adc9291a8e113609b0763bd8b4662bf6f00a116c317bfa55a7f76dc51510b53cb8acd70f682515569bafa93c0a15bdd0ce571cd329b33535fb7afde8b4f2ef8e3b5416c28ae3d75edf0d2341bfd4f1ba74f7e15da10ed6c2a8493fd2144702324c174f1ba7136430339850bef11c74e04a13a90c69777188019d82c889c04938fa0bcdc0ca5cdffeea1c4604765632438f1117ada248756dba826a9bb19fae5df13a52ba7d1c4588ec6b67e5392dc9cc383b1b8b68c3675f2e9a4495913457528d47e602352f7230331546e01889da02f19648c50684c3fd7742a63d06a8df377c172aced44fcc4cacbb6288ce7bacd78b75b0650953671a0f8e0151af287d9fe2d0e96c9cb1002ed8fa37bb84b5b00105693d85fe721cca6ede17f7b9a3d798e4797fe2a349f8462a52d7f24a0754813cf25a267609effc84c463fc72866824263707615e54c564092999a5c171f35b0ef9f970672d4007df8b5a896c5cd587f65a3c4b45d54a75ac277af7dc0345e422cc2233897db41fe47c1929f4ee0e136ea1f4c0255d3ffa4803289ac5766401cd6d8513b5cd7d98387b0",
         "vault_id": "303132333435363738393a3b3c3d3e3f",
         "vk": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
         "vk_epoch": "1"
@@ -1620,11 +1428,8 @@
       "title": "no items list",
       "op": "sharing.record.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1640,15 +1445,12 @@
       "title": "CBOR cut short by one byte",
       "op": "sharing.record.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
-        "blob": "101112131415161718191a1b1c1d1e1f20212223242526273cc48c1564484839d9995ce7c9a88c5453cbaaf75d8a78cd7130ccb34925ea37ef5d71920a5a8f7b8927d4746bfc44070f22b646303daed73fbecf81dca4955d58e3d50613321244b2d39eb6daa674783e9fa5e6499e2fed91230f0febb1a5bc59185a7e400d4214c87c705573c336768f2586d9ded25dc565cf7e9c516cb44a96dd7351e771e5bcaf91105c317d70d9fb797079e17bdea8c4fc1333da76a54eab755594702e2ddd2729779d35cb6aecdfe5b8ebd6dedc9f7631e1e0d25aab56573f7749258a42589d72894b37f2301c634869b794f88ef28f745eac38a50155bd6fa946692a8e912923acc931b8bd49601299330cde32e479d7691238fc4381344ad9347a54e7d0e37f53a4ead801dd52531002f34e2534cc24f9a1e0b822c07e4309cd2b24b11e6476c41faa7560cce9b84fbfa6ea459d9eef5d29d9c5553bc03b0231b6c9c8c922be5b5edc68d285400ef73111b083749082a03899a1e5f5b03a051db39f3afe0c83743a39713e61bfb8d2871273242afc0d5c15e782cb032380e4dce9c227febec2196aeffa929b238da510b10f1f091cd8aa5290b3d7a9aa573b1a99ef1e02e75d57f10440e72d5901e3588cc00b1df1d74decef4b46af58e2c5b844baf986f65a30531191f1391d309078cbea364703221b318293e9f9c6bdbc0f3eaffe228b44e56bebb3b64cb7d20b7f1bdab6c46a0088e38fb5db6094c3d88aa9f47b7c9d83123530b76eb9",
+        "blob": "101112131415161718191a1b1c1d1e1f20212223242526273cc48c1564484839d9995ce7c9a88c5453cbaaf75d8a78cd7130ccb34925ea37ef5d71920a5a8f7b8927d4746bfc44070f22b646303daed73fbecf81dca4955d58e3d50613321244b2d39eb6daa674783e9fa5e6499e2fed91230f0febb1a5bc59185a7e400d4214c87c705573c336768f2586d9ded25dc565cf7e9c516cb44a96dd7351e771e5bcaf911024317d70d9fb797079e17bdea8c4fc1333da76a54eab755594702e2ddd2729779d35cb6aecdfe5b8ebd6dedc9f7631e1e0d25aab56573f774941fa2b3687d7ac2a32d2795332eae9f3d38f86fa877c56a430ad481b9625f633674bdf131f98d2e5bc36e9877bfb99e0d237c20b35bc3a8cecdfca9045b48fc9a63f825dd2f67cb546592df6450a9beae15e9fa4cc5e0d5c8185bfd550d0309ac43be892688dcded93c2cb129dbd77faf5ade71ddaa82a21d1cd5d33c8330a78f8e2829657b03a0f5e5e69fb6c837965dfab6a74435c49c876ed8ea62eee2694a2eec4a8f15f1f5fb440b74eae1453ab39647da1141f4caf7782b1f7dee1d941fcecb4c7e92d063363f66896d5b212484b1a7a657daccf2010b3d7a9aa573b1a99ef1e02e75d57f10440e72d5901e3588cc00b1df1d74decef4b46af58e2c5b844baf986f65a30531191f1391d309078cbea364703221b318293e9f9c6bdbc0f3eaffe228b44e56bebb3b64cb7d20b7f1bdab6c46a0088e38fb5db60560f2b9d10d46652fb7f75db707182b7",
         "vault_id": "303132333435363738393a3b3c3d3e3f",
         "vk": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
         "vk_epoch": "1"
@@ -1660,11 +1462,8 @@
       "title": "schema 2 is not read",
       "op": "sharing.record.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1680,11 +1479,8 @@
       "title": "longer than a sealed padded body (61 481 bytes)",
       "op": "sharing.record.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",

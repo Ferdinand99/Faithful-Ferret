@@ -14,7 +14,8 @@
 //!   "book":  { "r": u64 rev, "e": u64 restore epoch }?,
 //!   "own":   { "a": bytes(16), "g": u64, "s": bytes(32), "x": bytes(32),
 //!              "e": u64 restore epoch }?,
-//!   "items": [ bytes(56): item_id ‖ u64be rev ‖ ik_commit (32) ],
+//!   "items": [ bytes(64): item_id ‖ u64be rev ‖ ik_commit (32) ‖
+//!              u64be restore epoch ],
 //!   "pins":  [ { "a": bytes(16), "g": u64, "s": bytes(32), "x": bytes(32) } ],
 //!   "here":  [ { "a": bytes(16), "g": u64, "s": bytes(32), "x": bytes(32) } ] }
 //! ```
@@ -24,7 +25,9 @@
 //! * `own`: the pin of the account's own keys, with its restore epoch.
 //! * `items`: every item this device has shared or seen in the outgoing
 //!   list, with the `ik_commit` of the highest revision it signed or
-//!   verified.
+//!   verified, and the restore epoch the device had accepted when the entry
+//!   was written (an entry is lowered at most once per newer accepted
+//!   restore epoch, see [`SharingRecord::replace_item_after_restore`]).
 //! * `pins`: for each contact, the highest generation this device confirmed
 //!   or saw confirmed, with its keys. No restore and no book resets it; only
 //!   a new comparison of all 30 digits replaces it, also downward.
@@ -54,7 +57,7 @@ pub const RECORD_SCHEMA: u64 = 1;
 /// Label of the AAD. Spec: Fase 1 § 4.5.
 const LABEL_RECORD: &str = "ferret/v1/sharing-record";
 /// Length of one entry of `items`.
-const ITEM_ENTRY_LEN: usize = 56;
+const ITEM_ENTRY_LEN: usize = 64;
 
 const fn bad() -> Error {
     Error::Malformed(MalformedKind::SharingRecord)
@@ -78,6 +81,8 @@ pub struct RecordItem {
     pub rev: u64,
     /// The `ik_commit` of that revision.
     pub ik_commit: [u8; 32],
+    /// The restore epoch the device had accepted when the entry was written.
+    pub restore_epoch: u64,
 }
 
 /// The sharing record of one device (account and vault).
@@ -268,18 +273,32 @@ impl SharingRecord {
     }
 
     /// Notes an item this device shared or saw in the outgoing list, with
-    /// the `ik_commit` of a revision it signed or verified. Only a higher
-    /// revision replaces what is there.
-    pub fn note_item(&mut self, item_id: ItemId, rev: u64, ik_commit: [u8; 32]) {
-        let entry = RecordItem {
-            item_id,
-            rev,
-            ik_commit,
-        };
+    /// the `ik_commit` of a revision it signed or verified, while the device
+    /// has accepted `restore_epoch`. Only a higher revision replaces what is
+    /// there; the entry keeps the newer of the two restore epochs.
+    pub fn note_item(
+        &mut self,
+        item_id: ItemId,
+        rev: u64,
+        ik_commit: [u8; 32],
+        restore_epoch: u64,
+    ) {
         match self.items.iter_mut().find(|i| i.item_id == item_id) {
-            Some(slot) if rev > slot.rev => *slot = entry,
+            Some(slot) if rev > slot.rev => {
+                *slot = RecordItem {
+                    item_id,
+                    rev,
+                    ik_commit,
+                    restore_epoch: slot.restore_epoch.max(restore_epoch),
+                };
+            }
             Some(_) => {}
-            None => self.items.push(entry),
+            None => self.items.push(RecordItem {
+                item_id,
+                rev,
+                ik_commit,
+                restore_epoch,
+            }),
         }
     }
 
@@ -287,15 +306,35 @@ impl SharingRecord {
     /// re-key after a restore the user accepts (Fase 1 § 4.5: the
     /// `ik_commit` is never lowered, except after such a restore), when the
     /// restored item may be at a lower revision than the record holds.
-    pub fn replace_item_after_restore(&mut self, item_id: ItemId, rev: u64, ik_commit: [u8; 32]) {
+    ///
+    /// The guard: `restore_epoch` must be newer than the epoch the entry was
+    /// written in, otherwise `invalid_state` and the entry stays. So an entry
+    /// is lowered at most once per newer accepted restore epoch, and never
+    /// inside the epoch it was written in. An item the record does not hold
+    /// is added.
+    pub fn replace_item_after_restore(
+        &mut self,
+        item_id: ItemId,
+        rev: u64,
+        ik_commit: [u8; 32],
+        restore_epoch: u64,
+    ) -> Result<(), Error> {
         let entry = RecordItem {
             item_id,
             rev,
             ik_commit,
+            restore_epoch,
         };
         match self.items.iter_mut().find(|i| i.item_id == item_id) {
-            Some(slot) => *slot = entry,
-            None => self.items.push(entry),
+            Some(slot) if restore_epoch <= slot.restore_epoch => Err(Error::InvalidState),
+            Some(slot) => {
+                *slot = entry;
+                Ok(())
+            }
+            None => {
+                self.items.push(entry);
+                Ok(())
+            }
         }
     }
 
@@ -352,11 +391,14 @@ impl SharingRecord {
                 return Err(bad());
             }
             let (id, rest) = b.split_first_chunk::<16>().ok_or_else(bad)?;
-            let (rev, commit) = rest.split_first_chunk::<8>().ok_or_else(bad)?;
+            let (rev, rest) = rest.split_first_chunk::<8>().ok_or_else(bad)?;
+            let (commit, epoch) = rest.split_first_chunk::<32>().ok_or_else(bad)?;
+            let epoch: [u8; 8] = epoch.try_into().map_err(|_| bad())?;
             let item = RecordItem {
                 item_id: ItemId::from_bytes(*id),
                 rev: u64::from_be_bytes(*rev),
-                ik_commit: commit.try_into().map_err(|_| bad())?,
+                ik_commit: *commit,
+                restore_epoch: u64::from_be_bytes(epoch),
             };
             if items.iter().any(|i| i.item_id == item.item_id) {
                 return Err(bad());
@@ -401,6 +443,7 @@ impl SharingRecord {
                 b.extend_from_slice(i.item_id.as_bytes());
                 b.extend_from_slice(&i.rev.to_be_bytes());
                 b.extend_from_slice(&i.ik_commit);
+                b.extend_from_slice(&i.restore_epoch.to_be_bytes());
                 Value::Bytes(b)
             })
             .collect();

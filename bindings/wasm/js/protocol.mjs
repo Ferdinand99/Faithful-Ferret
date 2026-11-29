@@ -277,6 +277,14 @@ export const BYTES_ARGS = {
   // The AAGUID of a new passkey method: display data, typed. All zero is a
   // valid value (an authenticator that reports none), so it is not refused.
   manifest_add_method: [[2, false, false]],
+  // Sharing: a sealed record (or none), a sealed contact book (or none), an
+  // account id, a share id and a row's `ik_commit` (or none). All public or
+  // sealed, typed so that nothing but bytes reaches Rust.
+  sharing_record_open: [[0, true, false]],
+  contacts_open: [[1, true, false]],
+  contact_remove: [[0, false, false]],
+  share_seal: [[2, false, false]],
+  row_sign: [[1, true, false]],
 };
 
 /** Arguments that are master or export password text: a string is encoded. */
@@ -317,6 +325,15 @@ export const U32_ARGS = {
   login_finish: [[1, false]],
   register_finish: [[1, false]],
   setup_qr_build: [[2, false]],
+  // Sharing: item handles, numbers of opened shares and of contacts waiting
+  // for a confirmation.
+  contact_confirm: [[0, false]],
+  contacts_floor: [[0, false]],
+  share_seal: [[0, false]],
+  row_sign: [[0, false]],
+  rekey_item: [[0, false]],
+  open_shared_item: [[0, false]],
+  share_close: [[0, false]],
 };
 
 /** Throws `invalid_input` unless the `u32` arguments of a call are whole numbers in range. */
@@ -352,6 +369,8 @@ export const STRING_ARGS = {
   manifest_add_method: [[3, false]],
   // The RP ID of a request, or none (the host of the origin).
   passkey_site: [[1, true]],
+  // The e-mail a lookup gave, stored in the contact book (see WELL_FORMED_ARGS).
+  contact_candidate: [[1, false]],
 };
 
 /**
@@ -367,6 +386,8 @@ export const BOOL_ARGS = {
   reveal_plain_export: [2],
   // `sk_bit` says whether the account has a secret key: the setup QR of the emergency sheet carries it.
   setup_qr_build: [3],
+  // `after_restore` lets a re-key put an item below the revision the sharing record holds.
+  rekey_item: [2],
 };
 
 /** Throws `invalid_input` unless the boolean arguments of a call are booleans. */
@@ -396,6 +417,8 @@ export const WELL_FORMED_ARGS = {
   items_with_field_value: [2],
   // A lone surrogate in the name would become U+FFFD without a word.
   manifest_add_method: [3],
+  // The e-mail of a contact, stored in the book as it is.
+  contact_candidate: [1],
 };
 
 /** Throws `invalid_input` for a lone surrogate in a text argument of `WELL_FORMED_ARGS`. */
@@ -478,6 +501,13 @@ export const F64_ARGS = {
   reauth_grant: [[1, "millis"]],
   export_begin: [[1, "millis"]],
   import_seal: [[2, "u64"]],
+  // Sharing: the accepted restore epoch, book revisions, a confirmation time
+  // and a revision of a shared item.
+  sharing_record_open: [[1, "u64"]],
+  contacts_open: [[0, "u64"]],
+  contact_confirm: [[1, "millis"]],
+  contacts_floor: [[1, "u64"]],
+  contacts_commit: [[0, "u64"]],
 };
 
 /** Throws `invalid_input` unless the `f64` arguments of a call are numbers of their kind. */

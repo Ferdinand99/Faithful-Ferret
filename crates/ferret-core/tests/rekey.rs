@@ -1219,7 +1219,7 @@ fn rekey_refuses_an_account_with_user_keys_unless_the_sharing_parts_come_along()
     let mut pinned_record = SharingRecord::empty();
     pinned_record.pin_own_keys(&sealed.public, 0).unwrap();
     let mut sharing_record = SharingRecord::empty();
-    sharing_record.note_item(item_id(1), 1, [0x5c; 32]);
+    sharing_record.note_item(item_id(1), 1, [0x5c; 32], 0);
     let empty = SharingRecord::empty();
     let cases: [(
         &str,

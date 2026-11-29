@@ -1461,6 +1461,330 @@ fn generator_ops(method: &str, i: &Value, rng: &mut ReplayRng) -> Result<Value, 
     })
 }
 
+// ------------------------------------------------------------- sharing
+
+/// The `sharing.*` ops of `internal/sharing_keys.json` and
+/// `internal/sharing_share.json`, run through the same core calls as the
+/// Rust runner (`crates/ferret-core/tests/sharing.rs`, `tests/share.rs`).
+mod sharing_ops {
+    use super::{he, hn, hx, u64s, vault_of};
+    use ferret_core::sharing::{
+        ContactBook, ItemRow, OpenedShare, OwnKeysPin, PinnedKeys, RemainingShare, SealedUserKeys,
+        ShareGrant, SharedFloor, SharedRow, SharerKeys, SharingRecord, UserKeys, UserKeysPublic,
+        decrypt_shared_item, ik_commit, new_user_keys, open_contacts, open_share,
+        open_sharing_record, open_user_keys, rekey_shared_item, seal_contacts, seal_share,
+        seal_sharing_record, sharing_code, sign_shared_row, user_key_fingerprint, verify_grant,
+        verify_shared_row, verify_user_keys_public,
+    };
+    use ferret_core::testing::ReplayRng;
+    use ferret_core::testing::keys::derived_keys;
+    use ferret_core::{AccountId, Error, ItemId, ShareId, VaultId, VaultKey};
+    use serde_json::{Value, json};
+
+    fn public_of(p: &Value) -> UserKeysPublic {
+        UserKeysPublic {
+            account_id: AccountId::from_bytes(hn(&p["account_id"])),
+            key_generation: u64s(&p["key_generation"]),
+            sign_public: hn(&p["sign_public"]),
+            seal_public: hn(&p["seal_public"]),
+            self_sig: hn(&p["self_sig"]),
+        }
+    }
+
+    fn pinned_of(p: &Value) -> PinnedKeys {
+        PinnedKeys {
+            account_id: AccountId::from_bytes(hn(&p["account_id"])),
+            key_generation: u64s(&p["key_generation"]),
+            sign_public: hn(&p["sign_public"]),
+            seal_public: hn(&p["seal_public"]),
+        }
+    }
+
+    fn keys_in(i: &Value) -> UserKeys {
+        UserKeys::from_test_seeds(hn(&i["seed_s"]), hn(&i["seed_x"]))
+    }
+
+    /// A book with the confirmed keys of the input (`null`: an empty book).
+    fn book_of(v: &Value) -> ContactBook {
+        let mut book = ContactBook::empty();
+        if !v.is_null() {
+            book.confirm("contact@example.test", public_of(v), 1)
+                .unwrap();
+        }
+        book
+    }
+
+    fn record_of(i: &Value) -> SharingRecord {
+        let mut record = SharingRecord::empty();
+        if let Some(pin) = i.get("pin").filter(|p| !p.is_null()) {
+            record.note_contact(&pinned_of(pin)).unwrap();
+        }
+        record
+    }
+
+    fn grant_of(g: &Value) -> ShareGrant {
+        ShareGrant {
+            share_id: ShareId::from_bytes(hn(&g["share_id"])),
+            sharer: AccountId::from_bytes(hn(&g["sharer"])),
+            sharer_vault: VaultId::from_bytes(hn(&g["sharer_vault"])),
+            item_id: ItemId::from_bytes(hn(&g["item_id"])),
+            recipient: AccountId::from_bytes(hn(&g["recipient"])),
+            key_generation: u64s(&g["key_generation"]),
+            ik_seal: hn(&g["ik_seal"]),
+            grant_sig: hn(&g["grant_sig"]),
+        }
+    }
+
+    fn grant_json(g: &ShareGrant) -> Value {
+        json!({
+            "share_id": he(g.share_id.as_bytes()),
+            "sharer": he(g.sharer.as_bytes()),
+            "sharer_vault": he(g.sharer_vault.as_bytes()),
+            "item_id": he(g.item_id.as_bytes()),
+            "recipient": he(g.recipient.as_bytes()),
+            "key_generation": g.key_generation.to_string(),
+            "ik_seal": he(&g.ik_seal),
+            "grant_sig": he(&g.grant_sig),
+        })
+    }
+
+    struct RowIn {
+        rev: u64,
+        envelope: Vec<u8>,
+        tag: [u8; 32],
+        ik_commit: [u8; 32],
+        row_sig: Option<[u8; 64]>,
+    }
+
+    fn row_of(r: &Value) -> RowIn {
+        RowIn {
+            rev: u64s(&r["rev"]),
+            envelope: hx(&r["envelope"]),
+            tag: hn(&r["tag"]),
+            ik_commit: hn(&r["ik_commit"]),
+            row_sig: r.get("row_sig").filter(|v| !v.is_null()).map(hn),
+        }
+    }
+
+    impl RowIn {
+        fn view(&self) -> SharedRow<'_> {
+            SharedRow {
+                rev: self.rev,
+                envelope: &self.envelope,
+                tag: &self.tag,
+                ik_commit: &self.ik_commit,
+                row_sig: self.row_sig.as_ref(),
+            }
+        }
+    }
+
+    struct OwnRowIn {
+        item_id: ItemId,
+        rev: u64,
+        envelope: Vec<u8>,
+        tag: [u8; 32],
+    }
+
+    impl OwnRowIn {
+        fn view(&self) -> ItemRow<'_> {
+            ItemRow {
+                item_id: self.item_id,
+                rev: self.rev,
+                envelope: &self.envelope,
+                tag: &self.tag,
+            }
+        }
+    }
+
+    fn own_row_of(i: &Value) -> OwnRowIn {
+        OwnRowIn {
+            item_id: ItemId::from_bytes(hn(&i["item_id"])),
+            rev: u64s(&i["rev"]),
+            envelope: hx(&i["envelope"]),
+            tag: hn(&i["tag"]),
+        }
+    }
+
+    fn opened_of(i: &Value) -> Result<OpenedShare, Error> {
+        open_share(
+            &keys_in(i),
+            &AccountId::from_bytes(hn(&i["me"])),
+            &book_of(&i["confirmed"]),
+            &record_of(i),
+            &grant_of(&i["grant"]),
+            &public_of(&i["sharer"]),
+        )
+    }
+
+    /// The ops of `internal/sharing_keys.json`.
+    pub(super) fn keys(method: &str, i: &Value, rng: &mut ReplayRng) -> Result<Value, Error> {
+        Ok(match method {
+            "sharing_vk_derive" => {
+                let k = derived_keys(&super::ctx_of(i), &VaultKey::from_test_bytes(hn(&i["vk"])))?;
+                json!({ "k_contacts": he(&k.k_contacts), "k_record": he(&k.k_record) })
+            }
+            "sharing_user_keys_seal" => {
+                let (_, s) = new_user_keys(rng, &vault_of(i), u64s(&i["key_generation"]))?;
+                json!({
+                    "sign_public": he(&s.public.sign_public),
+                    "seal_public": he(&s.public.seal_public),
+                    "self_sig": he(&s.public.self_sig),
+                    "keys_wrap": he(&s.keys_wrap),
+                })
+            }
+            "sharing_user_keys_open" => {
+                let sealed = SealedUserKeys {
+                    public: public_of(&i["public"]),
+                    vk_epoch: u64s(&i["sealed_vk_epoch"]),
+                    keys_wrap: hn(&i["keys_wrap"]),
+                };
+                let pin = i.get("pin").map(|p| OwnKeysPin {
+                    keys: pinned_of(p),
+                    restore_epoch: u64s(&p["restore_epoch"]),
+                });
+                let restore_epoch = i.get("restore_epoch").map_or(0, u64s);
+                let keys = open_user_keys(&vault_of(i), &sealed, pin.as_ref(), restore_epoch)?;
+                json!({ "sign_public": he(&keys.sign_public()), "seal_public": he(&keys.seal_public()) })
+            }
+            "sharing_user_keys_verify" => {
+                verify_user_keys_public(&public_of(&i["public"]))?;
+                json!({})
+            }
+            "sharing_code" => {
+                let p = UserKeysPublic {
+                    account_id: AccountId::from_bytes(hn(&i["account_id"])),
+                    key_generation: 1,
+                    sign_public: hn(&i["sign_public"]),
+                    seal_public: hn(&i["seal_public"]),
+                    self_sig: [0; 64],
+                };
+                json!({ "fingerprint": he(&user_key_fingerprint(&p)), "code": sharing_code(&p) })
+            }
+            "sharing_contacts_seal" => {
+                let book = ContactBook::from_cbor(&hx(&i["book"]))?;
+                json!({ "blob": he(&seal_contacts(rng, &vault_of(i), &book, u64s(&i["rev"]))?) })
+            }
+            "sharing_contacts_open" => {
+                let book = open_contacts(&vault_of(i), u64s(&i["rev"]), &hx(&i["blob"]))?;
+                json!({ "book": he(&book.to_cbor()?) })
+            }
+            "sharing_record_seal" => {
+                let record = SharingRecord::from_cbor(&hx(&i["record"]))?;
+                json!({ "blob": he(&seal_sharing_record(rng, &vault_of(i), &record)?) })
+            }
+            _ => {
+                let record = open_sharing_record(&vault_of(i), &hx(&i["blob"]))?;
+                json!({ "record": he(&record.to_cbor()?) })
+            }
+        })
+    }
+
+    /// The ops of `internal/sharing_share.json`.
+    pub(super) fn shares(method: &str, i: &Value, rng: &mut ReplayRng) -> Result<Value, Error> {
+        Ok(match method {
+            "sharing_share_seal" => {
+                let g = seal_share(
+                    rng,
+                    &vault_of(i),
+                    &keys_in(i),
+                    &book_of(&i["confirmed"]),
+                    &record_of(i),
+                    &own_row_of(i).view(),
+                    &public_of(&i["recipient"]),
+                    ShareId::from_bytes(hn(&i["share_id"])),
+                )?;
+                json!({ "grant": grant_json(&g) })
+            }
+            "sharing_verify_grant" => {
+                verify_grant(&grant_of(&i["grant"]), &hn(&i["sharer_sign_public"]))?;
+                json!({})
+            }
+            "sharing_share_open" => {
+                let s = opened_of(i)?;
+                json!({ "ik_commit": he(&ik_commit(s.item_key())?) })
+            }
+            "sharing_row_sign" => {
+                let keys = keys_in(i);
+                let own = public_of(&i["own"]);
+                let s = sign_shared_row(
+                    &vault_of(i),
+                    &SharerKeys {
+                        keys: &keys,
+                        public: &own,
+                    },
+                    &own_row_of(i).view(),
+                )?;
+                json!({ "ik_commit": he(&s.ik_commit), "row_sig": he(&s.row_sig) })
+            }
+            "sharing_row_verify" => {
+                let r = row_of(&i["row"]);
+                verify_shared_row(
+                    &pinned_of(&i["sharer"]),
+                    &VaultId::from_bytes(hn(&i["sharer_vault"])),
+                    ItemId::from_bytes(hn(&i["item_id"])),
+                    &r.view(),
+                )?;
+                json!({})
+            }
+            "sharing_item_open" => {
+                let s = opened_of(i)?;
+                let r = row_of(&i["row"]);
+                // The floor of the vectors is one the device holds, in epoch 0.
+                let mut floor = SharedFloor::of(&s, &ContactBook::empty(), 0);
+                if let Some(f) = i.get("floor").filter(|f| !f.is_null()) {
+                    floor = floor.with_device_floor(u64s(f));
+                }
+                let d = decrypt_shared_item(&s, &r.view(), &floor)?;
+                json!({ "body": he(&d.body.to_cbor()?), "read_only": d.read_only })
+            }
+            _ => {
+                let remaining_keys: Vec<UserKeysPublic> = i["remaining"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|r| public_of(&r["recipient"]))
+                    .collect();
+                let remaining: Vec<RemainingShare<'_>> = i["remaining"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .zip(&remaining_keys)
+                    .map(|(r, k)| RemainingShare {
+                        share_id: ShareId::from_bytes(hn(&r["share_id"])),
+                        recipient: k,
+                    })
+                    .collect();
+                let mut book = ContactBook::empty();
+                for (n, c) in i["confirmed"].as_array().unwrap().iter().enumerate() {
+                    book.confirm(&format!("c{n}@example.test"), public_of(c), 1)
+                        .unwrap();
+                }
+                let keys = keys_in(i);
+                let own = public_of(&i["own"]);
+                let r = rekey_shared_item(
+                    rng,
+                    &vault_of(i),
+                    &SharerKeys {
+                        keys: &keys,
+                        public: &own,
+                    },
+                    &book,
+                    &SharingRecord::empty(),
+                    &own_row_of(i).view(),
+                    &remaining,
+                )?;
+                json!({
+                    "item": { "rev": r.item.rev.to_string(), "envelope": he(&r.item.envelope), "tag": he(&r.item.tag) },
+                    "ik_commit": he(&r.row.ik_commit),
+                    "row_sig": he(&r.row.row_sig),
+                    "reseal": r.reseal.iter().map(grant_json).collect::<Vec<_>>(),
+                    "ended": r.ended.iter().map(|s| he(s.as_bytes())).collect::<Vec<_>>(),
+                })
+            }
+        })
+    }
+}
+
 fn dispatch(
     method: &str,
     op: &str,
@@ -1525,6 +1849,22 @@ fn dispatch(
         "passkey_create" | "passkey_get" | "passkey_prf" | "passkey_candidates"
         | "passkey_site" => passkey_ops(method, i, rng),
         "passkey_import" => passkey_import_op(i),
+        "sharing_vk_derive"
+        | "sharing_user_keys_seal"
+        | "sharing_user_keys_open"
+        | "sharing_user_keys_verify"
+        | "sharing_code"
+        | "sharing_contacts_seal"
+        | "sharing_contacts_open"
+        | "sharing_record_seal"
+        | "sharing_record_open" => sharing_ops::keys(method, i, rng),
+        "sharing_share_seal"
+        | "sharing_verify_grant"
+        | "sharing_share_open"
+        | "sharing_row_sign"
+        | "sharing_row_verify"
+        | "sharing_item_open"
+        | "sharing_rekey" => sharing_ops::shares(method, i, rng),
         _ => return Err(None),
     };
     r.map_err(Some)
@@ -1933,6 +2273,9 @@ impl Vault {
                 item_id: ItemId::from_bytes([0xee; 16]),
                 envelope: Vec::new(),
                 body,
+                rev: 1,
+                tag: [0; 32],
+                shared: None,
             })
             .map_err(|_| JsValue::from_str("open"))
     }
@@ -2007,4 +2350,17 @@ pub fn test_release_memory(count: u32) {
             }
         }
     });
+}
+
+#[wasm_bindgen]
+impl Vault {
+    /// `seed_s ‖ seed_x` of the open own user keys (64 bytes), or nothing.
+    pub fn test_user_key_seeds(&self) -> Option<Vec<u8>> {
+        self.inner.as_ref()?.sharing.test_seeds()
+    }
+
+    /// The item key of an opened share (32 bytes), or nothing.
+    pub fn test_share_key(&self, share: u32) -> Option<Vec<u8>> {
+        self.inner.as_ref()?.sharing.test_share_key(share)
+    }
 }

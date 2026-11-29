@@ -239,7 +239,9 @@ macro_rules! fixed_bytes {
             }
         }
 
-        /// An optional byte array of fixed size.
+        /// An optional byte array of fixed size. (Not every size is read and
+        /// written optionally: an optional signature is only read.)
+        #[allow(dead_code)]
         pub(crate) mod $opt {
             use super::*;
 
@@ -269,6 +271,7 @@ macro_rules! fixed_bytes {
 
 fixed_bytes!(b16, opt_b16, 16);
 fixed_bytes!(b32, opt_b32, 32);
+fixed_bytes!(b64, opt_b64, 64);
 
 // ------------------------------------------------------------- the DTOs
 

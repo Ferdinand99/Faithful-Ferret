@@ -8,7 +8,7 @@
 //! requests (wraps, envelopes, tags, signatures).
 //!
 //! * [`vault`](crate::vault) and the files that extend it (`item`, `export`,
-//!   `passkey`): everything an unlocked vault does.
+//!   `passkey`, `sharing`): everything an unlocked vault does.
 //! * `job`: sign-in, registration and the account flows. They run in the same
 //!   worker as the vault and return a `Vault` object.
 //! * `export::argon2_export_key`: the one call of the short-lived job worker.
@@ -41,6 +41,7 @@ mod matching;
 mod methods;
 mod passkey;
 mod pin;
+mod sharing;
 mod vault;
 
 #[cfg(feature = "test-support")]

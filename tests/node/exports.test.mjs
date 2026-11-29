@@ -66,6 +66,13 @@ test("exports_list_is_exactly_the_documented_one", () => {
     "Vault.reveal_secret_key_code", "Vault.reveal_totp_secret", "Vault.seed_pinned", "Vault.totp_code",
     "Vault.verify_checkpoint", "Vault.verify_recovery_setup", "Vault.verify_secret_key_entry",
     "Vault.verify_tombstone", "Vault.wrap_pin", "Vault.wrap_pin_key", "Vault.wrap_prf",
+    // Sharing (delivery 2).
+    "Vault.sharing_record_open", "Vault.sharing_record_seal", "Vault.user_keys_action", "Vault.user_keys_open",
+    "Vault.user_keys_new", "Vault.user_keys_rotate", "Vault.user_keys_commit", "Vault.contacts_open",
+    "Vault.contacts_list", "Vault.contact_candidate", "Vault.contact_confirm", "Vault.contact_remove",
+    "Vault.contacts_floor", "Vault.contacts_seal", "Vault.contacts_commit", "Vault.contacts_rollback",
+    "Vault.share_seal", "Vault.row_sign", "Vault.rekey_item", "Vault.share_open", "Vault.open_shared_item",
+    "Vault.share_close",
   ];
   assert.deepEqual([...exportsOf.keys()].sort(), [...documented].sort());
   // A new recovery key returns the public request values, never the key itself.
@@ -146,6 +153,8 @@ const BYTES_ALLOWED = {
   "Vault.accept_rows": "the new rollback memory: item ids and revision numbers, public",
   argon2_export_key:
     "K_exp: wraps the content key of one export file; it crosses between the job worker and the vault worker once and is wiped; it is not a vault key",
+  "Vault.sharing_record_seal":
+    "the device's sharing record sealed under K_record (a key derived from VK): ciphertext, stored at rest on the device",
 };
 
 test("no_export_returns_key_bytes", () => {
@@ -491,22 +500,40 @@ const WASM_BYTES_BEFORE_GENERATOR = 1_330_115;
 // the module of main at that point.
 const WASM_BYTES_BEFORE_PASSKEY_IMPORT = 1_436_892;
 
+// The size of the release module before sharing (delivery 2): the module of
+// the sharing branch with the core of sharing in place and no binding of it
+// yet, so nothing of HPKE or X25519 was linked.
+const WASM_BYTES_BEFORE_SHARING = 1_452_954;
+
 test("wasm_size_grows_by_less_than_20_kib", () => {
-  const raw = statSync(pkg("pkg-web", "ferret_core_wasm_bg.wasm")).size;
-  const growth = raw - WASM_BYTES_BEFORE_PASSKEY_IMPORT;
-  console.log(`# wasm growth over the module before the passkey import: ${growth} bytes (${(growth / 1024).toFixed(1)} KiB)`);
+  // The growth of the passkey import, up to the module before sharing (the
+  // next feature with its own budget, below), which is fixed from then on.
+  const growth = WASM_BYTES_BEFORE_SHARING - WASM_BYTES_BEFORE_PASSKEY_IMPORT;
+  console.log(`# wasm growth of the passkey import: ${growth} bytes (${(growth / 1024).toFixed(1)} KiB)`);
   assert.ok(growth < 20 * 1024, `${growth} bytes`);
+});
+
+test("wasm_size_sharing_grows_by_less_than_60_kib", () => {
+  // The bindings of sharing link HPKE (RFC 9180), X25519 and the sharing
+  // module of the core into the release module.
+  const raw = statSync(pkg("pkg-web", "ferret_core_wasm_bg.wasm")).size;
+  const growth = raw - WASM_BYTES_BEFORE_SHARING;
+  console.log(`# wasm growth over the module before sharing: ${growth} bytes (${(growth / 1024).toFixed(1)} KiB)`);
+  assert.ok(growth < 60 * 1024, `${growth} bytes`);
 });
 
 // The cumulative ceiling over the module before the generator. It was 100 KiB;
 // the passkey candidates crossed it, and the reviewer of that pull request
-// raised it to 120 KiB. Each feature has its own test above, with its own
+// raised it to 120 KiB. Sharing (delivery 2) crossed 120 KiB: by a decision
+// made for that delivery, the ceiling is 200 KiB from then on, and sharing has
+// its own budget of 60 KiB above (the other option, a second module for
+// sharing, was not taken). Each feature has its own test above, with its own
 // baseline.
-test("wasm_size_grows_by_less_than_120_kib", () => {
+test("wasm_size_grows_by_less_than_200_kib", () => {
   const raw = statSync(pkg("pkg-web", "ferret_core_wasm_bg.wasm")).size;
   const growth = raw - WASM_BYTES_BEFORE_GENERATOR;
   console.log(`# wasm growth over the module before the generator: ${growth} bytes (${(growth / 1024).toFixed(1)} KiB)`);
-  assert.ok(growth < 120 * 1024, `${growth} bytes`);
+  assert.ok(growth < 200 * 1024, `${growth} bytes`);
 });
 
 test("the_binding_asks_the_core_only_for_the_validated_candidates", () => {

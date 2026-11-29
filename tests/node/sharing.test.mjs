@@ -1,0 +1,460 @@
+// The binding of sharing (delivery 2): user keys, the contact book, the
+// device's sharing record, making a share, opening one, the re-key of a stop,
+// and the rule that a shared item is never written by its recipient.
+// Run: node --test tests/node/sharing.test.mjs
+import assert from "node:assert/strict";
+import { createHash, createPublicKey, verify } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { test } from "node:test";
+import { parseOps, runVectorFile } from "../../bindings/wasm/js/vector-runner.mjs";
+import {
+  IDS, LOGIN_DRAFT, NOW, NO_EXISTING, PASSWORD, URL_, enc, fill, newAccount, passkeyCreate, pinned, root, signIn, wasm,
+} from "./helpers.mjs";
+
+const CALLER = { origin: "https://example.com", top_origin_is_same: true };
+const UV = { user_present: true, user_verified: true };
+const CREATE = {
+  challenge: fill(32, 9),
+  rp_id: "example.com",
+  rp_name: "Example",
+  user_id: fill(8, 1),
+  user_name: "alice",
+  user_display_name: "Alice",
+  algorithms: [-7],
+  exclude: [],
+  user_verification: "preferred",
+  prf: {},
+};
+const GET = { challenge: fill(32, 3), rp_id: "example.com", allow: [], user_verification: "required" };
+
+/** The code of a failure (the test fails if there is none). */
+function code(fn) {
+  try {
+    fn();
+  } catch (e) {
+    assert.equal(e.name, "FerretError", "an error that is a code");
+    return e.code;
+  }
+  throw new Error("expected a failure");
+}
+
+/** A second account with ids of its own (`newAccount` is the first one). */
+function otherAccount(seed, byte) {
+  const ids = {
+    account_id: fill(16, byte),
+    vault_id: fill(16, byte + 1),
+    password_method_id: fill(16, byte + 2),
+    recovery_method_id: fill(16, byte + 3),
+  };
+  const server = new wasm.TestServer(enc.encode(seed));
+  const job = new wasm.UnlockJob();
+  const request = job.register_start(enc.encode(PASSWORD), { kind: "none" });
+  const registration = job.register_finish(server.register_response(ids.account_id, request), 1);
+  const created = job.create_account(URL_, ids);
+  return { ids, server, created, vault: created.vault, record: registration.record };
+}
+
+/** The public part of an upload of `user_keys_new`, as the server shows it to others. */
+const publicOf = (vault, up) => ({
+  account_id: vault.context().account_id,
+  key_generation: up.key_generation,
+  sign_public: up.sign_public,
+  seal_public: up.seal_public,
+  self_sig: up.self_sig,
+});
+
+/** Opens an empty record and book, makes the first keys and has the server take them. */
+function withKeys(acc) {
+  const { vault } = acc;
+  vault.sharing_record_open(null, 0);
+  assert.deepEqual(vault.user_keys_action(null), { action: "create", key_generation: 1 });
+  acc.up = vault.user_keys_new(null);
+  acc.code = vault.user_keys_commit().code;
+  acc.pub = publicOf(vault, acc.up);
+  assert.deepEqual(vault.contacts_open(0, null), { rev: 0, count: 0 });
+  return acc;
+}
+
+/** `a` compares the code of `b` and confirms her; the server takes the book. */
+function confirm(a, b, email) {
+  const candidate = a.vault.contact_candidate(b.pub, email);
+  assert.equal(candidate.code, b.code);
+  const book = a.vault.contact_confirm(candidate.pending, NOW);
+  a.vault.contacts_commit(book.rev);
+  return book;
+}
+
+function pair() {
+  const alice = withKeys(newAccount("sharing-alice"));
+  const bob = withKeys(otherAccount("sharing-bob", 0x30));
+  confirm(alice, bob, "bob@example.test");
+  confirm(bob, alice, "alice@example.test");
+  return { alice, bob };
+}
+
+/** Alice's item, open. */
+function aliceItem(alice, id = fill(16, 0x51), draft = LOGIN_DRAFT) {
+  const sealed = alice.vault.encrypt_item(id, 1, draft, undefined, NOW);
+  return { id, sealed, handle: alice.vault.open_item(id, 1, sealed.envelope, sealed.tag) };
+}
+
+/** The grant of a share as the inbox gives it to the recipient. */
+function grantOf(alice, s) {
+  const ctx = alice.vault.context();
+  return {
+    share_id: s.share_id,
+    sharer_id: ctx.account_id,
+    sharer_vault_id: ctx.vault_id,
+    item_id: s.item_id,
+    key_generation: s.key_generation,
+    ik_seal: s.ik_seal,
+    grant_sig: s.grant_sig,
+  };
+}
+
+/** Shares an open item of Alice with Bob; Bob opens the share and the row. */
+function share(alice, bob, item, shareId = fill(16, 0x91)) {
+  const s = alice.vault.share_seal(item.handle, bob.pub, shareId);
+  assert.equal(s.rev, item.sealed.rev);
+  const opened = bob.vault.share_open(grantOf(alice, s), alice.pub);
+  const row = { rev: s.rev, envelope: item.sealed.envelope, tag: item.sealed.tag, ik_commit: s.ik_commit, row_sig: s.row_sig };
+  const handle = bob.vault.open_shared_item(opened, row, null);
+  return { s, opened, row, handle };
+}
+
+test("user_keys_new_then_open_on_another_vault_handle_gives_the_same_code", () => {
+  const alice = withKeys(newAccount("sharing-keys"));
+  assert.match(alice.code, /^\d{5}( \d{5}){5}$/);
+  assert.equal(alice.up.key_generation, 1);
+  assert.equal(alice.up.keys_wrap.length, 104);
+  assert.deepEqual(alice.up.vk_epoch, 1);
+  // The keys the server holds now open on another handle of the same vault,
+  // with the record this device stored and without one.
+  const stored = alice.vault.sharing_record_seal();
+  for (const record of [stored, null]) {
+    const other = signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
+    other.sharing_record_open(record, 0);
+    assert.deepEqual(other.user_keys_action(alice.up), { action: "open", key_generation: null });
+    assert.equal(other.user_keys_open(alice.up).code, alice.code);
+    // Keys are open: a new pair is not made over them.
+    assert.equal(code(() => other.user_keys_new(alice.up)), "invalid_state");
+  }
+  // A rotation: the next generation, kept aside until the server takes it.
+  const rotated = alice.vault.user_keys_rotate();
+  assert.equal(rotated.key_generation, 2);
+  const newCode = alice.vault.user_keys_commit().code;
+  assert.notEqual(newCode, alice.code);
+  // The device's pin refuses the older keys now (the server showing them is an attack).
+  assert.equal(code(() => alice.vault.user_keys_action(alice.up)), "user_keys_older");
+  assert.equal(code(() => alice.vault.user_keys_open(alice.up)), "user_keys_older");
+  assert.equal(code(() => alice.vault.user_keys_action(null)), "user_keys_older");
+  // After an accepted restore the device rotates forward instead.
+  alice.vault.sharing_record_open(alice.vault.sharing_record_seal(), 1);
+  assert.deepEqual(alice.vault.user_keys_action(alice.up), { action: "rotate_forward", key_generation: 3 });
+  assert.equal(alice.vault.user_keys_new(alice.up).key_generation, 3);
+  // Changed keys do not open.
+  const other = signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
+  other.sharing_record_open(null, 0);
+  const bad = { ...rotated, seal_public: rotated.sign_public };
+  assert.equal(code(() => other.user_keys_open(bad)), "decrypt");
+});
+
+test("sharing_calls_need_the_record_and_the_keys", () => {
+  const { vault } = newAccount("sharing-order");
+  assert.equal(code(() => vault.user_keys_action(null)), "invalid_state");
+  assert.equal(code(() => vault.sharing_record_seal()), "invalid_state");
+  assert.equal(code(() => vault.contacts_open(0, null)), "invalid_state");
+  vault.sharing_record_open(null, 0);
+  assert.equal(code(() => vault.user_keys_rotate()), "user_keys_missing");
+  assert.equal(code(() => vault.user_keys_commit()), "invalid_input");
+  assert.equal(code(() => vault.contacts_list()), "invalid_state");
+  const item = aliceItem({ vault });
+  assert.equal(code(() => vault.share_seal(item.handle, { account_id: fill(16, 1), key_generation: 1, sign_public: fill(32, 1), seal_public: fill(32, 1), self_sig: fill(64, 1) }, fill(16, 2))), "user_keys_missing");
+  assert.equal(code(() => vault.row_sign(item.handle, null)), "user_keys_missing");
+  assert.equal(code(() => vault.rekey_item(item.handle, [], false)), "user_keys_missing");
+  // A record of another vault does not open.
+  const other = otherAccount("sharing-order-2", 0x40);
+  other.vault.sharing_record_open(null, 0);
+  assert.equal(code(() => vault.sharing_record_open(other.vault.sharing_record_seal(), 0)), "decrypt");
+  // A book without a blob is the empty book at revision 0 only.
+  assert.equal(code(() => vault.contacts_open(3, null)), "invalid_input");
+});
+
+test("contact_confirm_needs_commit_and_rollback_keeps_the_old_book", () => {
+  const alice = withKeys(newAccount("sharing-book"));
+  const bob = withKeys(otherAccount("sharing-book-bob", 0x30));
+  const first = alice.vault.contact_candidate(bob.pub, "bob@example.test");
+  assert.deepEqual({ code: first.code, state: first.state }, { code: bob.code, state: "unknown" });
+  const book = alice.vault.contact_confirm(first.pending, NOW);
+  assert.equal(book.rev, 1);
+  assert.ok(book.blob instanceof Uint8Array && book.blob.length > 0);
+  // Not in the book until the server has it.
+  assert.deepEqual(alice.vault.contacts_list(), []);
+  alice.vault.contacts_rollback();
+  assert.deepEqual(alice.vault.contacts_list(), []);
+  assert.equal(code(() => alice.vault.contacts_commit(1)), "invalid_input");
+  // The candidate is used up.
+  assert.equal(code(() => alice.vault.contact_confirm(first.pending, NOW)), "invalid_handle");
+  const again = alice.vault.contact_candidate(bob.pub, "bob@example.test");
+  const stored = alice.vault.contact_confirm(again.pending, NOW);
+  assert.equal(code(() => alice.vault.contacts_commit(2)), "invalid_input", "another revision");
+  alice.vault.contacts_commit(1);
+  const list = alice.vault.contacts_list();
+  assert.equal(list.length, 1);
+  assert.deepEqual(
+    { email: list[0].email, code: list[0].code, key_generation: list[0].key_generation, verified_at: list[0].verified_at, here: list[0].here },
+    { email: "bob@example.test", code: bob.code, key_generation: 1, verified_at: NOW, here: true },
+  );
+  assert.deepEqual(list[0].account_id, bob.pub.account_id);
+  assert.equal(alice.vault.contact_candidate(bob.pub, "bob@example.test").state, "verified");
+  // The book opens again from what the server stored, on this device and another.
+  assert.deepEqual(alice.vault.contacts_open(stored.rev, stored.blob), { rev: 1, count: 1 });
+  const other = signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
+  other.sharing_record_open(null, 0);
+  assert.deepEqual(other.contacts_open(1, stored.blob), { rev: 1, count: 1 });
+  assert.equal(other.contacts_list()[0].here, false, "confirmed elsewhere");
+  assert.equal(code(() => other.contacts_open(2, stored.blob)), "decrypt", "another revision");
+  // The record's floor refuses an older book.
+  const removed = alice.vault.contact_remove(bob.pub.account_id);
+  alice.vault.contacts_commit(removed.rev);
+  assert.deepEqual(alice.vault.contacts_list(), []);
+  assert.equal(code(() => alice.vault.contacts_open(1, stored.blob)), "contacts_older");
+  assert.equal(code(() => alice.vault.contact_remove(bob.pub.account_id)), "invalid_input");
+  // Rotated keys are "changed"; the old ones then are an attack.
+  confirm(alice, bob, "bob@example.test");
+  const rotated = bob.vault.user_keys_rotate();
+  bob.vault.user_keys_commit();
+  const bobNew = publicOf(bob.vault, rotated);
+  assert.equal(alice.vault.contact_candidate(bobNew, "bob@example.test").state, "changed");
+  const reconfirm = alice.vault.contact_candidate(bobNew, "bob@example.test");
+  alice.vault.contacts_commit(alice.vault.contact_confirm(reconfirm.pending, NOW).rev);
+  assert.equal(code(() => alice.vault.contact_candidate(bob.pub, "bob@example.test")), "contact_key_older");
+  // Keys whose self-signature does not verify.
+  assert.equal(code(() => alice.vault.contact_candidate({ ...bobNew, self_sig: fill(64, 1) }, "bob@example.test")), "decrypt");
+});
+
+test("share_seal_refuses_an_unverified_contact", () => {
+  const alice = withKeys(newAccount("sharing-unverified"));
+  const bob = withKeys(otherAccount("sharing-unverified-bob", 0x30));
+  const item = aliceItem(alice);
+  assert.equal(code(() => alice.vault.share_seal(item.handle, bob.pub, fill(16, 0x91))), "contact_unverified");
+  confirm(alice, bob, "bob@example.test");
+  const rotated = bob.vault.user_keys_rotate();
+  bob.vault.user_keys_commit();
+  assert.equal(code(() => alice.vault.share_seal(item.handle, publicOf(bob.vault, rotated), fill(16, 0x91))), "contact_key_changed");
+  // The recipient side: a sharer who is not confirmed opens nothing.
+  const s = alice.vault.share_seal(item.handle, bob.pub, fill(16, 0x91));
+  assert.equal(code(() => bob.vault.share_open(grantOf(alice, s), alice.pub)), "share_unverified");
+});
+
+test("a_shared_handle_cannot_be_sealed_copied_or_deleted", () => {
+  const { alice, bob } = pair();
+  const item = aliceItem(alice);
+  const { handle } = share(alice, bob, item);
+  const view = bob.vault.item_view(handle);
+  assert.equal(view.shared, true);
+  assert.equal(view.read_only, true);
+  assert.equal(view.name, "Example");
+  assert.equal(bob.vault.reveal_item_field(handle, 1), "hunter2-secret");
+  // The sharer's own view is not shared.
+  assert.equal(alice.vault.item_view(item.handle).shared, false);
+  assert.equal(alice.vault.item_view(item.handle).read_only, false);
+  // The five writes.
+  assert.equal(code(() => bob.vault.encrypt_item(item.id, 2, { name: "x" }, handle, NOW)), "shared_read_only");
+  assert.equal(code(() => bob.vault.copy_item(handle, fill(16, 0x52), NOW)), "shared_read_only");
+  assert.equal(code(() => bob.vault.make_tombstone(item.id, 2)), "shared_read_only");
+  assert.equal(code(() => bob.vault.rekey_item(handle, [], false)), "shared_read_only");
+  assert.equal(code(() => bob.vault.passkey_create(item.id, 2, "x", CREATE, CALLER, UV, NO_EXISTING, NOW, handle)), "shared_read_only");
+  // Nor a new item under the shared id, a share or a signature of it.
+  assert.equal(code(() => bob.vault.encrypt_item(item.id, 1, LOGIN_DRAFT, undefined, NOW)), "shared_read_only");
+  assert.equal(code(() => bob.vault.share_seal(handle, alice.pub, fill(16, 0x92))), "shared_read_only");
+  assert.equal(code(() => bob.vault.row_sign(handle, null)), "shared_read_only");
+});
+
+test("closing_a_share_closes_its_handles", () => {
+  const { alice, bob } = pair();
+  const item = aliceItem(alice);
+  const { opened, handle } = share(alice, bob, item);
+  bob.vault.share_close(opened);
+  assert.equal(code(() => bob.vault.item_view(handle)), "invalid_handle");
+  assert.equal(code(() => bob.vault.share_close(opened)), "invalid_handle");
+  // Once nothing of the share is open here, its id is the recipient's again.
+  assert.ok(bob.vault.make_tombstone(item.id, 2).tomb.length > 0);
+});
+
+test("a_shared_row_must_be_signed_under_the_grants_key_and_above_the_floor", () => {
+  const { alice, bob } = pair();
+  const item = aliceItem(alice);
+  const { opened, row } = share(alice, bob, item);
+  assert.equal(code(() => bob.vault.open_shared_item(opened, { ...row, row_sig: null }, null)), "shared_row_unsigned");
+  assert.equal(code(() => bob.vault.open_shared_item(opened, { ...row, row_sig: fill(64, 1) }, null)), "shared_row_invalid");
+  // An edit by the sharer keeps IK; the new row is signed in one step and opens.
+  const edited = alice.vault.encrypt_item(item.id, 2, { name: "Renamed" }, item.handle, NOW + 1);
+  const sig = alice.vault.row_sign(item.handle, null);
+  assert.equal(sig.rev, 2);
+  assert.deepEqual(sig.ik_commit, row.ik_commit);
+  const row2 = { rev: 2, envelope: edited.envelope, tag: edited.tag, ik_commit: sig.ik_commit, row_sig: sig.row_sig };
+  const h2 = bob.vault.open_shared_item(opened, row2, null);
+  assert.equal(bob.vault.item_view(h2).name, "Renamed");
+  // The floor: in the book (kept aside until the server has it) or on the device.
+  const floor = bob.vault.contacts_floor(opened, 2);
+  assert.equal(floor.rev, 2);
+  assert.ok(bob.vault.open_shared_item(opened, row, null) >= 0, "the book is not changed before the commit");
+  bob.vault.contacts_commit(floor.rev);
+  assert.equal(code(() => bob.vault.open_shared_item(opened, row, null)), "shared_rev_lower");
+  assert.equal(bob.vault.contacts_floor(opened, 2), null, "the book holds that floor");
+  const carol = withKeys(otherAccount("sharing-floor-carol", 0x50));
+  confirm(alice, carol, "carol@example.test");
+  confirm(carol, alice, "alice@example.test");
+  const toCarol = share(alice, carol, { ...item, sealed: edited });
+  assert.equal(code(() => carol.vault.open_shared_item(toCarol.opened, row, 3)), "shared_rev_lower");
+  // A row under another item key than the last signature's is never signed.
+  // The record's `ik_commit` counts; a device whose record does not hold the
+  // item takes the one the server gives.
+  assert.deepEqual(alice.vault.row_sign(item.handle, fill(32, 7)).ik_commit, sig.ik_commit, "the record's value wins");
+  const other = signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
+  other.sharing_record_open(null, 0);
+  other.user_keys_open(alice.up);
+  const h = other.open_item(item.id, 2, edited.envelope, edited.tag);
+  assert.equal(code(() => other.row_sign(h, fill(32, 7))), "shared_row_invalid");
+  assert.deepEqual(other.row_sign(h, sig.ik_commit).row_sig, sig.row_sig);
+  assert.deepEqual(other.row_sign(h, null).ik_commit, sig.ik_commit);
+});
+
+test("a_shared_passkey_signs_and_is_listed_as_shared", () => {
+  const { alice, bob } = pair();
+  const id = fill(16, 0x55);
+  const created = passkeyCreate(alice.vault, id, 1, "Example", CREATE, CALLER, UV, NO_EXISTING, NOW, undefined);
+  const sealed = created.item;
+  const { handle } = share(alice, bob, { id, sealed, handle: created.handle });
+  assert.deepEqual(bob.vault.passkey_candidates(CALLER, GET), [handle]);
+  assert.equal(bob.vault.item_view(handle).shared, true);
+  const got = bob.vault.passkey_get(handle, GET, CALLER, UV);
+  const key = createPublicKey({ key: Buffer.from(created.response.public_key_spki), format: "der", type: "spki" });
+  const signed = Buffer.concat([
+    Buffer.from(got.authenticator_data),
+    createHash("sha256").update(Buffer.from(got.client_data_json)).digest(),
+  ]);
+  assert.ok(verify("sha256", signed, { key, dsaEncoding: "der" }, Buffer.from(got.signature)));
+  // The shared credential counts for `excludeCredentials` at the recipient.
+  const exclude = { ...CREATE, exclude: [created.response.id] };
+  assert.equal(code(() => bob.vault.passkey_create(fill(16, 0x56), 1, "x", exclude, CALLER, UV, NO_EXISTING, NOW, undefined)), "invalid_state");
+});
+
+test("rekey_item_gives_a_new_ik_and_reseals_follow_it", () => {
+  const { alice, bob } = pair();
+  const item = aliceItem(alice);
+  const { s, opened } = share(alice, bob, item);
+  const r = alice.vault.rekey_item(item.handle, [{ share_id: s.share_id, recipient: bob.pub }], false);
+  assert.equal(r.item.rev, 2);
+  assert.notDeepEqual(r.ik_commit, s.ik_commit);
+  assert.equal(r.reseal.length, 1);
+  assert.deepEqual(r.ended, []);
+  assert.deepEqual(r.reseal[0].share_id, s.share_id);
+  const newRow = { rev: 2, envelope: r.item.envelope, tag: r.item.tag, ik_commit: r.ik_commit, row_sig: r.row_sig };
+  // The old grant's key does not open the new row.
+  assert.equal(code(() => bob.vault.open_shared_item(opened, newRow, null)), "shared_row_invalid");
+  // The new grant does.
+  const resealed = bob.vault.share_open(grantOf(alice, { ...r.reseal[0], item_id: item.id }), alice.pub);
+  const h = bob.vault.open_shared_item(resealed, newRow, null);
+  assert.equal(bob.vault.item_view(h).name, "Example");
+  // The open item holds the new row: an edit keeps the new key, and the next signature agrees.
+  const edited = alice.vault.encrypt_item(item.id, 3, { name: "After" }, item.handle, NOW + 2);
+  const sig = alice.vault.row_sign(item.handle, null);
+  assert.deepEqual(sig.ik_commit, r.ik_commit);
+  bob.vault.open_shared_item(resealed, { rev: 3, envelope: edited.envelope, tag: edited.tag, ik_commit: sig.ik_commit, row_sig: sig.row_sig }, null);
+  // A stop of the only share, and a recipient whose key changed is ended, never resealed.
+  const rotated = bob.vault.user_keys_rotate();
+  bob.vault.user_keys_commit();
+  const ended = alice.vault.rekey_item(item.handle, [{ share_id: s.share_id, recipient: publicOf(bob.vault, rotated) }], false);
+  assert.deepEqual(ended.reseal, []);
+  assert.deepEqual(ended.ended, [s.share_id]);
+  // The re-key after a restore lowers the record's entry once per newer accepted epoch.
+  assert.equal(code(() => alice.vault.rekey_item(item.handle, [], true)), "invalid_state");
+  alice.vault.sharing_record_open(alice.vault.sharing_record_seal(), 1);
+  alice.vault.rekey_item(item.handle, [], true);
+  assert.equal(code(() => alice.vault.rekey_item(item.handle, [], true)), "invalid_state");
+  assert.ok(alice.vault.rekey_item(item.handle, [], false).item.rev > 0);
+  // One recipient listed twice.
+  assert.equal(code(() => alice.vault.rekey_item(item.handle, [{ share_id: s.share_id, recipient: bob.pub }, { share_id: s.share_id, recipient: bob.pub }], false)), "malformed_entries");
+});
+
+test("the_record_keeps_the_shares_across_a_seal", () => {
+  const { alice, bob } = pair();
+  const item = aliceItem(alice);
+  share(alice, bob, item);
+  const out = alice.vault.sharing_record_open(alice.vault.sharing_record_seal(), 0);
+  assert.equal(out.items.length, 1);
+  assert.deepEqual(out.items[0].item_id, item.id);
+  assert.equal(out.items[0].rev, 1);
+});
+
+test("the_rekey_job_refuses_an_account_that_shares", () => {
+  const alice = withKeys(newAccount("sharing-rekey"));
+  const stored = alice.vault.sharing_record_seal();
+  const input = (extra) => ({
+    base_seq: 1,
+    old_checkpoint: { seq: 1, digest: fill(32, 1), mac: fill(32, 2), entries: new Uint8Array(0) },
+    old_manifest: alice.created.manifest,
+    items: [],
+    tombstones: [],
+    password_method_id: IDS.password_method_id,
+    recovery_method_id: IDS.recovery_method_id,
+    ...extra,
+  });
+  const rekey = (vault, extra) => {
+    const job = new wasm.UnlockJob();
+    const ke1 = job.login_start(enc.encode(PASSWORD), alice.vault.reveal_secret_key_code());
+    job.login_finish(alice.server.login_start(alice.record, IDS.account_id, ke1), 1, pinned(alice.created.pinned));
+    return code(() => job.rekey(vault, input(extra), alice.created.pinned, wasm.sync_memory_new()));
+  };
+  // The two sharing fields are required.
+  assert.equal(rekey(alice.vault, {}), "invalid_input");
+  assert.equal(rekey(alice.vault, { user_keys: null }), "invalid_input");
+  // The vault's open keys and record count whatever the input says.
+  assert.equal(rekey(alice.vault, { user_keys: null, sharing_record: null }), "unsupported");
+  // On a handle with nothing open: the keys the server shows, or the stored record.
+  const fresh = () =>
+    signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
+  assert.equal(rekey(fresh(), { user_keys: alice.up, sharing_record: null }), "unsupported");
+  assert.equal(rekey(fresh(), { user_keys: null, sharing_record: stored }), "unsupported");
+  // A stored record that does not open is refused, never taken as empty.
+  assert.equal(rekey(fresh(), { user_keys: null, sharing_record: fill(64, 9) }), "decrypt");
+});
+
+test("lock_wipes_user_keys_contacts_and_shares", () => {
+  const { alice, bob } = pair();
+  const item = aliceItem(alice);
+  const { opened, handle } = share(alice, bob, item);
+  assert.equal(bob.vault.test_user_key_seeds().length, 64);
+  assert.equal(bob.vault.test_share_key(opened).length, 32);
+  bob.vault.lock();
+  assert.equal(bob.vault.test_user_key_seeds(), undefined);
+  assert.equal(bob.vault.test_share_key(opened), undefined);
+  for (const call of [
+    () => bob.vault.contacts_list(),
+    () => bob.vault.user_keys_rotate(),
+    () => bob.vault.sharing_record_seal(),
+    () => bob.vault.item_view(handle),
+    () => bob.vault.open_shared_item(opened, { rev: 1, envelope: item.sealed.envelope, tag: item.sealed.tag, ik_commit: fill(32, 0), row_sig: null }, null),
+  ]) {
+    assert.equal(code(call), "vault_locked");
+  }
+});
+
+test("the_vector_ops_of_sharing_match_the_core", () => {
+  // The same files run through the core in crates/ferret-core/tests/sharing.rs
+  // and tests/share.rs: every case runs in the WASM build too.
+  const ops = parseOps(readFileSync(join(root, "vectors", "OPS.md"), "utf8"));
+  for (const [name, group, min] of [["sharing_keys.json", "sharing_keys", 60], ["sharing_share.json", "sharing_share", 60]]) {
+    const file = JSON.parse(readFileSync(join(root, "vectors", "internal", name), "utf8"));
+    assert.equal(file.group, group);
+    const r = runVectorFile(wasm, file, ops);
+    assert.deepEqual(r.failures, [], name);
+    assert.equal(r.skipped, 0, name);
+    assert.equal(r.passed, file.cases.length, name);
+    assert.ok(r.passed >= min, `${name}: ${r.passed}`);
+    assert.ok(file.cases.some((c) => c.status === "invalid"), name);
+  }
+});

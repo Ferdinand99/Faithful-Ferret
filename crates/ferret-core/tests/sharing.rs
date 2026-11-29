@@ -1273,10 +1273,10 @@ fn the_sharing_record_round_trips_under_k_record_only() {
     r.confirm_contact(other_keys(0x31, 1, "anna").pinned());
     r.note_contact(&other_keys(0x32, 3, "bert").pinned())
         .unwrap();
-    r.note_item(item(1), 5, [0xab; 32]);
-    r.note_item(item(1), 4, [0xcd; 32]);
+    r.note_item(item(1), 5, [0xab; 32], 4);
+    r.note_item(item(1), 4, [0xcd; 32], 4);
     assert_eq!(r.item(&item(1)), Some((5, [0xab; 32])));
-    r.note_item(item(1), 6, [0xcd; 32]);
+    r.note_item(item(1), 6, [0xcd; 32], 4);
     assert_eq!(r.item(&item(1)), Some((6, [0xcd; 32])));
     // An unknown top-level key, as a later version writes it.
     let mut m = cbor::decode(&r.to_cbor().unwrap())
@@ -1364,13 +1364,41 @@ fn the_record_holds_the_floor_of_the_book() {
 #[test]
 fn an_item_goes_lower_only_through_the_restore_replace() {
     let mut r = SharingRecord::empty();
-    r.note_item(item(1), 9, [1; 32]);
-    r.note_item(item(1), 3, [2; 32]);
+    r.note_item(item(1), 9, [1; 32], 2);
+    r.note_item(item(1), 3, [2; 32], 2);
     assert_eq!(r.item(&item(1)), Some((9, [1; 32])));
-    r.replace_item_after_restore(item(1), 3, [2; 32]);
+    // Not inside the epoch the entry was written in, nor an older one.
+    for epoch in [0, 1, 2] {
+        assert_eq!(
+            r.replace_item_after_restore(item(1), 3, [2; 32], epoch),
+            Err(Error::InvalidState),
+            "epoch {epoch}"
+        );
+        assert_eq!(r.item(&item(1)), Some((9, [1; 32])));
+    }
+    // Once after a newer accepted restore epoch...
+    r.replace_item_after_restore(item(1), 3, [2; 32], 3)
+        .unwrap();
     assert_eq!(r.item(&item(1)), Some((3, [2; 32])));
-    r.replace_item_after_restore(item(2), 1, [3; 32]);
+    assert_eq!(r.items()[0].restore_epoch, 3);
+    // ...and not again in that epoch.
+    assert_eq!(
+        r.replace_item_after_restore(item(1), 1, [4; 32], 3),
+        Err(Error::InvalidState)
+    );
+    assert_eq!(r.item(&item(1)), Some((3, [2; 32])));
+    // A note keeps the newer epoch when it raises the entry, and leaves the
+    // epoch alone when it does not.
+    r.note_item(item(1), 2, [5; 32], 4);
+    assert_eq!(r.items()[0].restore_epoch, 3);
+    r.note_item(item(1), 7, [5; 32], 4);
+    assert_eq!(r.items()[0].restore_epoch, 4);
+    r.replace_item_after_restore(item(2), 1, [3; 32], 0)
+        .unwrap();
     assert_eq!(r.items().len(), 2);
+    // The epoch survives a round trip.
+    let back = SharingRecord::from_cbor(&r.to_cbor().unwrap()).unwrap();
+    assert_eq!(back.items(), r.items());
 }
 
 /// The CBOR of a record with every field, as a map to edit.
@@ -1379,7 +1407,7 @@ fn full_record_map() -> Vec<(String, Cbor)> {
     let (_, own) = new_user_keys(&mut rng("own"), &my_vault(), 2).unwrap();
     r.pin_own_keys(&own.public, 4).unwrap();
     r.note_book(3, 4);
-    r.note_item(item(1), 5, [0xab; 32]);
+    r.note_item(item(1), 5, [0xab; 32], 4);
     r.confirm_contact(other_keys(0x31, 1, "anna").pinned());
     cbor::decode(&r.to_cbor().unwrap())
         .unwrap()
@@ -1441,7 +1469,7 @@ fn a_malformed_record_is_refused() {
         assert_eq!(record_from(m).err(), Some(bad), "{key}");
     }
     // Wrong lengths and ranges.
-    for len in [0, 55, 57] {
+    for len in [0, 56, 63, 65] {
         let mut m = full_record_map();
         *list_mut(&mut m, "items") = vec![Cbor::Bytes(vec![1; len])];
         assert_eq!(record_from(m).err(), Some(bad), "{len}");

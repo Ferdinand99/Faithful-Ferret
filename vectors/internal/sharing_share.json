@@ -16,11 +16,8 @@
       "title": "IK of a schema 1 item to a confirmed recipient at generation 2",
       "op": "sharing.share.seal",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [
         "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
       ],
@@ -75,11 +72,8 @@
       "title": "IK of an item of a newer schema (it is never read)",
       "op": "sharing.share.seal",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [
         "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
       ],
@@ -134,11 +128,8 @@
       "title": "the recipient is not in the book",
       "op": "sharing.share.seal",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -168,11 +159,8 @@
       "title": "the server shows other keys at a higher generation",
       "op": "sharing.share.seal",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -208,11 +196,8 @@
       "title": "the device pinned a higher generation of the recipient",
       "op": "sharing.share.seal",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -254,11 +239,8 @@
       "title": "a forged self-signature",
       "op": "sharing.share.seal",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -294,11 +276,8 @@
       "title": "a row of another vault (its tag does not verify)",
       "op": "sharing.share.seal",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -334,11 +313,8 @@
       "title": "the key of a row whose tag does not verify is never sealed",
       "op": "sharing.share.seal",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -374,11 +350,8 @@
       "title": "the grant verifies under the sharer's pk_s",
       "op": "sharing.share.verify_grant",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "grant": {
@@ -401,11 +374,8 @@
       "title": "another sharer under the same signature",
       "op": "sharing.share.verify_grant",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "grant": {
@@ -427,11 +397,8 @@
       "title": "another vault under the same signature",
       "op": "sharing.share.verify_grant",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "grant": {
@@ -453,11 +420,8 @@
       "title": "another item under the same signature",
       "op": "sharing.share.verify_grant",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "grant": {
@@ -479,11 +443,8 @@
       "title": "another recipient under the same signature",
       "op": "sharing.share.verify_grant",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "grant": {
@@ -505,11 +466,8 @@
       "title": "another share_id under the same signature",
       "op": "sharing.share.verify_grant",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "grant": {
@@ -531,11 +489,8 @@
       "title": "another key_generation under the same signature",
       "op": "sharing.share.verify_grant",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "grant": {
@@ -557,11 +512,8 @@
       "title": "another seal under the same signature",
       "op": "sharing.share.verify_grant",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "grant": {
@@ -583,11 +535,8 @@
       "title": "a valid seal of another grant under this signature",
       "op": "sharing.share.verify_grant",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "grant": {
@@ -609,11 +558,8 @@
       "title": "the recipient's pk_s does not verify the sharer's grant",
       "op": "sharing.share.verify_grant",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "grant": {
@@ -635,11 +581,8 @@
       "title": "the recipient opens the grant: ik_commit of the item's IK",
       "op": "sharing.share.open",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -680,11 +623,8 @@
       "title": "the sharer is not in the recipient's book",
       "op": "sharing.share.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": null,
@@ -716,11 +656,8 @@
       "title": "the server shows other keys for the sharer",
       "op": "sharing.share.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -758,11 +695,8 @@
       "title": "the device pinned a higher generation of the sharer",
       "op": "sharing.share.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -806,11 +740,8 @@
       "title": "keys of another account than the grant's sharer",
       "op": "sharing.share.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -848,11 +779,8 @@
       "title": "a grant addressed to another recipient",
       "op": "sharing.share.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -890,11 +818,8 @@
       "title": "a seal under another info, with a valid signature",
       "op": "sharing.share.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -932,11 +857,8 @@
       "title": "a grant signed with another key",
       "op": "sharing.share.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -974,11 +896,8 @@
       "title": "another vault in the AAD, the grant signed again",
       "op": "sharing.share.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -1016,11 +935,8 @@
       "title": "another item in the AAD, the grant signed again",
       "op": "sharing.share.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -1058,11 +974,8 @@
       "title": "another share_id in the AAD, the grant signed again",
       "op": "sharing.share.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -1100,11 +1013,8 @@
       "title": "another key_generation in the AAD, the grant signed again",
       "op": "sharing.share.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -1142,11 +1052,8 @@
       "title": "a schema 1 row",
       "op": "sharing.row.sign",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1181,11 +1088,8 @@
       "title": "a row of a newer schema",
       "op": "sharing.row.sign",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1220,11 +1124,8 @@
       "title": "a tag that does not verify",
       "op": "sharing.row.sign",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1252,11 +1153,8 @@
       "title": "another revision than the AAD's",
       "op": "sharing.row.sign",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1284,11 +1182,8 @@
       "title": "own keys at generation 0",
       "op": "sharing.row.sign",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1316,11 +1211,8 @@
       "title": "own keys of another account than the vault's",
       "op": "sharing.row.sign",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1348,11 +1240,8 @@
       "title": "a public part the seeds do not make",
       "op": "sharing.row.sign",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -1380,11 +1269,8 @@
       "title": "the sharer's signature over blob, tag and ik_commit",
       "op": "sharing.row.verify",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
@@ -1411,11 +1297,8 @@
       "title": "no signature",
       "op": "sharing.row.verify",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
@@ -1441,11 +1324,8 @@
       "title": "a flipped bit of the signature",
       "op": "sharing.row.verify",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
@@ -1471,11 +1351,8 @@
       "title": "another ik_commit",
       "op": "sharing.row.verify",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
@@ -1501,11 +1378,8 @@
       "title": "one changed byte of the blob",
       "op": "sharing.row.verify",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
@@ -1531,11 +1405,8 @@
       "title": "another tag",
       "op": "sharing.row.verify",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
@@ -1561,11 +1432,8 @@
       "title": "another revision",
       "op": "sharing.row.verify",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
@@ -1591,11 +1459,8 @@
       "title": "another generation of the sharer",
       "op": "sharing.row.verify",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
@@ -1621,11 +1486,8 @@
       "title": "another pk_s",
       "op": "sharing.row.verify",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
@@ -1651,11 +1513,8 @@
       "title": "another vault",
       "op": "sharing.row.verify",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
@@ -1681,11 +1540,8 @@
       "title": "another item",
       "op": "sharing.row.verify",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "item_id": "03030303030303030303030303030303",
@@ -1711,11 +1567,8 @@
       "title": "a signed schema 1 row, no floor yet",
       "op": "sharing.item.open",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -1765,11 +1618,8 @@
       "title": "at the floor",
       "op": "sharing.item.open",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -1819,11 +1669,8 @@
       "title": "a row of a newer schema opens read-only",
       "op": "sharing.item.open",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -1873,11 +1720,8 @@
       "title": "a revision below the floor",
       "op": "sharing.item.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -1923,11 +1767,8 @@
       "title": "a row without a signature",
       "op": "sharing.item.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -1973,11 +1814,8 @@
       "title": "the row after a stop, under a new IK, with the old grant",
       "op": "sharing.item.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -2023,11 +1861,8 @@
       "title": "the row of the grant with the ik_commit of another row (signed)",
       "op": "sharing.item.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -2073,11 +1908,8 @@
       "title": "a signed revision that is not the body's",
       "op": "sharing.item.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -2123,11 +1955,8 @@
       "title": "the manifest, signed as a row",
       "op": "sharing.item.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": {
@@ -2173,11 +2002,8 @@
       "title": "the sharer is not in the book: nothing opens",
       "op": "sharing.item.open",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "confirmed": null,
@@ -2217,11 +2043,8 @@
       "title": "a stop: the confirmed recipient is resealed, a changed and an unknown one end too",
       "op": "sharing.rekey",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [
         "8182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0",
         "82838485868788898a8b8c8d8e8f90919293949596979899",
@@ -2327,11 +2150,8 @@
       "title": "a re-key with no remaining share, of an item of a newer schema",
       "op": "sharing.rekey",
       "status": "valid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [
         "85868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4",
         "868788898a8b8c8d8e8f909192939495969798999a9b9c9d",
@@ -2391,11 +2211,8 @@
       "title": "a row whose tag does not verify is never re-keyed",
       "op": "sharing.rekey",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -2451,11 +2268,8 @@
       "title": "own keys at generation 0",
       "op": "sharing.rekey",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -2511,11 +2325,8 @@
       "title": "a public part the seeds do not make",
       "op": "sharing.rekey",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -2571,11 +2382,8 @@
       "title": "one share listed twice",
       "op": "sharing.rekey",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",
@@ -2641,11 +2449,8 @@
       "title": "one recipient under two shares",
       "op": "sharing.rekey",
       "status": "invalid",
-      "tags": [
-        "native-only"
-      ],
+      "tags": [],
       "synthetic": true,
-      "skip_reason": "the WebAssembly binding has no sharing functions yet",
       "rng": [],
       "input": {
         "account_id": "101112131415161718191a1b1c1d1e1f",

@@ -13,8 +13,8 @@
 //! its own HPKE. What ties the HPKE to the standard is the RFC 9180 test
 //! (`crates/ferret-core/tests/share.rs`).
 //!
-//! Every case is `native-only` until the WebAssembly binding has the sharing
-//! functions.
+//! Every case runs in the Rust runner, in the WebAssembly build and in
+//! `tools/xcheck`.
 
 use crate::groups::{generator, invalid_case, pattern, valid_case};
 use crate::{Error, render};
@@ -26,7 +26,7 @@ use ferret_core::sharing::{
 };
 use ferret_core::testing::item::{intermediate, seal_plaintext};
 use ferret_core::testing::prim::{ed25519_sign, ed25519_verify, hkdf_sha256, hpke_open_base};
-use ferret_core::testing::vector::{Case, FORMAT, Tag, VectorFile};
+use ferret_core::testing::vector::{Case, FORMAT, VectorFile};
 use ferret_core::testing::{ReplayRng, hex_encode};
 use ferret_core::{
     AccountId, ItemBody, ItemId, ItemType, SealedItem, ShareId, UnlockedVault, VaultContext,
@@ -34,8 +34,6 @@ use ferret_core::{
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-
-const SKIP: &str = "the WebAssembly binding has no sharing functions yet";
 
 /// A refused row check: name, title, the sharer's pinned keys, the vault,
 /// the item and the row.
@@ -78,12 +76,6 @@ fn t(tag: u8, value: &[u8]) -> Result<Vec<u8>, Error> {
     out.extend_from_slice(&u16::try_from(value.len())?.to_be_bytes());
     out.extend_from_slice(value);
     Ok(out)
-}
-
-fn native(mut case: Case) -> Case {
-    case.tags = vec![Tag::NativeOnly];
-    case.skip_reason = Some(SKIP.into());
-    case
 }
 
 fn with_draws(mut case: Case, draws: &[Vec<u8>]) -> Case {
@@ -508,7 +500,7 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             "aad": h(&grant_fields(b"ferret/v1/share", &g)?),
             "grant_message": h(&grant_message(&g)?),
         }));
-        cases.push(native(with_draws(case, &[draw])));
+        cases.push(with_draws(case, &[draw]));
         grants.push(g);
     }
     let grant = grants[0].clone();
@@ -607,27 +599,27 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             Ok(_) => return Err(format!("{id} sealed").into()),
             Err(e) => e.code(),
         };
-        cases.push(native(invalid_case(
+        cases.push(invalid_case(
             id,
             title,
             "sharing.share.seal",
             vec![],
             seal_input(&f, sealed, confirmed, pin, shown),
             code,
-        )));
+        ));
     }
 
     // ----------------------------------------- sharing.share.verify_grant
     let verify_input = |g: &ShareGrant, pk: &[u8; 32]| json!({ "grant": grant_json(g), "sharer_sign_public": h(pk) });
     verify_grant(&grant, &sharer_pub.sign_public)?;
-    cases.push(native(valid_case(
+    cases.push(valid_case(
         "sharing_share/verify_grant/valid/001",
         "the grant verifies under the sharer's pk_s",
         "sharing.share.verify_grant",
         vec![],
         verify_input(&grant, &sharer_pub.sign_public),
         json!({}),
-    )));
+    ));
     let changes: [GrantChange; 7] = [
         ("sharer", |g| g.sharer = AccountId::from_bytes([0x01; 16])),
         ("vault", |g| {
@@ -647,33 +639,33 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
         if verify_grant(&g, &sharer_pub.sign_public).is_ok() {
             return Err(format!("a changed {name} verified").into());
         }
-        cases.push(native(invalid_case(
+        cases.push(invalid_case(
             &format!("sharing_share/verify_grant/invalid/{name}"),
             &format!("another {name} under the same signature"),
             "sharing.share.verify_grant",
             vec![],
             verify_input(&g, &sharer_pub.sign_public),
             "decrypt",
-        )));
+        ));
     }
     let mut swapped = grant.clone();
     swapped.ik_seal = future_grant.ik_seal;
-    cases.push(native(invalid_case(
+    cases.push(invalid_case(
         "sharing_share/verify_grant/invalid/swapped_seal",
         "a valid seal of another grant under this signature",
         "sharing.share.verify_grant",
         vec![],
         verify_input(&swapped, &sharer_pub.sign_public),
         "decrypt",
-    )));
-    cases.push(native(invalid_case(
+    ));
+    cases.push(invalid_case(
         "sharing_share/verify_grant/invalid/other_key",
         "the recipient's pk_s does not verify the sharer's grant",
         "sharing.share.verify_grant",
         vec![],
         verify_input(&grant, &recipient_pub.sign_public),
         "decrypt",
-    )));
+    ));
 
     // ------------------------------------------------ sharing.share.open
     let commit = commit_by_hand(&f.ik)?;
@@ -688,14 +680,14 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
     if ik_commit(opened.item_key())? != commit {
         return Err("the opened share holds another IK".into());
     }
-    cases.push(native(valid_case(
+    cases.push(valid_case(
         "sharing_share/open/valid/001",
         "the recipient opens the grant: ik_commit of the item's IK",
         "sharing.share.open",
         vec![],
         open_input(&f, Some(&sharer_pub), None, &grant, &sharer_pub),
         json!({ "ik_commit": h(&commit) }),
-    )));
+    ));
     let sharer_rotated = Party {
         seed_s: arr(pattern(0x73, 32))?,
         seed_x: arr(pattern(0x74, 32))?,
@@ -822,14 +814,14 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             Ok(_) => return Err(format!("open {name} opened").into()),
             Err(e) => e.code(),
         };
-        cases.push(native(invalid_case(
+        cases.push(invalid_case(
             &format!("sharing_share/open/invalid/{name}"),
             &title,
             "sharing.share.open",
             vec![],
             input,
             code,
-        )));
+        ));
     }
 
     // -------------------------------------------------- sharing.row.sign
@@ -874,7 +866,7 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
         case.intermediate = Some(json!({
             "message": h(&row_message(&f.sharer, &f.item_id, sealed.rev, 1, &sealed.envelope, &sealed.tag, &s.ik_commit)?),
         }));
-        cases.push(native(case));
+        cases.push(case);
         signed_rows.push(s);
     }
     let signed = signed_rows[0];
@@ -941,28 +933,28 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             Ok(_) => return Err(format!("{id} signed").into()),
             Err(e) => e.code(),
         };
-        cases.push(native(invalid_case(
+        cases.push(invalid_case(
             id,
             title,
             "sharing.row.sign",
             vec![],
             sign_input(&f.item, rev, &tag, own),
             code,
-        )));
+        ));
     }
 
     // ------------------------------------------------ sharing.row.verify
     let pinned = sharer_pub.pinned();
     let row_verify_input = |p: &PinnedKeys, vault: &[u8; 16], item: &ItemId, row: Value| json!({ "sharer": pinned_json(p), "sharer_vault": h(vault), "item_id": h(item.as_bytes()), "row": row });
     let good_row = row_json(&f.item, 3, &signed.ik_commit, Some(&signed.row_sig));
-    cases.push(native(valid_case(
+    cases.push(valid_case(
         "sharing_share/row_verify/valid/001",
         "the sharer's signature over blob, tag and ik_commit",
         "sharing.row.verify",
         vec![],
         row_verify_input(&pinned, &f.sharer.vault, &f.item_id, good_row.clone()),
         json!({}),
-    )));
+    ));
     let mut flipped_sig = signed.row_sig;
     flipped_sig[3] ^= 1;
     let mut other_commit = signed.ik_commit;
@@ -1065,14 +1057,14 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             Ok(()) => return Err(format!("row {name} verified").into()),
             Err(e) => e.code(),
         };
-        cases.push(native(invalid_case(
+        cases.push(invalid_case(
             &format!("sharing_share/row_verify/invalid/{name}"),
             title,
             "sharing.row.verify",
             vec![],
             row_verify_input(&p, &vault, &item, row),
             code,
-        )));
+        ));
     }
 
     // ------------------------------------------------- sharing.item.open
@@ -1128,14 +1120,14 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
         ),
     ] {
         let (cbor, read_only) = open_item(g, &row, floor)?.map_err(|c| format!("{id}: {c}"))?;
-        cases.push(native(valid_case(
+        cases.push(valid_case(
             id,
             title,
             "sharing.item.open",
             vec![],
             item_open_input(g, row, floor),
             json!({ "body": h(&cbor), "read_only": read_only }),
-        )));
+        ));
     }
     // Refusals.
     let sign_as = |sealed_env: &[u8],
@@ -1230,25 +1222,25 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             Ok(_) => return Err(format!("item {name} opened").into()),
             Err(c) => c,
         };
-        cases.push(native(invalid_case(
+        cases.push(invalid_case(
             &format!("sharing_share/item_open/invalid/{name}"),
             title,
             "sharing.item.open",
             vec![],
             item_open_input(g, row, floor),
             code,
-        )));
+        ));
     }
     let mut unverified = item_open_input(&grant, good_row.clone(), None);
     unverified["confirmed"] = Value::Null;
-    cases.push(native(invalid_case(
+    cases.push(invalid_case(
         "sharing_share/item_open/invalid/unverified",
         "the sharer is not in the book: nothing opens",
         "sharing.item.open",
         vec![],
         unverified,
         "share_unverified",
-    )));
+    ));
 
     // ----------------------------------------------------- sharing.rekey
     let changed_old = Party::new(0x30, 1, 1)?.public()?;
@@ -1335,7 +1327,7 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
         for g in &r.reseal {
             check_grant(g, &f.sharer, &f.recipient, &new_ik)?;
         }
-        cases.push(native(with_draws(
+        cases.push(with_draws(
             valid_case(
                 id,
                 title,
@@ -1351,7 +1343,7 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
                 }),
             ),
             &draws,
-        )));
+        ));
     }
     let twice_share = [(share_b, &recipient_pub), (share_b, &changed_now)];
     let twice_recipient = [(share_a, &recipient_pub), (share_b, &recipient_pub)];
@@ -1421,14 +1413,14 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             Ok(_) => return Err(format!("{id} re-keyed").into()),
             Err(e) => e.code(),
         };
-        cases.push(native(invalid_case(
+        cases.push(invalid_case(
             id,
             title,
             "sharing.rekey",
             vec![],
             rekey_input(&f.item, &tag, own, &confirmed_set, remaining),
             code,
-        )));
+        ));
     }
 
     let file = VectorFile {

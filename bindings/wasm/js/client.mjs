@@ -258,6 +258,24 @@
 // and the BE and BS flags go into the sealed manifest only. The list of
 // passkeys is `vault.prf_methods(manifestRow)`: `[{ method_id, credential_id,
 // kek_generation, name, synced, bs }]`, where `synced` follows BE, never BS.
+//
+// Sharing (delivery 2): after an unlock, `vault.sharing_record_open(stored,
+// restoreEpoch)` opens the device's sharing record (`null` for none) and
+// `vault.sharing_record_seal()` gives it back sealed, to be stored after every
+// change. `vault.user_keys_action(keysSelf)` says whether to open the own keys
+// (`user_keys_open`) or make them (`user_keys_new`, then `user_keys_commit`
+// once the server took them); `user_keys_rotate` replaces them. The contact
+// book is `contacts_open(rev, blob)`, `contacts_list()`,
+// `contact_candidate(public, email)` and `contact_confirm(pending, nowMs)`;
+// every change of it (also `contact_remove`, `contacts_floor`,
+// `contacts_seal`) resolves `{ rev, blob }` and is kept aside until
+// `contacts_commit(rev)` or `contacts_rollback()`. The sharer calls
+// `share_seal(handle, recipient, shareId)`, `row_sign(handle, ikCommit)` after
+// an edit and `rekey_item(handle, remaining, afterRestore)` for a stop; the
+// recipient `share_open(grant, sharer)`, `open_shared_item(share, row,
+// deviceFloor)` and `share_close(share)`. An item shared with the account is
+// read and used (a passkey in it signs) but every write of it is
+// `shared_read_only`; its `item_view` has `shared` and `read_only`.
 
 import {
   FerretError,

@@ -365,7 +365,13 @@ impl Vault {
             };
 
             let inner = self.inner_mut()?;
-            // The open items count as stored whatever the caller listed.
+            // A shared item is never a target: neither its id nor its handle.
+            inner.check_own_id(&id)?;
+            if let Some(h) = attach_to {
+                inner.item(h)?.writable()?;
+            }
+            // The open items count as stored whatever the caller listed, the
+            // passkeys of shared items as well (`excludeCredentials`).
             existing.extend(inner.items.values().filter_map(|i| {
                 i.body.passkey.as_ref().map(|p| ExistingCredential {
                     rp_id: p.rp_id.clone(),
@@ -423,6 +429,9 @@ impl Vault {
                     item_id: id,
                     envelope: sealed.envelope,
                     body,
+                    rev: sealed.rev,
+                    tag: sealed.tag,
+                    shared: None,
                 },
                 attach_to: attach,
             });
@@ -509,7 +518,8 @@ impl Vault {
         })
     }
 
-    /// Signs in with the passkey in the open item `handle`, for a
+    /// Signs in with the passkey in the open item `handle` (also an item
+    /// another account shared with this one: signing writes nothing), for a
     /// `navigator.credentials.get` request. The RP ID of the request must be
     /// exactly the stored one. Match `allow` against the `cred_id` that
     /// `item_view` shows before asking the user.
@@ -559,6 +569,11 @@ impl Vault {
     /// * `caller` is `{ origin, top_origin_is_same }`.
     /// * `request` is the request of `passkey_get`: `{ challenge, rp_id,
     ///   allow, user_verification, prf }`.
+    ///
+    /// Passkeys in items another account shared with this one are candidates
+    /// as well; `item_view(handle).shared` is `true` for them, so the chooser
+    /// can mark them. (The list stays a list of handles, so a caller written
+    /// before sharing reads it as before.)
     ///
     /// An empty list is not an error. The errors do not depend on what the
     /// vault holds: `too_large`, `invalid_input`, `not_allowed` (a

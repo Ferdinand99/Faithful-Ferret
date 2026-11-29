@@ -242,7 +242,7 @@ function readRecord(bytes) {
   if (items?.k !== 'array') bad();
   const ids = new Set();
   for (const i of items.v) {
-    if (i.k !== 'bytes' || i.v.length !== 56) bad();
+    if (i.k !== 'bytes' || i.v.length !== 64) bad();
     const id = hex(i.v.subarray(0, 16));
     if (ids.has(id)) bad();
     ids.add(id);

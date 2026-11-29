@@ -10,8 +10,8 @@
 //! sealed blobs come from the core with recorded draws (regression pins);
 //! `tools/xcheck` opens them on its own.
 //!
-//! Every case is `native-only` until the WebAssembly binding has the sharing
-//! functions.
+//! Every case runs in the Rust runner, in the WebAssembly build and in
+//! `tools/xcheck`.
 
 use crate::groups::{generator, invalid_case, pattern, valid_case};
 use crate::{Error, render};
@@ -23,13 +23,11 @@ use ferret_core::sharing::{
 };
 use ferret_core::testing::keys::derived_keys;
 use ferret_core::testing::prim::{aead_seal, ed25519_public_key, ed25519_verify, hkdf_sha256};
-use ferret_core::testing::vector::{Case, FORMAT, Tag, VectorFile};
+use ferret_core::testing::vector::{Case, FORMAT, VectorFile};
 use ferret_core::testing::{ReplayRng, hex_encode};
 use ferret_core::{AccountId, ItemId, UnlockedVault, VaultContext, VaultId, VaultKey};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-
-const SKIP: &str = "the WebAssembly binding has no sharing functions yet";
 
 fn h(b: &[u8]) -> Value {
     Value::from(hex_encode(b))
@@ -49,12 +47,6 @@ fn t(tag: u8, value: &[u8]) -> Result<Vec<u8>, Error> {
 
 fn cat(parts: &[Vec<u8>]) -> Vec<u8> {
     parts.concat()
-}
-
-fn native(mut case: Case) -> Case {
-    case.tags = vec![Tag::NativeOnly];
-    case.skip_reason = Some(SKIP.into());
-    case
 }
 
 fn draws(case: &mut Case, draws: &[&[u8]]) {
@@ -219,7 +211,7 @@ fn user_keys_seal(
     }
     let mut input = ctx.input();
     input["key_generation"] = json!(generation.to_string());
-    let mut case = native(valid_case(
+    let mut case = valid_case(
         id,
         title,
         "sharing.user_keys.seal",
@@ -231,7 +223,7 @@ fn user_keys_seal(
             "self_sig": h(&sealed.public.self_sig),
             "keys_wrap": h(&sealed.keys_wrap),
         }),
-    ));
+    );
     draws(&mut case, &[&seed_s, &seed_x, &nonce]);
     case.intermediate = Some(json!({ "self_sig_message": h(&msg) }));
     cases.push(case);
@@ -288,7 +280,7 @@ fn open_case_pinned(
         ),
         Err(e) => invalid_case(id, title, "sharing.user_keys.open", vec![], input, e.code()),
     };
-    cases.push(native(case));
+    cases.push(case);
     Ok(())
 }
 
@@ -358,6 +350,7 @@ fn sample_record(own: &UserKeysPublic, contact: &UserKeysPublic) -> Result<Vec<u
     let mut it = item(1).as_bytes().to_vec();
     it.extend_from_slice(&9u64.to_be_bytes());
     it.extend_from_slice(&pattern(0xd0, 32));
+    it.extend_from_slice(&1_764_000_000u64.to_be_bytes());
     Ok(cbor::encode(&Cbor::Map(vec![
         ("schema".into(), Cbor::uint(1)),
         (
@@ -433,14 +426,14 @@ pub(crate) fn sharing_keys() -> Result<Vec<u8>, Error> {
         if core.k_contacts != k_contacts || core.k_record != k_record {
             return Err("vk_derive of the core differs from the design".into());
         }
-        cases.push(native(valid_case(
+        cases.push(valid_case(
             id,
             title,
             "sharing.vk_derive",
             vec![],
             ctx.input(),
             json!({ "k_contacts": h(&k_contacts), "k_record": h(&k_record) }),
-        )));
+        ));
     }
 
     // The user keys.
@@ -492,14 +485,14 @@ pub(crate) fn sharing_keys() -> Result<Vec<u8>, Error> {
     ] {
         let mut input = base.input();
         input["key_generation"] = json!(generation.to_string());
-        cases.push(native(invalid_case(
+        cases.push(invalid_case(
             id,
             title,
             "sharing.user_keys.seal",
             vec![],
             input,
             code,
-        )));
+        ));
     }
 
     for (id, title, m) in [
@@ -650,7 +643,7 @@ pub(crate) fn sharing_keys() -> Result<Vec<u8>, Error> {
                 e.code(),
             ),
         };
-        cases.push(native(case));
+        cases.push(case);
     };
     verify(
         "sharing_keys/user_keys_verify/valid/001",
@@ -723,14 +716,14 @@ pub(crate) fn sharing_keys() -> Result<Vec<u8>, Error> {
         if user_key_fingerprint(&p) != fp || sharing_code(&p) != code {
             return Err("the core's code differs from the design".into());
         }
-        Ok(native(valid_case(
+        Ok(valid_case(
             id,
             title,
             "sharing.code",
             vec![],
             json!({ "account_id": h(account), "sign_public": h(s), "seal_public": h(x) }),
             json!({ "fingerprint": h(&fp), "code": code }),
-        )))
+        ))
     };
     let p = &first.sealed.public;
     cases.push(code_case(
@@ -837,14 +830,14 @@ pub(crate) fn sharing_keys() -> Result<Vec<u8>, Error> {
         let mut input = base.input();
         input["rev"] = json!(rev.to_string());
         input["book"] = h(bytes);
-        let mut case = native(valid_case(
+        let mut case = valid_case(
             id,
             title,
             "sharing.contacts.seal",
             vec![],
             input,
             json!({ "blob": h(&blob) }),
-        ));
+        );
         draws(&mut case, &[&nonce]);
         cases.push(case);
         sealed_books.push((rev, blob, bytes.clone()));
@@ -857,14 +850,14 @@ pub(crate) fn sharing_keys() -> Result<Vec<u8>, Error> {
         if &back != bytes {
             return Err("the book does not round-trip".into());
         }
-        cases.push(native(valid_case(
+        cases.push(valid_case(
             &format!("sharing_keys/contacts_open/valid/{:03}", n + 1),
             "opens and writes the same CBOR back",
             "sharing.contacts.open",
             vec![],
             input,
             json!({ "book": h(&back) }),
-        )));
+        ));
     }
     let (rev, blob, _) = &sealed_books[1];
     let open_invalid = |id: &str,
@@ -881,14 +874,14 @@ pub(crate) fn sharing_keys() -> Result<Vec<u8>, Error> {
             Ok(_) => return Err(format!("{id} opened").into()),
             Err(e) => e.code(),
         };
-        cases.push(native(invalid_case(
+        cases.push(invalid_case(
             id,
             title,
             "sharing.contacts.open",
             vec![],
             input,
             code,
-        )));
+        ));
         Ok(())
     };
     open_invalid(
@@ -1028,14 +1021,14 @@ pub(crate) fn sharing_keys() -> Result<Vec<u8>, Error> {
         }
         let mut input = base.input();
         input["record"] = h(bytes);
-        let mut case = native(valid_case(
+        let mut case = valid_case(
             id,
             title,
             "sharing.record.seal",
             vec![],
             input,
             json!({ "blob": h(&blob) }),
-        ));
+        );
         draws(&mut case, &[&nonce]);
         cases.push(case);
         sealed_records.push((blob, bytes.clone()));
@@ -1047,14 +1040,14 @@ pub(crate) fn sharing_keys() -> Result<Vec<u8>, Error> {
         }
         let mut input = base.input();
         input["blob"] = h(blob);
-        cases.push(native(valid_case(
+        cases.push(valid_case(
             &format!("sharing_keys/record_open/valid/{:03}", n + 1),
             "opens and writes the same CBOR back",
             "sharing.record.open",
             vec![],
             input,
             json!({ "record": h(&back) }),
-        )));
+        ));
     }
     let (blob, _) = &sealed_records[1];
     for (id, title, ctx, blob) in [
@@ -1083,14 +1076,14 @@ pub(crate) fn sharing_keys() -> Result<Vec<u8>, Error> {
             Ok(_) => return Err(format!("{id} opened").into()),
             Err(e) => e.code(),
         };
-        cases.push(native(invalid_case(
+        cases.push(invalid_case(
             id,
             title,
             "sharing.record.open",
             vec![],
             input,
             code,
-        )));
+        ));
     }
 
     // Authentic records whose CBOR this version does not read.
@@ -1121,7 +1114,7 @@ pub(crate) fn sharing_keys() -> Result<Vec<u8>, Error> {
     })?;
     let short_item = edited(&|m| {
         if let Some((_, Cbor::Array(items))) = m.iter_mut().find(|(k, _)| k == "items") {
-            *items = vec![Cbor::Bytes(vec![0x11; 55])];
+            *items = vec![Cbor::Bytes(vec![0x11; 56])];
         }
     })?;
     let pin_twice = edited(&|m| {
@@ -1148,7 +1141,7 @@ pub(crate) fn sharing_keys() -> Result<Vec<u8>, Error> {
         ),
         (
             "sharing_keys/record_open/invalid/short_item",
-            "an items entry of 55 bytes",
+            "an items entry of 56 bytes (without its restore epoch)",
             record_raw(&short_item, 0x0d)?,
         ),
         (
@@ -1183,14 +1176,14 @@ pub(crate) fn sharing_keys() -> Result<Vec<u8>, Error> {
             Ok(_) => return Err(format!("{id} opened").into()),
             Err(e) => e.code(),
         };
-        cases.push(native(invalid_case(
+        cases.push(invalid_case(
             id,
             title,
             "sharing.record.open",
             vec![],
             input,
             code,
-        )));
+        ));
     }
 
     let file = VectorFile {
