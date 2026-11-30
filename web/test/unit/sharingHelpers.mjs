@@ -603,6 +603,17 @@ export function fakeSharingClient({ accountId }) {
   return {
     vault,
     state,
+    /** A lock, as the binding's: the record, the keys, the book, the opened shares and every handle go. */
+    lock() {
+      record = null;
+      keys = null;
+      waitingKeys = null;
+      book = null;
+      pendingBook = null;
+      candidates.clear();
+      opened.clear();
+      handles.clear();
+    },
     /** The open handles (own and shared), for the leak checks. */
     handles,
     opened,

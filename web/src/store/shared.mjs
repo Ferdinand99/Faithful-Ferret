@@ -6,12 +6,14 @@
 //
 //   a share     `{ grant, row }`: the grant as the inbox gave it and the last good row of the item, both as
 //               the wire has them (ciphertext, signatures and public keys); never an item key or plaintext
-//   "_meta"     `{ contactsRevMax, restoreEpoch, rekeyEpoch, book?, floors? }`: the highest revision of the
+//   "_meta"     `{ contactsRevMax, restoreEpoch, rekeyEpoch, book?, floors?, ownKeys? }`: the highest revision of the
 //               contact book this device opened (shown, not enforced: the binding's record holds the floor that
 //               refuses a lower book), the restore epoch the feed last worked in, the restore epoch
 //               whose re-keys of the sharer's items are done (spec § 4.5), the book itself as the server
 //               gave it (sealed under K_contacts, so the feed opens offline), and the floors the book could
-//               not take (`"<sharer_id>.<item_id>"` to a revision)
+//               not take (`"<sharer_id>.<item_id>"` to a revision), and the own user keys as the server last showed
+//               them (`GET /api/sharing/keys/self`: public keys, a signature and the seeds sealed under VK), so the
+//               keys open offline after an unlock and the cached shares with them
 //   "_record"   `{ sealed }`: the device's sharing record, sealed under K_record (spec § 4.5). It survives a
 //               lock and a sign-out; only "Forget this server" or cleared site data removes it
 //
@@ -36,6 +38,8 @@ export const RECORD_KEY = "_record";
  * @property {number} rekeyEpoch the restore epoch whose re-keys of the shared items are done
  * @property {{ rev: number, blob: Uint8Array } | null} [book] the book as the server last gave it (sealed)
  * @property {Record<string, number>} [floors] floors the book could not take, by `"<sharer_id>.<item_id>"`
+ * @property {Record<string, any> | null} [ownKeys] the own user keys as the server last showed them (wire form, the seeds
+ *   sealed under VK), or null
  *
  * @typedef {object} SharedRecord a share as this device keeps it
  * @property {string} shareId
@@ -123,6 +127,8 @@ export const shared = Object.freeze({
       rekeyEpoch: Number.isSafeInteger(found.rekeyEpoch) ? found.rekeyEpoch : 0,
       book: found.book ?? null,
       floors: found.floors ?? {},
+      // Only on a record that has them (the field is left out otherwise, as in the records written before it).
+      ...(found.ownKeys ? { ownKeys: found.ownKeys } : {}),
     };
   },
 
@@ -133,7 +139,7 @@ export const shared = Object.freeze({
       await req(t.put({
         serverUrl, accountId, shareId: META_KEY,
         contactsRevMax: meta.contactsRevMax, restoreEpoch: meta.restoreEpoch, rekeyEpoch: meta.rekeyEpoch ?? 0,
-        book: meta.book ?? null, floors: meta.floors ?? {},
+        book: meta.book ?? null, floors: meta.floors ?? {}, ...(meta.ownKeys ? { ownKeys: meta.ownKeys } : {}),
       }));
     });
   },

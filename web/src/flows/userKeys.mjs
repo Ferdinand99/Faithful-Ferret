@@ -17,8 +17,18 @@
 // The device's sharing record holds the pin: it must be open (`sharing_record_open`) before, and `record.save()`
 // stores it sealed after every change. Nothing here is a secret: the upload holds public keys, a signature and
 // the seeds sealed under VK; the proof and the nonce are public.
+//
+// The keys the server showed last are kept on the device (the meta record of the store `shared`, when the env has
+// `store` and `scope`), so that after an unlock without a network the keys open from that copy, and the shares the
+// device keeps open with them. A copy is only ever opened (the pin checks it as it checks the server's answer);
+// nothing is made or rotated from it.
+//
+// `openUserKeys` is the read-only path (the browser extension, which makes no keys yet): it opens the keys the
+// server holds (or the kept copy offline) and makes nothing; an account without keys this device may open is
+// `no_sharing_keys`.
 import { ApiError } from "../api.mjs";
 import { b64u } from "../b64.mjs";
+import { shared } from "../store/shared.mjs";
 import { encodeWireBytes, NONCE_LEN, PROOF_LEN } from "../wire.mjs";
 
 /** The path of the own keys. */
@@ -29,8 +39,12 @@ export const USER_KEYS_OP = "user-keys.put";
 
 /**
  * What a flow of sharing is given: the API client (session-bound in the web vault, the device's tokens in the
- * extension) and the crypto client. `record.save()` stores the device's sharing record after a change.
- * @typedef {{ api: any, client: any, record?: { save(): Promise<void> } }} SharingEnv
+ * extension) and the crypto client. `record.save()` stores the device's sharing record after a change; `store` and `scope`
+ * (the store service and the account), when given, keep the keys the server showed on the device.
+ * @typedef {{
+ *   api: any, client: any, record?: { save(): Promise<void> },
+ *   store?: { open(): Promise<any> }, scope?: import("../store/shared.mjs").SharedScope,
+ * }} SharingEnv
  */
 
 /** The bytes of the own keys as the binding takes them, from the wire. @param {Record<string, any>} wire */
@@ -73,6 +87,41 @@ export async function readUserKeys({ api }) {
 }
 
 /**
+ * Keeps the keys the server showed on the device (the meta record of the store `shared`), when the env has a store.
+ * @param {{ store?: { open(): Promise<any> }, scope?: import("../store/shared.mjs").SharedScope }} env
+ * @param {Record<string, any>} wire
+ */
+async function keepKeys(env, wire) {
+  if (!env.store || !env.scope) return;
+  const db = await env.store.open();
+  const meta = await shared.meta(db, env.scope);
+  const kept = meta.ownKeys;
+  if (kept && ["key_generation", "sign_public", "seal_public", "self_sig", "keys_wrap", "vk_epoch"].every((k) => kept[k] === wire[k])) return;
+  await shared.setMeta(db, env.scope, { ...meta, ownKeys: { ...wire } });
+}
+
+/**
+ * The own keys as the server shows them (kept on the device), or the copy the device kept when the server cannot be
+ * reached (`offline`). Null for `404`.
+ * @param {{ api: any, store?: { open(): Promise<any> }, scope?: import("../store/shared.mjs").SharedScope }} env
+ * @returns {Promise<{ shown: Record<string, any> | null, offline: boolean }>}
+ */
+async function shownKeys(env) {
+  try {
+    const shown = await readUserKeys(env);
+    // The copy is a convenience for an offline unlock: a store that cannot keep it does not stop the keys from opening.
+    if (shown !== null) await keepKeys(env, shown).catch(() => {});
+    return { shown, offline: false };
+  } catch (error) {
+    if (!(error instanceof ApiError) || error.status !== 0 || !env.store || !env.scope) throw error;
+    const scope = env.scope;
+    const kept = await env.store.open().then((db) => shared.meta(db, scope)).then((meta) => meta.ownKeys ?? null, () => null);
+    if (kept === null) throw error;
+    return { shown: kept, offline: true };
+  }
+}
+
+/**
  * Uploads keys the binding made, with the `sk_a` proof `user-keys.put` over the exact bytes.
  * @param {{ api: any, client: any }} env
  * @param {Record<string, any>} up
@@ -104,10 +153,12 @@ async function upload(env, up) {
     if (winner === null) throw error; // the server took none and says another did: say so, make nothing more
     const opened = await client.vault.user_keys_open(ownKeysOf(winner));
     await env.record?.save();
+    await keepKeys(env, winner).catch(() => {});
     return { code: opened.code };
   }
   const committed = await client.vault.user_keys_commit();
   await env.record?.save();
+  await keepKeys(env, uploadWire(up)).catch(() => {});
   return { code: committed.code };
 }
 
@@ -120,7 +171,7 @@ async function upload(env, up) {
  */
 export async function ensureUserKeys(env) {
   const { client } = env;
-  const shown = await readUserKeys(env);
+  const { shown, offline } = await shownKeys(env);
   const own = shown === null ? null : ownKeysOf(shown);
   const { action } = await client.vault.user_keys_action(own);
   if (action === "open") {
@@ -128,7 +179,28 @@ export async function ensureUserKeys(env) {
     await env.record?.save();
     return { code: opened.code };
   }
+  // Nothing is made from a kept copy: that waits for the server.
+  if (offline) throw new ApiError(0, "network");
   return upload(env, await client.vault.user_keys_new(own));
+}
+
+/**
+ * Opens the user keys the server holds (or, without a network, the copy this device kept), and makes nothing: the
+ * read-only path of a client that does not make keys. Answers the own sharing code. Rejects with `no_sharing_keys`
+ * when the account has no keys this device may open (none yet, or the device's pin asks for new ones after an
+ * accepted restore), and with the binding's `user_keys_older` when the pin refuses what the server shows.
+ * @param {SharingEnv} env
+ * @returns {Promise<{ code: string }>}
+ */
+export async function openUserKeys(env) {
+  const { client } = env;
+  const { shown } = await shownKeys(env);
+  const own = shown === null ? null : ownKeysOf(shown);
+  const { action } = await client.vault.user_keys_action(own);
+  if (action !== "open") throw Object.assign(new Error("no_sharing_keys"), { code: "no_sharing_keys" });
+  const opened = await client.vault.user_keys_open(own);
+  await env.record?.save();
+  return { code: opened.code };
 }
 
 /**

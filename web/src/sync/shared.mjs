@@ -18,7 +18,9 @@
 //      into the book (or, when the book is full, into the device's own meta record)
 //
 // The store holds per share the grant and the last good row as the wire has them (ciphertext), never an item
-// key or plaintext, so a share opens offline from it. `stop()` closes every shared handle and empties the
+// key or plaintext, so a share opens offline from it. A grant needs the own user keys to open: until they are open
+// (`user_keys_missing`, which is the case right after an unlock) a kept share waits in memory with its row, stays in
+// the store and is not listed; `reopen()` opens the waiting ones once the keys are open, without the network. `stop()` closes every shared handle and empties the
 // index; the binding's `lock()` wipes the item keys with the vault.
 import { ApiError } from "../api.mjs";
 import { b64u, hex16 } from "../b64.mjs";
@@ -50,7 +52,7 @@ const GRANT_STATES = Object.freeze({
  * @property {number | null} share the binding's opened share, or null
  * @property {Record<string, any> | null} row the last good row (wire form)
  * @property {any} view the view of the last good row (no secret), for the list
- * @property {"open" | "unverified" | "key_changed" | "key_older" | "refused"} state
+ * @property {"open" | "keys" | "unverified" | "key_changed" | "key_older" | "refused"} state `keys`: the own user keys are not open yet
  * @property {string | null} code why the grant was refused
  * @property {string | null} rowCode why the newest row was refused (the last good one is shown)
  * @property {number} bookRev the book revision the share was opened under
@@ -264,6 +266,13 @@ export function createSharedFeed({ api, client, store, scope, now = Date.now, ti
     } catch (error) {
       if (isFatal(error)) throw error;
       const code = codeOf(error);
+      if (code === "user_keys_missing") {
+        // The own keys are not open yet: the share waits for them, kept as it is (in the store, and its row here).
+        entry.state = "keys";
+        entry.code = code;
+        entry.view = null;
+        return false;
+      }
       entry.state = /** @type {Entry["state"]} */ (GRANT_STATES[/** @type {keyof typeof GRANT_STATES} */ (code)] ?? "refused");
       entry.code = code;
       entry.view = null;
@@ -338,14 +347,25 @@ export function createSharedFeed({ api, client, store, scope, now = Date.now, ti
       /** @type {Entry} */
       const entry = { grant: kept.grant, share: null, row: null, view: null, state: "refused", code: null, rowCode: null, bookRev };
       entries.set(kept.shareId, entry);
-      if (!(await openGrant(entry)) || kept.row === null) continue;
-      try {
-        entry.view = await viewOf(entry, kept.row);
-        entry.row = kept.row;
-      } catch (error) {
-        if (isFatal(error)) throw error;
-        entry.rowCode = codeOf(error);
+      if (!(await openGrant(entry))) {
+        // Waiting for the own keys: the kept row is opened by `reopen()` once they are.
+        if (entry.state === "keys") entry.row = kept.row;
+        continue;
       }
+      if (kept.row === null) continue;
+      await openKept(entry, kept.row);
+    }
+  }
+
+  /** Opens a kept row of an entry whose grant is open. @param {Entry} entry @param {Record<string, any>} row */
+  async function openKept(entry, row) {
+    try {
+      entry.view = await viewOf(entry, row);
+      entry.row = row;
+    } catch (error) {
+      if (isFatal(error)) throw error;
+      entry.row = null;
+      entry.rowCode = codeOf(error);
     }
   }
 
@@ -491,6 +511,30 @@ export function createSharedFeed({ api, client, store, scope, now = Date.now, ti
       listeners.clear();
     },
 
+    /**
+     * Opens the shares that wait for the own user keys (after an unlock, once the keys are open), from what the
+     * store kept: no network. A share whose grant still does not open stays out of the list as before.
+     */
+    async reopen() {
+      if (!running) return;
+      const mine = generation;
+      let any = false;
+      for (const entry of [...entries.values()]) {
+        if (stale(mine)) return;
+        if (entry.state !== "keys") continue;
+        const row = entry.row;
+        entry.row = null;
+        if (!(await openGrant(entry))) {
+          if (entry.state === "keys") entry.row = row;
+          else any = true;
+          continue;
+        }
+        any = true;
+        if (row !== null) await openKept(entry, row);
+      }
+      if (any && !stale(mine)) changed();
+    },
+
     /** A round with the server now; a round asked for while one runs follows it once. */
     refresh() {
       if (!running) return Promise.resolve();
@@ -592,6 +636,8 @@ export function createSharedFeed({ api, client, store, scope, now = Date.now, ti
       const waiting = [];
       const refused = [];
       for (const [id, entry] of entries) {
+        // A share that waits for the device's own keys waits for nothing of the user's: the page says the keys wait.
+        if (entry.state === "keys") continue;
         if (entry.state !== "open") waiting.push({ shareId: id, sharerId: entry.grant.sharer_id, sharerEmail: entry.grant.sharer_email, state: entry.state, code: entry.code });
         else if (entry.rowCode !== null) refused.push({ shareId: id, code: entry.rowCode });
       }

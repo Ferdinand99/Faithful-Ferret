@@ -258,6 +258,8 @@ export default {
         announceSharing();
         if (one.keys.code !== null) {
           one.keysWait = KEYS_FIRST_MS;
+          // The shares the device kept open now (also without a network: the keys may come from the kept copy).
+          await one.feed.reopen().catch(() => {});
           await maintain(one);
           if (sharing === one && typeof one.engine.retryHeld === "function") await one.engine.retryHeld().catch(() => {});
           return;

@@ -7,6 +7,7 @@ import { test } from "node:test";
 import { b64u, hex16 } from "../../src/b64.mjs";
 import { confirmContact, lookupContact, removeContact } from "../../src/flows/contacts.mjs";
 import { shareItem, stopSharing } from "../../src/flows/share.mjs";
+import { ensureUserKeys, openUserKeys } from "../../src/flows/userKeys.mjs";
 import { cache } from "../../src/store/cache.mjs";
 import { forgetServer } from "../../src/store/forget.mjs";
 import { STORES } from "../../src/store/idb.mjs";
@@ -274,6 +275,39 @@ test("offline_the_cached_shares_open", async () => {
   await again.refresh();
   assert.equal(again.health().offline, true);
   assert.equal(again.list().length, 1, "an offline round keeps what is cached");
+  const opened = await again.open(shareId);
+  assert.equal(opened.view.name, "Netflix");
+  await opened.close();
+  again.stop();
+});
+
+test("after_an_unlock_without_a_network_the_kept_shares_wait_for_the_own_keys_and_open_with_the_kept_copy", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const shareId = await w.share(item);
+  const client = w.clients[w.bea];
+  const env = () => ({ api: sharingApi(w.server, w.bea), client, store: w.store, scope: w.scope, record: { save: async () => {} } });
+  const feed = w.makeFeed();
+  await feed.start();
+  // Online, the keys the server shows are kept on the device.
+  const { code } = await ensureUserKeys(env());
+  await feed.refresh();
+  assert.deepEqual(feed.list().map((i) => i.id), [shareId]);
+  assert.equal((await shared.meta(await w.store.open(), w.scope)).ownKeys?.sign_public, w.server.account(w.bea).keys.sign_public);
+  feed.stop();
+
+  // A lock wipes the keys with the vault; the next unlock has no network.
+  client.lock();
+  w.server.offline = true;
+  const again = w.makeFeed();
+  await again.start();
+  assert.deepEqual(again.list(), [], "a grant does not open without the own keys");
+  assert.deepEqual((await shared.list(await w.store.open(), w.scope)).map((r) => r.shareId), [shareId], "the kept share stays in the store");
+  assert.deepEqual(again.health().waiting, [], "it waits for the device's keys, not for the user");
+  assert.deepEqual(await openUserKeys(env()), { code }, "the kept copy opens offline");
+  await again.reopen();
+  assert.deepEqual(again.list().map((i) => [i.id, i.name]), [[shareId, "Netflix"]]);
   const opened = await again.open(shareId);
   assert.equal(opened.view.name, "Netflix");
   await opened.close();

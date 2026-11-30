@@ -4,8 +4,10 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError, createApi } from "../../src/api.mjs";
-import { ensureUserKeys, readUserKeys, rotateUserKeys } from "../../src/flows/userKeys.mjs";
-import { fakeSharingClient, SharingServer, sharingApi } from "./sharingHelpers.mjs";
+import { ensureUserKeys, openUserKeys, readUserKeys, rotateUserKeys } from "../../src/flows/userKeys.mjs";
+import { shared } from "../../src/store/shared.mjs";
+import { freshStore } from "./idbHelpers.mjs";
+import { fakeSharingClient, SERVER, SharingServer, sharingApi, storeService } from "./sharingHelpers.mjs";
 
 /** One account, and a device (a tab) of it with its record open. */
 function device(server, accountId, stored = null, epoch = 0) {
@@ -93,4 +95,36 @@ test("the_upload_takes_an_empty_201_and_refuses_another_body", async () => {
   await assert.rejects(api.sendSigned("PUT", "/api/sharing/keys/self", new Uint8Array([1]), { nonce, proof }), (e) => e instanceof ApiError && e.code === "bad_response");
   answers.push(new Response("<html>", { status: 200, headers: { "content-type": "text/html" } }));
   await assert.rejects(api.put("/api/sharing/row-sig", "{}", { empty: true }), (e) => e instanceof ApiError && e.code === "bad_response");
+});
+
+test("the_keys_open_offline_from_the_copy_the_device_kept_and_nothing_is_made_from_it", async () => {
+  const server = new SharingServer();
+  const ada = server.addAccount("ada@example.test");
+  const store = storeService(await freshStore());
+  const scope = { serverUrl: SERVER, accountId: ada };
+  const one = { ...device(server, ada), store, scope };
+  const { code } = await ensureUserKeys(one);
+  const kept = (await shared.meta(await store.open(), scope)).ownKeys;
+  assert.equal(kept?.sign_public, server.account(ada).keys.sign_public, "the keys the device made are kept");
+  // The next unlock without a network: the kept copy opens, on both paths, and nothing goes up.
+  server.offline = true;
+  const sealed = one.client.vault.sharing_record_seal();
+  assert.deepEqual(await ensureUserKeys({ ...device(server, ada, sealed), store, scope }), { code });
+  assert.deepEqual(await openUserKeys({ ...device(server, ada, sealed), store, scope }), { code });
+  assert.equal(puts(server), 1);
+  // Without a kept copy an offline unlock opens nothing.
+  const bare = { ...device(server, ada, sealed), store: storeService(await freshStore()), scope };
+  await assert.rejects(openUserKeys(bare), (e) => e instanceof ApiError && e.status === 0);
+});
+
+test("the_read_only_path_makes_no_keys", async () => {
+  const server = new SharingServer();
+  const ada = server.addAccount("ada@example.test");
+  // No keys on the server, and none pinned: the extension's path refuses and uploads nothing.
+  await assert.rejects(openUserKeys(device(server, ada)), (e) => e.code === "no_sharing_keys");
+  assert.equal(puts(server), 0);
+  // Keys made elsewhere open on it.
+  const { code } = await ensureUserKeys(device(server, ada));
+  assert.deepEqual(await openUserKeys(device(server, ada)), { code });
+  assert.equal(puts(server), 1);
 });
