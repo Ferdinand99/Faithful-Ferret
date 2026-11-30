@@ -47,7 +47,7 @@ export class ShareError extends Error {
 
 /**
  * @typedef {{ pending(itemId: string): boolean, open(itemId: string): Promise<{ handle: number, view?: any, close(): Promise<void> }>, syncNow(): unknown }} Guard
- * @typedef {{ api: any, client: any, guard?: Guard, record?: { save(): Promise<void> } }} ShareEnv
+ * @typedef {{ api: any, client: any, guard?: Guard, record?: { save(): Promise<void>, reload?: () => Promise<void> } }} ShareEnv
  */
 
 /** 16 random bytes as hex: a share id, an idempotency key. */
@@ -145,12 +145,14 @@ export async function shareItem(env, handle, itemId, recipient) {
   }
   const shareId = randomHex();
   const made = await client.vault.share_seal(handle, publicOf(recipient.accountId, recipient.keys), hex16.decode(shareId));
-  // The device's sharing record must still fit its sealed form (about 900 items): a share it cannot keep is not made.
+  // The device's sharing record must still fit its sealed form (about 900 items): a share it cannot keep is not made, and
+  // the record goes back to what was stored before the seal noted the item.
   try {
     await client.vault.sharing_record_seal();
   } catch (error) {
-    if (codeOf(error) === "too_large") throw new ShareError("record_full");
-    throw error;
+    if (codeOf(error) !== "too_large") throw error;
+    await env.record?.reload?.();
+    throw new ShareError("record_full");
   }
   const body = {
     share_id: shareId, item_id: hex16.encode(made.item_id), recipient_id: hex16.encode(made.recipient_id),
@@ -261,9 +263,17 @@ export async function afterRestoreDone({ store, scope }, epoch) {
  * What a client of the sharer does with the outgoing list at each sync (see the top of this file). `own` lists the
  * user's live items (the engine's `list`). `afterRestore` names the items to re-key once after an accepted
  * restore; `rekeyAll` re-keys every shared item (after a rotation of the user keys). Answers what it did; an item
- * with a change waiting is left for a later round (`skipped`).
+ * with a change waiting is left for a later round (`skipped`). `ended` names the shares a re-key ended because their
+ * recipient can no longer be sealed to (name them on the Sharing page), and `items` every item the outgoing list names
+ * (shared now or before: the engine writes a kept version of those under a fresh item key).
+ *
+ * A newer row is signed when it is under the item key of the last signature and the item has shares. It is re-keyed
+ * when it is under another key the binding refuses to sign, when a share of the item is paused, or when it has no
+ * share any more (it may be an older client's resurrection under the key from before). A newer row under a fresh key
+ * of this device (a "Keep mine" or a restore from the trash of the engine) is re-keyed when the item has active
+ * shares, so they get the new key, and signed when it has none.
  * @param {ShareEnv & { own: { list(): Array<{ id: string, rev: number }> }, afterRestore?: string[], rekeyAll?: boolean }} env
- * @returns {Promise<{ signed: string[], rekeyed: string[], skipped: string[] }>}
+ * @returns {Promise<{ signed: string[], rekeyed: string[], skipped: string[], ended: string[], items: string[] }>}
  */
 export async function maintainShares(env) {
   const { api, client, own } = env;
@@ -274,7 +284,11 @@ export async function maintainShares(env) {
   /** @type {Map<string, any>} */
   const items = new Map(out.items.map((/** @type {any} */ i) => [i.item_id, i]));
   for (const id of restoreSet) if (!items.has(id)) items.set(id, null); // shared before the backup, and the set lost the share
-  const done = { signed: /** @type {string[]} */ ([]), rekeyed: /** @type {string[]} */ ([]), skipped: /** @type {string[]} */ ([]) };
+  /** @type {{ signed: string[], rekeyed: string[], skipped: string[], ended: string[], items: string[] }} */
+  const done = {
+    signed: [], rekeyed: [], skipped: [], ended: [],
+    items: [...new Set([...out.items.map((/** @type {any} */ i) => i.item_id), ...out.shares.map((/** @type {any} */ s) => s.item_id)])],
+  };
   for (const [id, item] of items) {
     const rev = live.get(id);
     if (rev === undefined) continue; // deleted, or not this vault's: a tombstone is never re-keyed
@@ -282,8 +296,8 @@ export async function maintainShares(env) {
     const paused = shares.some((/** @type {any} */ s) => s.paused);
     const signedRev = item?.signed_rev ?? 0;
     const afterRestore = restoreSet.has(id);
-    const rekey = env.rekeyAll === true || afterRestore || item === null || item.rekey_due === true
-      || (rev > signedRev && (paused || shares.length === 0));
+    const active = shares.filter((/** @type {any} */ s) => !s.paused);
+    let rekey = env.rekeyAll === true || afterRestore || item === null || item.rekey_due === true || (rev > signedRev && paused);
     if (!rekey && rev <= signedRev) continue;
     if (guard.pending(id)) {
       done.skipped.push(id);
@@ -294,10 +308,16 @@ export async function maintainShares(env) {
       if (!rekey) {
         try {
           const sig = await client.vault.row_sign(opened.handle, b64u.decode(item.ik_commit));
-          const body = { item_id: id, rev: sig.rev, ik_commit: b64u.encode(sig.ik_commit), row_sig: b64u.encode(sig.row_sig) };
-          await api.put(ROW_SIG_PATH, encodeWire("row_sig_req", body), { empty: true });
-          done.signed.push(id);
-          continue;
+          const fresh = b64u.encode(sig.ik_commit) !== item.ik_commit;
+          // Under the last signature's key with no share left (perhaps an older client's resurrection), or under a fresh key
+          // the active shares do not have yet: re-key. Otherwise sign.
+          rekey = fresh ? active.length > 0 : shares.length === 0;
+          if (!rekey) {
+            const body = { item_id: id, rev: sig.rev, ik_commit: b64u.encode(sig.ik_commit), row_sig: b64u.encode(sig.row_sig) };
+            await api.put(ROW_SIG_PATH, encodeWire("row_sig_req", body), { empty: true });
+            done.signed.push(id);
+            continue;
+          }
         } catch (error) {
           if (error instanceof ApiError && (error.status === 409 || error.status === 404)) continue; // the row moved on, or the shares ended: the next round sees it
           if (codeOf(error) !== "shared_row_invalid") throw error;
@@ -305,7 +325,7 @@ export async function maintainShares(env) {
         }
       }
       try {
-        await rekeyOpen(env, opened.handle, id, out, [], afterRestore);
+        done.ended.push(...(await rekeyOpen(env, opened.handle, id, out, [], afterRestore)));
         done.rekeyed.push(id);
       } catch (error) {
         if (error instanceof ApiError && error.status === 409) {

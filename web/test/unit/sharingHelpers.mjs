@@ -76,9 +76,8 @@ export class SharingServer {
     this.seq = 1;
   }
 
-  /** @param {string} email @returns {string} the account id */
-  addAccount(email) {
-    const id = newId();
+  /** @param {string} email @param {string} [id] @returns {string} the account id */
+  addAccount(email, id = newId()) {
     this.accounts.set(id, { email, vaultId: newId(), keys: null, keysWrap: null, book: { rev: 0 }, items: new Map() });
     return id;
   }

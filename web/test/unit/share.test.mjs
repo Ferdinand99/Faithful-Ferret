@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "../../src/api.mjs";
-import { hex16 } from "../../src/b64.mjs";
+import { b64u, hex16 } from "../../src/b64.mjs";
 import { confirmContact, lookupContact } from "../../src/flows/contacts.mjs";
 import { maintainShares, outgoingShares, resumeShare, shareItem, stopSharing } from "../../src/flows/share.mjs";
 import { freshStore } from "./idbHelpers.mjs";
@@ -13,6 +13,8 @@ import { fakeOwn, keysOf, SERVER, sharingApi, storeService, twoAccounts } from "
 
 const LOGIN = { item_type: "login", name: "Netflix" };
 const newItem = () => hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+/** What a round of the sharer's side did. */
+const acts = ({ signed, rekeyed, skipped }) => ({ signed, rekeyed, skipped });
 
 /** Ada shares; Bea and Cid receive (Ada confirmed both). */
 async function world() {
@@ -93,21 +95,21 @@ test("the_sharers_client_signs_a_newer_row_and_re_keys_one_under_another_item_ke
   // An edit keeps the item key: the client signs the new row.
   w.write(item, { ...LOGIN, name: "Netflix (edited)" });
   let done = await maintainShares({ ...w.env, own: w.sharer.own });
-  assert.deepEqual(done, { signed: [item], rekeyed: [], skipped: [] });
+  assert.deepEqual(acts(done), { signed: [item], rekeyed: [], skipped: [] });
   assert.equal(w.server.sigs.get(`${w.ada}.${item}`).rev, 2);
   // Nothing to do when the newest row is signed.
   done = await maintainShares({ ...w.env, own: w.sharer.own });
-  assert.deepEqual(done, { signed: [], rekeyed: [], skipped: [] });
+  assert.deepEqual(acts(done), { signed: [], rekeyed: [], skipped: [] });
   // An older client's "Keep mine" wrote a version under an item key from before a stop: never signed, re-keyed.
   w.server.writeRow(w.ada, item, w.clients[w.ada].writeUnderOldKey(item));
   done = await maintainShares({ ...w.env, own: w.sharer.own });
-  assert.deepEqual(done, { signed: [], rekeyed: [item], skipped: [] });
+  assert.deepEqual(acts(done), { signed: [], rekeyed: [item], skipped: [] });
   assert.equal(w.server.sigs.get(`${w.ada}.${item}`).rev, 4);
   // The server marks an item `rekey_due` (a recipient's account was deleted): re-keyed, unless a change waits.
   w.server.rekeyDue.add(`${w.ada}.${item}`);
   w.sharer.pending.add(item);
   done = await maintainShares({ ...w.env, own: w.sharer.own });
-  assert.deepEqual(done, { signed: [], rekeyed: [], skipped: [item] });
+  assert.deepEqual(acts(done), { signed: [], rekeyed: [], skipped: [item] });
   w.sharer.pending.delete(item);
   done = await maintainShares({ ...w.env, own: w.sharer.own });
   assert.deepEqual(done.rekeyed, [item]);
@@ -115,7 +117,7 @@ test("the_sharers_client_signs_a_newer_row_and_re_keys_one_under_another_item_ke
   // A deleted item is never re-keyed.
   w.server.rekeyDue.add(`${w.ada}.${item}`);
   done = await maintainShares({ ...w.env, own: { list: () => [] } });
-  assert.deepEqual(done, { signed: [], rekeyed: [], skipped: [] });
+  assert.deepEqual(acts(done), { signed: [], rekeyed: [], skipped: [] });
 });
 
 test("after_a_restore_writes_resumes_and_new_shares_re_key_first", async () => {
@@ -157,4 +159,59 @@ test("a_full_sharing_record_refuses_a_new_share_and_sends_nothing", async () => 
   w.clients[w.ada].state.recordTooLarge = true;
   await assert.rejects(w.share(item, w.bea), (e) => e.code === "record_full");
   assert.equal(w.requests("POST", "/api/sharing/shares"), 0);
+});
+
+test("a_row_under_a_fresh_key_of_this_device_is_resealed_to_the_active_shares_and_signed_without_them", async () => {
+  const w = await world();
+  const item = newItem();
+  w.write(item);
+  const toBea = await w.share(item, w.bea);
+  const seal = w.server.shares.get(toBea).ik_seal;
+  // The engine wrote a kept version under a fresh item key (an ordinary write): the recipient's grant has the old key.
+  const writeFresh = () => {
+    const handle = w.clients[w.ada].openOwn(item);
+    const made = w.clients[w.ada].vault.rekey_item(handle, [], false);
+    w.clients[w.ada].vault.close_item(handle);
+    w.server.writeRow(w.ada, item, { rev: made.item.rev, blob: b64u.encode(made.item.envelope), tag: b64u.encode(made.item.tag) });
+  };
+  writeFresh();
+  let done = await maintainShares({ ...w.env, own: w.sharer.own });
+  assert.deepEqual(acts(done), { signed: [], rekeyed: [item], skipped: [] }, "re-keyed, so the share gets the key");
+  assert.notEqual(w.server.shares.get(toBea).ik_seal, seal);
+  assert.deepEqual(done.items, [item]);
+  // With no share left, a fresh row is only signed.
+  await stopSharing(w.env, item, [toBea]);
+  writeFresh();
+  done = await maintainShares({ ...w.env, own: w.sharer.own });
+  assert.deepEqual(acts(done), { signed: [item], rekeyed: [], skipped: [] });
+  done = await maintainShares({ ...w.env, own: w.sharer.own });
+  assert.deepEqual(acts(done), { signed: [], rekeyed: [], skipped: [] }, "and then left alone");
+});
+
+test("a_background_re_key_names_the_shares_it_ended", async () => {
+  const w = await world();
+  const item = newItem();
+  w.write(item);
+  await w.share(item, w.bea);
+  const toCid = await w.share(item, w.cid);
+  w.server.account(w.cid).keys = keysOf(w.cid, 2);
+  w.server.rekeyDue.add(`${w.ada}.${item}`);
+  const done = await maintainShares({ ...w.env, own: w.sharer.own });
+  assert.deepEqual(done.rekeyed, [item]);
+  assert.deepEqual(done.ended, [toCid], "her key changed: the share ended, and the page can say so");
+  assert.equal(w.server.shares.has(toCid), false);
+});
+
+test("a_record_that_is_full_goes_back_to_what_was_stored", async () => {
+  const w = await world();
+  const item = newItem();
+  w.write(item);
+  const stored = w.clients[w.ada].vault.sharing_record_seal();
+  const env = { ...w.env, record: { save: async () => {}, reload: async () => void w.clients[w.ada].vault.sharing_record_open(stored, 0) } };
+  w.clients[w.ada].state.recordTooLarge = true;
+  const handle = w.clients[w.ada].openOwn(item);
+  await assert.rejects(shareItem(env, handle, item, { accountId: w.bea, keys: w.server.account(w.bea).keys }), (e) => e.code === "record_full");
+  assert.equal(w.clients[w.ada].record().items[item], undefined, "the item the seal noted is gone again");
+  w.clients[w.ada].state.recordTooLarge = false;
+  assert.ok(w.clients[w.ada].vault.sharing_record_seal().length > 0, "the record seals again");
 });

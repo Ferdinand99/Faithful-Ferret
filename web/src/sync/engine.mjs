@@ -128,6 +128,15 @@ export { SyncError };
  * @property {boolean} readOnly
  * @property {string[]} folders the folder labels of the item, as the core shows them (in the order stored; [] for none)
  *
+ * @typedef {object} FreshKey the seam to sharing for the writes that bring a version back (spec Fase 1 § 4.4 "Re-key").
+ *   "Keep mine" (in a conflict, over a damaged row or a quarantined deletion) and the restore from the trash write a version
+ *   this device sealed earlier, under the item key it had then. For an item the user shares, or shared, a former recipient may
+ *   hold that key, so such a version goes up under a fresh item key instead, and never under the old one.
+ * @property {(id: string) => Promise<boolean>} needed whether the item is (or may be) shared: then the seam seals it
+ * @property {(id: string, rev: number, handle: number) => Promise<{ envelope: Uint8Array, tag: Uint8Array }>} seal the version of
+ *   `handle` as the row at `rev` under a fresh item key; it rejects with `user_keys_missing` (or `sharing_keys`) while the
+ *   user keys are not open, and the choice is then held (`heldChoices`, `retryHeld`)
+ *
  * @typedef {import("../store/cache.mjs").Scope} Scope
  * @typedef {import("../store/cache.mjs").CachedRow} CachedRow
  * @typedef {{ set(fn: () => void, ms: number): unknown, clear(handle: unknown): void }} Timers
@@ -188,6 +197,7 @@ const realTimers = /** @type {Timers} */ ({
  *   rand?: (bytes: Uint8Array<ArrayBuffer>) => Uint8Array<ArrayBuffer>,
  *   timers?: Timers,
  *   win?: any,
+ *   freshKey?: FreshKey,
  * }} options
  *   `store` is the store service (`open()`, `cache`, `outbox`, `getSetting`, ...);
  *   `client` the worker client (`client.vault.open_item(...)`); `memory` the sync
@@ -195,6 +205,8 @@ const realTimers = /** @type {Timers} */ ({
  *   `deviceName` is written into the body of every item this engine creates or
  *   changes (a function is called once, when the engine starts); `timers` and
  *   `win` are for tests (a fake clock; a target for the `focus` event).
+ *   `freshKey` is the seam to sharing (see {@link FreshKey}): without it every
+ *   version is written again under the item key it had.
  */
 export function createSyncEngine({
   api,
@@ -208,6 +220,7 @@ export function createSyncEngine({
   rand = crypto.getRandomValues.bind(crypto),
   timers = realTimers,
   win = globalThis,
+  freshKey,
 }) {
   if (!memory || typeof memory.withLock !== "function" || typeof memory.load !== "function") {
     throw new TypeError("the sync engine needs a sync memory");
@@ -2541,6 +2554,36 @@ export function createSyncEngine({
   }
 
   /**
+   * A version this device sealed earlier, written again at `rev` (a "Keep mine", a restore from the trash). An item that is shared
+   * goes through the seam to sharing under a fresh item key; while the user keys are not open that is `sharing_keys`, and
+   * nothing is sealed or queued.
+   * @param {string} id @param {number} rev @param {number} handle the version, open
+   * @param {() => Promise<void>} again the user's choice, to make again once the keys are open
+   */
+  async function sealKept(id, rev, handle, again) {
+    if (freshKey === undefined || !(await freshKey.needed(id))) return seal(id, rev, {}, handle);
+    /** @type {{ envelope: Uint8Array, tag: Uint8Array }} */
+    let sealed;
+    try {
+      sealed = await freshKey.seal(id, rev, handle);
+    } catch (error) {
+      if (stopped || isFatal(error)) throw error;
+      const code = codeOf(error);
+      if (code === "user_keys_missing" || code === "sharing_keys" || code === "invalid_state") {
+        heldKept.set(id, again);
+        throw new SyncError("sharing_keys", "The sharing keys are not open yet: the choice is made once they are.");
+      }
+      throw error;
+    }
+    alive();
+    heldKept.delete(id);
+    return { sealed: { rev, envelope: sealed.envelope, tag: sealed.tag }, summary: await summarize(id, rev, sealed.envelope, sealed.tag) };
+  }
+
+  /** The choices held until the sharing keys open: item id to the call that makes it again. @type {Map<string, () => Promise<void>>} */
+  const heldKept = new Map();
+
+  /**
    * What the screen shows for the writes that wait in the outbox: the newest of each item, as pending. A write of an item
    * the server has moved past is not shown; a blocked item shows the server's version (a draft of an item the server never
    * took is shown as it is).
@@ -3211,7 +3254,7 @@ export function createSyncEngine({
     } else {
       const handle = await client.vault.open_item(hex16.decode(id), last.baseRev + 1, last.body.blob, last.body.tag);
       try {
-        const made = await seal(id, base + 1, {}, handle);
+        const made = await sealKept(id, base + 1, handle, () => engine.resolve(id, "mine", seen));
         body = { blob: made.sealed.envelope, tag: made.sealed.tag };
         summary = made.summary;
       } finally {
@@ -3265,7 +3308,7 @@ export function createSyncEngine({
       throw new SyncError("damaged", "There is no good version of this item to keep.");
     }
     try {
-      const { sealed, summary } = await seal(id, flagRev + 1, {}, handle);
+      const { sealed, summary } = await sealKept(id, flagRev + 1, handle, () => engine.keepMine(id));
       await queue(id, flagRev, { blob: sealed.envelope, tag: sealed.tag }, { rev: flagRev + 1, deleted: false, envelope: sealed.envelope, tag: sealed.tag }, summary);
     } finally {
       await Promise.resolve(client.vault.close_item(handle)).catch(() => {});
@@ -3287,7 +3330,7 @@ export function createSyncEngine({
     if (copy === undefined || copy.deleted) throw new SyncError("quarantined", "There is no local copy of this item to keep.");
     const handle = await client.vault.open_item(hex16.decode(id), copy.rev, /** @type {Uint8Array} */ (copy.envelope), /** @type {Uint8Array} */ (copy.tag));
     try {
-      const { sealed, summary } = await seal(id, flagRev + 1, {}, handle);
+      const { sealed, summary } = await sealKept(id, flagRev + 1, handle, () => engine.keepMine(id));
       await queue(id, flagRev, { blob: sealed.envelope, tag: sealed.tag }, { rev: flagRev + 1, deleted: false, envelope: sealed.envelope, tag: sealed.tag }, summary, true);
     } finally {
       await Promise.resolve(client.vault.close_item(handle)).catch(() => {});
@@ -3512,6 +3555,7 @@ export function createSyncEngine({
       epochRefusals.clear();
       ownDeleted.clear();
       heldFloors.clear();
+      heldKept.clear();
       feedFloor = 0;
       standing.clear();
       lastDrain = null;
@@ -3988,6 +4032,34 @@ export function createSyncEngine({
     },
 
     /**
+     * The choices that wait for the sharing keys (a "Keep mine" or a restore from the trash of a shared item, refused with
+     * `sharing_keys` while the user keys were not open). Nothing of them is written or queued.
+     * @returns {string[]}
+     */
+    heldChoices() {
+      return [...heldKept.keys()];
+    },
+
+    /**
+     * Makes the held choices again (the sync service calls it once the user keys are open). Answers the items whose choice is
+     * now made; one that fails otherwise is dropped from the hold (the user can choose again).
+     * @returns {Promise<string[]>}
+     */
+    async retryHeld() {
+      /** @type {string[]} */
+      const done = [];
+      for (const [id, again] of [...heldKept]) {
+        try {
+          await again();
+          done.push(id);
+        } catch (error) {
+          if (codeOf(error) !== "sharing_keys") heldKept.delete(id);
+        }
+      }
+      return done;
+    },
+
+    /**
      * Ends a conflict on the user's choice. "mine": the local version is written on top of the server's version (a resurrection
      * when the server has deleted the item, a deletion when the local version is a deletion). "theirs": the draft is dropped and
      * the server's version stands (a deletion by the server is accepted). Nothing is merged.
@@ -4123,7 +4195,7 @@ export function createSyncEngine({
         const handle = await client.vault.open_item(hex16.decode(id), entry.rev, entry.envelope, entry.tag);
         try {
           const rev = row.rev + 1;
-          const { sealed, summary } = await seal(id, rev, {}, handle);
+          const { sealed, summary } = await sealKept(id, rev, handle, () => engine.restoreFromTrash(id));
           await queue(id, row.rev, { blob: sealed.envelope, tag: sealed.tag }, { rev, deleted: false, envelope: sealed.envelope, tag: sealed.tag }, summary, true);
         } finally {
           await Promise.resolve(client.vault.close_item(handle)).catch(() => {});

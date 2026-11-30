@@ -54,6 +54,7 @@ const GRANT_STATES = Object.freeze({
  * @property {string | null} code why the grant was refused
  * @property {string | null} rowCode why the newest row was refused (the last good one is shown)
  * @property {number} bookRev the book revision the share was opened under
+ * @property {boolean} [floorPending] the floor of the last good row has not reached the book yet (a 409): the next round raises it
  *
  * @typedef {{ set(fn: () => void, ms: number): unknown, clear(handle: unknown): void }} Timers
  */
@@ -178,7 +179,11 @@ export function createSharedFeed({ api, client, store, scope, now = Date.now, ti
       else throw error;
     }
   }
-  const record = { save: saveRecord };
+  /** Opens the device's record again from what is stored (a change that could not be kept is undone). */
+  async function reloadRecord() {
+    recordItems = (await client.vault.sharing_record_open(await shared.record(await store.open(), where), epoch)).items;
+  }
+  const record = { save: saveRecord, reload: reloadRecord };
   const env = { api, client, store, scope: where, record, now };
 
   /** Opens the record for the restore epoch the device has accepted. */
@@ -272,8 +277,10 @@ export function createSharedFeed({ api, client, store, scope, now = Date.now, ti
     if (entry.share === null) return;
     try {
       const up = await client.vault.contacts_floor(entry.share, rev);
-      if (up !== null && (await putBook(env, up))) bookRev = up.rev;
-      // A 409 leaves the floor for the next round, which reads the book again.
+      entry.floorPending = false;
+      if (up === null) return;
+      if (await putBook(env, up)) bookRev = up.rev;
+      else entry.floorPending = true; // a 409: the next round reads the book again and raises it then
     } catch (error) {
       if (codeOf(error) !== "contacts_full") throw error;
       const db = await store.open();
@@ -404,6 +411,7 @@ export function createSharedFeed({ api, client, store, scope, now = Date.now, ti
         }
       }
       if (grant.rev > (entry.row?.rev ?? 0)) await fetchRow(entry, mine);
+      else if (entry.floorPending === true && entry.row !== null) await raiseFloor(entry, entry.row.rev);
       else if (!known && entry.row !== null) await shared.put(await store.open(), where, { shareId: id, grant, row: entry.row });
     }
     await saveRecord();
@@ -585,9 +593,12 @@ export function createSharedFeed({ api, client, store, scope, now = Date.now, ti
 
     /**
      * The shares active in the inbox (`[{ sharer_id, item_id }]` as bytes), for a confirmation that has to make
-     * room in a full book (`confirmContact`).
+     * room in a full book (`confirmContact`). Null before the first round with the server: the cache alone could
+     * leave out a share that is active, whose floor must not go.
+     * @returns {Array<{ sharer_id: Uint8Array, item_id: Uint8Array }> | null}
      */
     activeShares() {
+      if (lastRound === null) return null;
       return [...entries.values()].map((e) => ({ sharer_id: hex16.decode(e.grant.sharer_id), item_id: hex16.decode(e.grant.item_id) }));
     },
 
@@ -596,6 +607,9 @@ export function createSharedFeed({ api, client, store, scope, now = Date.now, ti
 
     /** Stores the device's sharing record (sealed) after a change a flow made. */
     saveRecord,
+
+    /** Opens the device's sharing record again from what is stored (a flow's change that could not be kept is undone). */
+    reloadRecord,
 
     /**
      * Calls `fn` when the list or the health changed. Returns the function that removes it.

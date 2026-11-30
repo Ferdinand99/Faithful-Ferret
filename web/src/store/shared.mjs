@@ -7,15 +7,17 @@
 //   a share     `{ grant, row }`: the grant as the inbox gave it and the last good row of the item, both as
 //               the wire has them (ciphertext, signatures and public keys); never an item key or plaintext
 //   "_meta"     `{ contactsRevMax, restoreEpoch, rekeyEpoch, book?, floors? }`: the highest revision of the
-//               contact book this device opened, the restore epoch the feed last worked in, the restore epoch
+//               contact book this device opened (shown, not enforced: the binding's record holds the floor that
+//               refuses a lower book), the restore epoch the feed last worked in, the restore epoch
 //               whose re-keys of the sharer's items are done (spec § 4.5), the book itself as the server
 //               gave it (sealed under K_contacts, so the feed opens offline), and the floors the book could
 //               not take (`"<sharer_id>.<item_id>"` to a revision)
 //   "_record"   `{ sealed }`: the device's sharing record, sealed under K_record (spec § 4.5). It survives a
 //               lock and a sign-out; only "Forget this server" or cleared site data removes it
 //
-// A lock touches none of it (the feed closes its handles); signing out clears the shares and the meta record
-// of the account (`clearAccount`), and "Forget this server" clears everything of the account on that server.
+// A lock touches none of it (the feed closes its handles); signing out clears the shares and the meta record of
+// the account but its two restore epochs (`clearAccount`), and "Forget this server" clears everything of the
+// account on that server.
 // Removal is logical, as everywhere in IndexedDB (spec § 8.8).
 import { hex16 } from "../b64.mjs";
 import { req, run, serverKey } from "./idb.mjs";
@@ -158,8 +160,9 @@ export const shared = Object.freeze({
 
 /**
  * The records of an account in an open `shared` table, on every server: what signing out removes (`all`
- * false: the device record stays) and what "Forget this server" removes (`server` given: only that one, the
- * device record too). Returns how many went.
+ * false: the device record stays, and the meta record keeps only its two restore epochs, so the next sign-in does
+ * not take the same restore for a new one) and what "Forget this server" removes (`server` given: only that one,
+ * the device record too). Returns how many records went.
  * @param {IDBObjectStore} table
  * @param {string} accountId
  * @param {{ server?: string, all?: boolean }} [options]
@@ -169,6 +172,16 @@ export async function removeOfAccount(table, accountId, { server, all = false } 
   for (const key of /** @type {any[][]} */ (await req(table.getAllKeys()))) {
     if (key[1] !== accountId || (server !== undefined && key[0] !== server)) continue;
     if (!all && key[2] === RECORD_KEY) continue;
+    if (!all && key[2] === META_KEY) {
+      const meta = await req(table.get(key));
+      await req(table.put({
+        serverUrl: key[0], accountId: key[1], shareId: META_KEY, contactsRevMax: 0,
+        restoreEpoch: Number.isSafeInteger(meta?.restoreEpoch) ? meta.restoreEpoch : 0,
+        rekeyEpoch: Number.isSafeInteger(meta?.rekeyEpoch) ? meta.rekeyEpoch : 0, book: null, floors: {},
+      }));
+      removed += 1;
+      continue;
+    }
     await req(table.delete(key));
     removed += 1;
   }

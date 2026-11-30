@@ -316,16 +316,18 @@ test("lock_and_forget_server_clear_the_feed", async () => {
   const elsewhere = { serverUrl: "https://other.example", accountId: w.bea };
   await shared.put(db, elsewhere, { shareId, grant: { kept: true }, row: null });
   await shared.setRecord(db, { serverUrl: SERVER, accountId: w.ada }, new Uint8Array([1, 2, 3]));
-  // Signing out clears the shares and the meta record; the device's sealed record stays.
+  await shared.setMeta(db, w.scope, { ...(await shared.meta(db, w.scope)), restoreEpoch: 2, rekeyEpoch: 2 });
+  // Signing out clears the shares and the meta record but its restore epochs; the device's sealed record stays.
   await cache.clearAccount(db, w.bea);
   assert.deepEqual(await shared.list(db, w.scope), []);
   assert.ok((await shared.record(db, w.scope)) !== null);
+  assert.deepEqual(await shared.meta(db, w.scope), { contactsRevMax: 0, restoreEpoch: 2, rekeyEpoch: 2, book: null, floors: {} });
   assert.deepEqual(await shared.list(db, elsewhere), [], "signing out is for the account on every server");
   await shared.put(db, w.scope, { shareId, grant: { kept: true }, row: null });
   await shared.put(db, elsewhere, { shareId, grant: { kept: true }, row: null });
   // "Forget this server" clears everything of the account on this server, the record too.
   const result = await forgetServer(db, SERVER, w.bea);
-  assert.equal(result.removed.shared, 2, "the share and the device record (signing out took the meta record)");
+  assert.equal(result.removed.shared, 3, "the share, the meta record and the device record");
   assert.deepEqual(await shared.list(db, w.scope), []);
   assert.equal(await shared.record(db, w.scope), null);
   assert.equal((await shared.list(db, elsewhere)).length, 1, "another server's records stay");
