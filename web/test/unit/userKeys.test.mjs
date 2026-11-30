@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError, createApi } from "../../src/api.mjs";
+import { b64u } from "../../src/b64.mjs";
 import { ensureUserKeys, openUserKeys, readUserKeys, rotateUserKeys } from "../../src/flows/userKeys.mjs";
 import { shared } from "../../src/store/shared.mjs";
 import { freshStore } from "./idbHelpers.mjs";
@@ -35,7 +36,7 @@ test("two_tabs_create_the_user_keys_once", async () => {
   assert.ok(one.saved() >= 1 && two.saved() >= 1, "each tab stored its record");
   // The next unlock opens them and uploads nothing.
   const three = device(server, ada, one.client.vault.sharing_record_seal());
-  assert.deepEqual(await ensureUserKeys(three), { code: a.code });
+  assert.deepEqual(await ensureUserKeys(three), { code: a.code, offline: false, keyGeneration: 1 });
   assert.equal(puts(server), 2);
 });
 
@@ -109,8 +110,8 @@ test("the_keys_open_offline_from_the_copy_the_device_kept_and_nothing_is_made_fr
   // The next unlock without a network: the kept copy opens, on both paths, and nothing goes up.
   server.offline = true;
   const sealed = one.client.vault.sharing_record_seal();
-  assert.deepEqual(await ensureUserKeys({ ...device(server, ada, sealed), store, scope }), { code });
-  assert.deepEqual(await openUserKeys({ ...device(server, ada, sealed), store, scope }), { code });
+  assert.deepEqual(await ensureUserKeys({ ...device(server, ada, sealed), store, scope }), { code, offline: true, keyGeneration: 1 });
+  assert.deepEqual(await openUserKeys({ ...device(server, ada, sealed), store, scope }), { code, offline: true, keyGeneration: 1 });
   assert.equal(puts(server), 1);
   // Without a kept copy an offline unlock opens nothing.
   const bare = { ...device(server, ada, sealed), store: storeService(await freshStore()), scope };
@@ -125,6 +126,29 @@ test("the_read_only_path_makes_no_keys", async () => {
   assert.equal(puts(server), 0);
   // Keys made elsewhere open on it.
   const { code } = await ensureUserKeys(device(server, ada));
-  assert.deepEqual(await openUserKeys(device(server, ada)), { code });
+  assert.deepEqual(await openUserKeys(device(server, ada)), { code, offline: false, keyGeneration: 1 });
   assert.equal(puts(server), 1);
+});
+
+test("a_set_the_pin_refuses_never_replaces_the_kept_copy", async () => {
+  const server = new SharingServer();
+  const ada = server.addAccount("ada@example.test");
+  const store = storeService(await freshStore());
+  const scope = { serverUrl: SERVER, accountId: ada };
+  const one = { ...device(server, ada), store, scope };
+  await ensureUserKeys(one);
+  const good = (await shared.meta(await store.open(), scope)).ownKeys;
+  assert.equal(good?.key_generation, 1);
+  // The server shows other keys at the same generation once (a rollback or a swap): refused, and the copy stays.
+  const sealed = one.client.vault.sharing_record_seal();
+  server.account(ada).keys = { ...server.account(ada).keys, sign_public: b64u.encode(new Uint8Array(32).fill(9)) };
+  await assert.rejects(openUserKeys({ ...device(server, ada, sealed), store, scope }), (e) => /** @type {any} */ (e).code === "user_keys_older");
+  assert.deepEqual((await shared.meta(await store.open(), scope)).ownKeys, good, "the last good copy is kept");
+  // The answer says where the keys came from.
+  server.account(ada).keys = { key_generation: good.key_generation, sign_public: good.sign_public, seal_public: good.seal_public, self_sig: good.self_sig };
+  assert.equal((await openUserKeys({ ...device(server, ada, sealed), store, scope })).offline, false);
+  server.offline = true;
+  const offline = await openUserKeys({ ...device(server, ada, sealed), store, scope });
+  assert.equal(offline.offline, true);
+  assert.equal(offline.keyGeneration, 1);
 });

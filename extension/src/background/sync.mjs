@@ -137,6 +137,9 @@ export const MAX_SHARING_CONTACTS = 100;
 /** Six groups of five digits, as the core makes a sharing code. */
 const SHARING_CODE = /^[0-9]{5}( [0-9]{5}){5}$/;
 
+/** The shortest wait before the user keys are tried again after a failure, at a round of the feed. */
+const KEYS_RETRY_MS = 60_000;
+
 /** The codes of a failed opening of the user keys that the Sharing page has a text for. */
 const KEYS_REASONS = Object.freeze(["no_sharing_keys", "user_keys_older"]);
 
@@ -294,7 +297,10 @@ export class SyncHostError extends Error {
  *   engine: Engine,
  *   feed: Feed | null,
  *   shared: SharedReader,
- *   keys: { code: string | null, error: string | null, running: Promise<void> | null },
+ *   keys: {
+ *     code: string | null, error: string | null, running: Promise<void> | null, offline: boolean, generation: number | null,
+ *     freshFor: number, triedAt: number | null,
+ *   },
  *   writer: ReturnType<typeof createOfferWriter>,
  *   passkeys: any,
  *   itemWriter: any,
@@ -336,6 +342,7 @@ export class SyncHostError extends Error {
  *   passkeyWrite?: ((options: Record<string, any>) => any) | null,
  *   passkeyStore?: { get(key: string): Promise<Record<string, unknown>>, set(items: Record<string, unknown>): Promise<void> } | null,
  *   createFeed?: ((options: Record<string, any>) => Feed) | null,
+ *   openKeys?: (env: any) => Promise<{ code: string, offline: boolean, keyGeneration: number }>,
  * }} options `createEngine` and `createChannel` are the shared engine and live channel (the tests pass fakes); `createFeed`
  *   the shared feed of shared items (null: none runs); `win`
  *   is where the `online` event comes from; `locks` is the Web Locks of the origin (`navigator.locks`); `captures` is
@@ -359,6 +366,7 @@ export function createSyncHost({
   passkeyWrite = null,
   passkeyStore = null,
   createFeed = (options) => /** @type {Feed} */ (/** @type {unknown} */ (createSharedFeed(/** @type {any} */ (options)))),
+  openKeys: openKeysWith = openUserKeys,
 }) {
   /** The follow-ups of passkey writes (passkeyWrite.mjs), kept across unlocks. @type {Map<string, any>} */
   const passkeyLeftovers = new Map();
@@ -437,26 +445,52 @@ export function createSyncHost({
    * @param {Running} run
    * @returns {Promise<void>}
    */
-  function openKeys(run) {
+  function openKeys(run, { fresh = false } = {}) {
     const feed = run.feed;
-    if (run.ended || feed === null || run.keys.code !== null) return Promise.resolve();
+    if (run.ended || feed === null) return Promise.resolve();
+    // Open keys stay, unless they came from the device's copy (never checked with the server) or a fresh read is asked for.
+    if (run.keys.code !== null && run.keys.offline !== true && !fresh) return Promise.resolve();
     if (run.keys.running !== null) return run.keys.running;
     const opening = (async () => {
+      const before = { code: run.keys.code, offline: run.keys.offline, generation: run.keys.generation };
       try {
-        const { code } = await openUserKeys({ api: run.api, client: run.client, store, scope: run.scope, record: { save: () => feed.saveRecord() } });
+        const got = await openKeysWith({ api: run.api, client: run.client, store, scope: run.scope, record: { save: () => feed.saveRecord() } });
         if (run.ended) return;
-        run.keys.code = code;
+        run.keys.code = got.code;
+        run.keys.offline = got.offline === true;
+        run.keys.generation = Number.isSafeInteger(got.keyGeneration) ? got.keyGeneration : null;
         run.keys.error = null;
       } catch (error) {
-        if (!run.ended) run.keys.error = codeOfError(error);
+        if (run.ended) return;
+        run.keys.error = codeOfError(error);
+        // Keys that are open stay while the server cannot be reached; a refusal of the server's answer ends them.
+        if (before.code !== null && /** @type {any} */ (error)?.status !== 0) {
+          run.keys.code = null;
+          run.keys.offline = false;
+          run.keys.generation = null;
+        }
         return;
       } finally {
         run.keys.running = null;
+        run.keys.triedAt = Date.now();
       }
       await feed.reopen();
     })();
     run.keys.running = opening;
     return opening;
+  }
+
+  /**
+   * A grant sealed to a newer generation of the own keys than the open one (another device rotated): the keys are read again
+   * from the server, once for each generation seen, and the waiting share opens with them. It is never dropped meanwhile.
+   * @param {Running} run @param {number} generation
+   */
+  function newerKeys(run, generation) {
+    if (run.ended || !Number.isSafeInteger(generation) || generation <= run.keys.freshFor) return;
+    run.keys.freshFor = generation;
+    void openKeys(run, { fresh: true })
+      .then(() => (run.keys.code !== null && !run.ended ? run.feed?.refresh() : undefined))
+      .catch(() => {});
   }
 
   /**
@@ -469,10 +503,16 @@ export function createSyncHost({
     const feed = run.feed;
     if (feed === null || run.ended) return;
     feed.onChange(() => {
-      if (run.ended || run.keys.code !== null || run.keys.running !== null || run.keys.error === "user_keys_older") return;
+      if (run.ended || run.keys.running !== null || run.keys.error === "user_keys_older") return;
+      // Keys that are open and were read from the server stay; keys from the copy are read again at the first round that
+      // reaches the server, and missing keys are tried again (at most once a minute: an account without keys answers the
+      // same until the web vault makes them).
+      const provisional = run.keys.code !== null && run.keys.offline === true;
+      if (run.keys.code !== null && !provisional) return;
       if (feed.health()?.offline === true) return;
+      if (!provisional && run.keys.triedAt !== null && Date.now() - run.keys.triedAt < KEYS_RETRY_MS) return;
       void openKeys(run)
-        .then(() => (run.keys.code !== null && !run.ended ? feed.refresh() : undefined))
+        .then(() => (run.keys.code !== null && run.keys.offline !== true && !run.ended ? feed.refresh() : undefined))
         .catch(() => {});
     });
     try {
@@ -605,9 +645,17 @@ export function createSyncHost({
     // The feed of the items other accounts share with this one, with the same client of this unlock and the same API client.
     /** @type {Feed | null} */
     let feed = null;
+    /** The run, once it is made (the feed's callbacks come after that). @type {{ run: Running | null }} */
+    const made0 = { run: null };
     if (createFeed !== null) {
       try {
-        feed = createFeed({ api, client, store, scope: { serverUrl: server, accountId: scope.accountId, vaultId: scope.vaultId, vkEpoch: scope.vkEpoch }, win });
+        feed = createFeed({
+          api, client, store, scope: { serverUrl: server, accountId: scope.accountId, vaultId: scope.vaultId, vkEpoch: scope.vkEpoch }, win,
+          ownGeneration: () => made0.run?.keys.generation ?? null,
+          onNewerKeys: (/** @type {number} */ generation) => {
+            if (made0.run !== null) newerKeys(made0.run, generation);
+          },
+        });
       } catch {
         feed = null; // the vault works without it
       }
@@ -650,10 +698,11 @@ export function createSyncHost({
     const itemWriter = FEATURES.edit === true && typeof createItemWriter === "function" ? createItemWriter({ engine, liveClient: client, language, shared }) : null;
     /** @type {Running} */
     const run = {
-      engine, writer, feed, shared, keys: { code: null, error: null, running: null }, passkeys, itemWriter, api, client,
+      engine, writer, feed, shared, keys: { code: null, error: null, running: null, offline: false, generation: null, freshFor: 0, triedAt: null }, passkeys, itemWriter, api, client,
       scope: { serverUrl: server, accountId: scope.accountId }, server, session, channel: null, live: "offline", seen: new Set(), ended: false, watch,
     };
     running = run;
+    made0.run = run;
     engine.on("state", (payload) => onEngineState(run, payload));
     engine.on("error", (payload) => onEngineError(run, payload));
     engine.start().then(

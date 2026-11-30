@@ -145,6 +145,22 @@ export const shared = Object.freeze({
   },
 
   /**
+   * Keeps the own keys the server showed (wire form) in the meta record, read and written in one transaction (a writer of
+   * the floors or the book in between is never undone). Nothing is written when the copy is the same.
+   * @param {import("./idb.mjs").Store} store @param {SharedScope} scope @param {Record<string, any>} ownKeys
+   */
+  async setOwnKeys(store, scope, ownKeys) {
+    const [serverUrl, accountId] = prefix(scope);
+    await run(store, ["shared"], "readwrite", async ([t]) => {
+      const found = await req(t.get([serverUrl, accountId, META_KEY]));
+      const kept = found?.ownKeys;
+      if (kept && ["key_generation", "sign_public", "seal_public", "self_sig", "keys_wrap", "vk_epoch"].every((k) => kept[k] === ownKeys[k])) return;
+      const base = found ?? { serverUrl, accountId, shareId: META_KEY, ...emptyMeta() };
+      await req(t.put({ ...base, ownKeys: { ...ownKeys } }));
+    });
+  },
+
+  /**
    * The device's sharing record as it was last stored (sealed under K_record), or null.
    * @param {import("./idb.mjs").Store} store @param {SharedScope} scope
    * @returns {Promise<Uint8Array | null>}

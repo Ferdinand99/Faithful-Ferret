@@ -305,7 +305,7 @@ test("after_an_unlock_without_a_network_the_kept_shares_wait_for_the_own_keys_an
   assert.deepEqual(again.list(), [], "a grant does not open without the own keys");
   assert.deepEqual((await shared.list(await w.store.open(), w.scope)).map((r) => r.shareId), [shareId], "the kept share stays in the store");
   assert.deepEqual(again.health().waiting, [], "it waits for the device's keys, not for the user");
-  assert.deepEqual(await openUserKeys(env()), { code }, "the kept copy opens offline");
+  assert.deepEqual(await openUserKeys(env()), { code, offline: true, keyGeneration: 1 }, "the kept copy opens offline");
   await again.reopen();
   assert.deepEqual(again.list().map((i) => [i.id, i.name]), [[shareId, "Netflix"]]);
   const opened = await again.open(shareId);
@@ -314,17 +314,59 @@ test("after_an_unlock_without_a_network_the_kept_shares_wait_for_the_own_keys_an
   again.stop();
 });
 
+test("a_grant_sealed_to_a_newer_generation_than_the_open_keys_waits_and_asks_for_a_fresh_read", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const client = w.clients[w.bea];
+  const shareId = await w.share(item);
+  /** @type {number[]} */
+  const asked = [];
+  const feed = createSharedFeed({
+    api: sharingApi(w.server, w.bea), client, store: w.store, scope: w.scope, timers: { set: (fn, ms) => w.clock.setTimeout(fn, ms), clear: (id) => w.clock.clearTimeout(id) },
+    win: w.page, now: w.clock.now, ownGeneration: () => 1, onNewerKeys: (g) => void asked.push(g),
+  });
+  await feed.start();
+  await feed.refresh();
+  assert.deepEqual(feed.list().map((i) => i.id), [shareId], "open with the keys of generation 1");
+  // Bea's keys are rotated on another device, and Ada's client seals the share again to generation 2 (as the server lists
+  // it). This device still holds generation 1, so the seal does not open with its keys.
+  w.server.shares.get(shareId).key_generation = 2;
+  await feed.refresh();
+  assert.deepEqual(asked, [2], "the feed asks for the keys of that generation");
+  assert.deepEqual(feed.list(), [], "not shown until they are open");
+  assert.deepEqual(feed.health().waiting, [], "not refused, not waiting for the user");
+  assert.deepEqual((await shared.list(await w.store.open(), w.scope)).map((r) => r.shareId), [shareId], "kept in the store");
+  feed.stop();
+});
+
 test("mergedItems_routes_open_to_the_right_source_and_keeps_ids_apart", async () => {
-  const own = { list: () => [{ id: "a".repeat(32), name: "Mine" }], open: async (id) => ({ from: "own", id }) };
+  // The engine opens its own items and answers `not_found` for any other id, as the real one does.
+  let ownLists = 0;
+  const own = {
+    list: () => (ownLists += 1, [{ id: "a".repeat(32), name: "Mine" }]),
+    open: async (id) => {
+      if (id !== "a".repeat(32)) throw Object.assign(new Error("not_found"), { code: "not_found" });
+      return { from: "own", id };
+    },
+  };
   const feed = {
     list: () => [{ id: "b".repeat(32), name: "Shared", source: "shared" }, { id: "a".repeat(32), name: "Collides", source: "shared" }],
-    open: async (id) => ({ from: "shared", id }),
+    // The feed opens only a share it holds (by its index, no list either).
+    open: async (id) => {
+      if (id !== "b".repeat(32)) throw Object.assign(new Error("not_found"), { code: "not_found" });
+      return { from: "shared", id };
+    },
   };
   const merged = mergedItems(own, feed);
   assert.deepEqual(merged.list().map((i) => i.name), ["Mine", "Shared"], "own first; a shared id that is an own id is left out");
   assert.deepEqual(await merged.open("b".repeat(32)), { from: "shared", id: "b".repeat(32) });
   assert.deepEqual(await merged.open("a".repeat(32)), { from: "own", id: "a".repeat(32) });
-  assert.deepEqual(await merged.open("c".repeat(32)), { from: "own", id: "c".repeat(32) }, "the engine answers an unknown id");
+  await assert.rejects(merged.open("c".repeat(32)), (e) => /** @type {any} */ (e).code === "not_found", "the engine's answer for an id nobody has");
+  // Opening reads no list: the engine is asked first (an own id wins), then the feed.
+  ownLists = 0;
+  for (let n = 0; n < 50; n += 1) await merged.open("b".repeat(32));
+  assert.equal(ownLists, 0, "no list is built per open");
   // The merged view is given the engine's reading part only: it has no write to hand on.
   assert.deepEqual(Object.keys(merged).sort(), ["list", "open"]);
 });

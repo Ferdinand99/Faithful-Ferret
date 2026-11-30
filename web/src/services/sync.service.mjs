@@ -108,7 +108,7 @@ export default {
      * of the sharer's side.
      * @type {{
      *   engine: any, feed: ReturnType<typeof createSharedFeed>, env: any,
-     *   keys: { code: string | null, error: string | null }, keysRunning: Promise<void> | null, keysTimer: any, keysWait: number,
+     *   keys: { code: string | null, error: string | null, offline?: boolean }, keysRunning: Promise<void> | null, keysTimer: any, keysWait: number,
      *   keysRetryAfter: number | null, keysNotBefore: number,
      *   sharedIds: Set<string> | null, lastError: string | null,
      *   outgoing: import("../flows/share.mjs").OutgoingShare[] | null, rekeyAll: boolean, again: boolean,
@@ -174,7 +174,8 @@ export default {
      * @returns {Promise<EndedShare[]>}
      */
     async function maintain(one) {
-      if (sharing !== one || one.keys.code === null) return [];
+      // Keys opened from the device's copy were never checked with the server: nothing is signed or re-keyed with them.
+      if (sharing !== one || one.keys.code === null || one.keys.offline === true) return [];
       if (one.running !== null) {
         one.again = true;
         return one.running;
@@ -231,12 +232,14 @@ export default {
     /**
      * Makes or opens the user keys (after every unlock), and tries again with a growing wait while that fails for want of
      * the server. Keys the device's pin refuses (`user_keys_older`) are never tried again: nothing is made over them.
-     * Once they are open the sharer's side runs, and the choices the engine held for them are made.
+     * Once they are open the sharer's side runs, and the choices the engine held for them are made. Keys opened from the
+     * device's copy without a network (`offline`) stay provisional: they open the kept shares, but the sharer's side, the
+     * held choices and a rotation wait until a round of the feed reaches the server, which reads them again.
      * @param {NonNullable<typeof sharing>} one
      * @returns {Promise<void>}
      */
     function openKeys(one) {
-      if (sharing !== one || one.keys.code !== null || one.keys.error === "user_keys_older") return Promise.resolve();
+      if (sharing !== one || (one.keys.code !== null && one.keys.offline !== true) || one.keys.error === "user_keys_older") return Promise.resolve();
       if (one.keysRunning !== null) return one.keysRunning;
       if (nowMs() < one.keysNotBefore) return Promise.resolve(); // the server asked for a wait (429 with Retry-After): the timer tries
       if (one.keysTimer !== null) {
@@ -245,10 +248,14 @@ export default {
       }
       one.keysRunning = (async () => {
         one.keysRetryAfter = null;
+        const before = one.keys;
         try {
-          one.keys = { code: (await ensureUserKeys(one.env)).code, error: null };
+          const got = await ensureUserKeys(one.env);
+          one.keys = { code: got.code, error: null, offline: got.offline };
         } catch (error) {
-          one.keys = { code: null, error: codeOfError(error) };
+          // Provisional keys stay while the server cannot be reached; any other answer ends them.
+          const keep = before.code !== null && before.offline === true && /** @type {any} */ (error)?.status === 0;
+          one.keys = keep ? before : { code: null, error: codeOfError(error) };
           const after = /** @type {any} */ (error)?.status === 429 ? /** @type {any} */ (error)?.retryAfter : null;
           one.keysRetryAfter = Number.isSafeInteger(after) && after > 0 ? after : null;
         } finally {
@@ -260,6 +267,8 @@ export default {
           one.keysWait = KEYS_FIRST_MS;
           // The shares the device kept open now (also without a network: the keys may come from the kept copy).
           await one.feed.reopen().catch(() => {});
+          // Keys from the copy: the first round of the feed that reaches the server reads them again (onChange below).
+          if (one.keys.offline === true) return;
           await maintain(one);
           if (sharing === one && typeof one.engine.retryHeld === "function") await one.engine.retryHeld().catch(() => {});
           return;
@@ -285,11 +294,11 @@ export default {
      * @returns {Promise<{ code: string, ended: EndedShare[] }>} `ended`: the shares the re-keys ended (their recipient's key changed)
      */
     async function rotate(one) {
-      if (sharing !== one || one.keys.code === null) throw new SyncError("sharing_keys");
+      if (sharing !== one || one.keys.code === null || one.keys.offline === true) throw new SyncError("sharing_keys");
       if (one.running !== null) await one.running.catch(() => {});
       const { code } = await rotateUserKeys(one.env);
       if (sharing !== one) return { code, ended: [] };
-      one.keys = { code, error: null };
+      one.keys = { code, error: null, offline: false };
       one.rekeyAll = true;
       announceSharing();
       const ended = await maintain(one);
@@ -316,7 +325,7 @@ export default {
         /** @param {string} id @param {number} rev @param {number} handle */
         seal: async (id, rev, handle) => {
           const one = mine();
-          if (one === null || one.keys.code === null) throw new SyncError("sharing_keys");
+          if (one === null || one.keys.code === null || one.keys.offline === true) throw new SyncError("sharing_keys");
           const itemId = hex16.decode(id);
           // At revision 1 (an item written again after its tombstone was purged) there is no revision below to re-key from: the
           // version keeps the key of the queued write, which this seam made fresh when that write brought the item back.
@@ -389,7 +398,7 @@ export default {
       }
       // A round of the feed that reached the server is the moment to try the keys again (without waiting for the timer).
       one.offFeed = feed.onChange(() => {
-        if (sharing === one && one.keys.code === null && !feed.health().offline) void openKeys(one);
+        if (sharing === one && (one.keys.code === null || one.keys.offline === true) && !feed.health().offline) void openKeys(one);
       });
       void (async () => {
         try {

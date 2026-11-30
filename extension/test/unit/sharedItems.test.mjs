@@ -269,3 +269,102 @@ test("a_locked_extension_drops_a_stopped_share_at_its_next_sync", async () => {
   channel.options.onShared();
   assert.equal(feeds.calls.filter((c) => c === "refresh").length, before + 1);
 });
+
+test("keys_opened_offline_are_read_again_at_the_first_round_that_reaches_the_server_and_for_a_newer_grant", async () => {
+  const feeds = fakeFeeds();
+  feeds.server.inbox.set(SHARE, sharedSummary(SHARE));
+  /** What the key reads answer, in turn: the kept copy (no server), then the server's newer keys, then a newer still. */
+  const answers = [
+    { code: "11111 22222 33333 44444 55555 66666", offline: true, keyGeneration: 1 },
+    { code: "22222 33333 44444 55555 66666 77777", offline: false, keyGeneration: 2 },
+    { code: "33333 44444 55555 66666 77777 88888", offline: false, keyGeneration: 3 },
+  ];
+  /** @type {any[]} */
+  const reads = [];
+  const openKeys = async (/** @type {any} */ env) => {
+    reads.push(env);
+    return answers[Math.min(reads.length - 1, answers.length - 1)];
+  };
+  const sync = await syncWorld({ engines: fakeEngines(), feeds, openKeys });
+  await sync.signIn();
+  // The first round reached the server: the keys from the copy are read again, fresh.
+  await until(() => reads.length >= 2, "a fresh read after the round");
+  const codes = async () => /** @type {any} */ (await sync.world.coreHost.call("sharing_codes", {}));
+  await until(async () => (await codes()).own === answers[1].code, "the fresh keys in use");
+  const feed = feeds.made[0];
+  assert.equal(feed.options.ownGeneration(), 2, "the feed knows the generation that is open");
+  // A grant sealed to a newer generation: one more fresh read (once per generation), never a dropped share.
+  feed.options.onNewerKeys(3);
+  feed.options.onNewerKeys(3);
+  await until(() => reads.length >= 3, "a fresh read for the newer grant");
+  await until(async () => (await codes()).own === answers[2].code, "the newer keys in use");
+  feed.options.onNewerKeys(3);
+  await new Promise((r) => setTimeout(r, 20));
+  assert.equal(reads.length, 3, "a generation already read is not read again");
+  assert.ok(feeds.kept.has(SHARE));
+});
+
+test("opening_items_builds_no_list_of_them", async () => {
+  const engines = fakeEngines();
+  const feeds = fakeFeeds();
+  feeds.server.inbox.set(SHARE, sharedSummary(SHARE));
+  const server = deviceServer({ "/api/sharing/keys/self": () => answer(200, KEYS_SELF) });
+  const sync = await syncWorld({ engines, feeds, server, client: coreClient(sharingCore(feeds.calls)) });
+  await sync.signIn();
+  await until(() => feeds.calls.includes("refresh"), "the first round");
+  const [engine] = engines.made;
+  const ids = Array.from({ length: 200 }, (_, n) => n.toString(16).padStart(32, "0"));
+  engine.items = ids.map((id) => ({ id, name: id, username: "", pending: false, blocked: false, conflict: false }));
+  let lists = 0;
+  const list = engine.list;
+  engine.list = () => (lists += 1, list());
+  let opened = 0;
+  engine.open = async (/** @type {string} */ id) => {
+    if (!ids.includes(id)) throw Object.assign(new Error("not_found"), { code: "not_found" });
+    opened += 1;
+    return { handle: 1, view: { name: id }, close: async () => {} };
+  };
+  const items = /** @type {any} */ (sync.world.syncHost.items());
+  // As the page matching does: one list, then every item opened.
+  const all = items.list();
+  assert.equal(all.length, 201, "own and shared");
+  for (const s of all) await items.open(s.id);
+  assert.equal(opened, 200);
+  assert.ok(lists <= 2, `the list was built ${lists} times for 201 opens`);
+  // A shared id opens from the feed.
+  assert.equal((await items.open(SHARE)).view.shared, true);
+});
+
+test("signing_out_and_forgetting_the_server_drop_the_kept_keys", async () => {
+  const { load } = await pkg();
+  const { removeOfAccount } = await load("shared/store/shared.mjs");
+  const ACC = "ac".repeat(16);
+  const SRV = "https://vault.example";
+  /** A table of the store `shared`, as IndexedDB answers it (each request settles on a later turn). */
+  const rows = new Map([
+    [JSON.stringify([SRV, ACC, "_meta"]), { serverUrl: SRV, accountId: ACC, shareId: "_meta", contactsRevMax: 3, restoreEpoch: 2, rekeyEpoch: 2, book: null, floors: {}, ownKeys: { ...KEYS_SELF } }],
+    [JSON.stringify([SRV, ACC, "_record"]), { serverUrl: SRV, accountId: ACC, shareId: "_record", sealed: new Uint8Array([1]) }],
+  ]);
+  const request = (/** @type {() => any} */ fn) => {
+    const r = /** @type {any} */ ({ result: undefined, onsuccess: null, onerror: null });
+    setTimeout(() => {
+      r.result = fn();
+      r.onsuccess?.();
+    }, 0);
+    return r;
+  };
+  const table = {
+    getAllKeys: () => request(() => [...rows.keys()].map((k) => JSON.parse(k))),
+    get: (/** @type {any} */ key) => request(() => rows.get(JSON.stringify(key))),
+    put: (/** @type {any} */ value) => request(() => void rows.set(JSON.stringify([value.serverUrl, value.accountId, value.shareId]), value)),
+    delete: (/** @type {any} */ key) => request(() => void rows.delete(JSON.stringify(key))),
+  };
+  // Signing out keeps the meta record's two restore epochs only: no copy of the keys.
+  await removeOfAccount(table, ACC);
+  const meta = rows.get(JSON.stringify([SRV, ACC, "_meta"]));
+  assert.equal(meta.ownKeys, undefined);
+  assert.equal(meta.restoreEpoch, 2);
+  // Forgetting the server takes the rest.
+  await removeOfAccount(table, ACC, { server: SRV, all: true });
+  assert.equal(rows.size, 0);
+});

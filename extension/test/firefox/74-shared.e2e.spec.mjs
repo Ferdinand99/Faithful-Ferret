@@ -172,6 +172,15 @@ test("the_recipient_fills_password_and_totp_from_a_shared_item", async () => {
       await confirmSender(bVault, first.email);
       await addTotp(aVault, item.id, item.secret);
       made.set(channel, item);
+      // The codes each web vault shows, made by the web vault's core.
+      const codeOn = async (/** @type {any} */ page) => {
+        await goTo(page, "/sharing");
+        const code = page.locator('[data-role="own-code"][data-code]');
+        await code.waitFor({ timeout: 60_000 });
+        return /** @type {string} */ (await code.getAttribute("data-code"));
+      };
+      const codeA = await codeOn(aVault);
+      const codeB = await codeOn(bVault);
 
       // The sign-in page: the shared item is offered, marked, and fills.
       const loginUrl = w.server.url(host, "/static/login.html");
@@ -215,6 +224,18 @@ test("the_recipient_fills_password_and_totp_from_a_shared_item", async () => {
       // The extension holds the share in its store, and nothing of it changed there for A.
       assert.ok((await keptShares(w)).length >= 1, `${channel}: the share is kept for offline use`);
       await w.session.screenshot(shotPath(channel, "74-shared-filled"));
+      // The extension's Sharing page: its own core makes the same codes from the same keys (the own one and A's in the book).
+      await w.ui.open();
+      try {
+        const codes = await w.session.waitFor(async () => {
+          const reply = await w.ui.body("sharing_codes", {});
+          return reply.ok === true && reply.own !== null ? reply : null;
+        }, SLOW, "the extension's sharing codes");
+        assert.equal(codes.own, codeB, `${channel}: the own code is the one B's web vault shows`);
+        assert.equal(codes.contacts.find((/** @type {any} */ c) => c.email === first.email)?.sharing_code, codeA, `${channel}: A's code is the one A's web vault shows`);
+      } finally {
+        await w.ui.close();
+      }
       await aContext.close();
       await bContext.close();
     } finally {

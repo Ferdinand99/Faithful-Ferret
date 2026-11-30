@@ -41,9 +41,10 @@ async function getWorld() {
   const signed = [];
   /** @type {string[]} */
   const writes = [];
+  const counts = { lists: 0 };
   const source = {
     // The merged list: the shared item as the feed lists it (`shared.by` from the contact book).
-    list: () => [...items].map(([id, i]) => ({ id, name: i.name, hasPasskey: true, passkeySite: "rp-a.test", ...(i.shared ? { source: "shared", shared: { by: SHARER, verified: true }, readOnly: true } : {}) })),
+    list: () => (counts.lists += 1, [...items]).map(([id, i]) => ({ id, name: i.name, hasPasskey: true, passkeySite: "rp-a.test", ...(i.shared ? { source: "shared", shared: { by: SHARER, verified: true }, readOnly: true } : {}) })),
     open: async (/** @type {string} */ id) => {
       const handle = next++;
       open.set(handle, id);
@@ -92,7 +93,7 @@ async function getWorld() {
     verify: async () => ({ ok: true }),
   };
   const get = createPasskeyGet({ requests: /** @type {any} */ (requests), verify: /** @type {any} */ (verify), items: () => source });
-  return { get, client, signed, writes, answers, REQUEST_ID, SESSION };
+  return { get, client, signed, writes, answers, REQUEST_ID, SESSION, counts };
 }
 
 /** A click, as the browser makes it for the person. @param {any} target */
@@ -107,6 +108,7 @@ test("the_chooser_and_conditional_list_mark_shared_passkeys", async () => {
   const w = await getWorld();
   const listed = await w.get.ops.passkey_candidates.run(w.client, { request_id: w.REQUEST_ID, session: w.SESSION });
   assert.equal(listed.ok, true);
+  assert.equal(w.counts.lists, 1, "one list per listing, not one per candidate");
   const byItem = Object.fromEntries(listed.candidates.map((/** @type {any} */ c) => [c.item_id, c.shared_by ?? null]));
   assert.deepEqual(byItem, { [OWN]: null, [SHARED]: SHARER });
   const tab = await w.get.ops.passkey_tab_list.run(w.client, { tab_id: 4 });

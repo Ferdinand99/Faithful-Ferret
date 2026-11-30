@@ -116,10 +116,16 @@ const sameGrant = (a, b) =>
  *   win?: any,
  *   restoreEpoch?: () => Promise<number>,
  *   pollMs?: number,
+ *   ownGeneration?: () => number | null,
+ *   onNewerKeys?: (generation: number) => void,
  * }} options `restoreEpoch` is the restore epoch the device has accepted (by default from the sync state);
- *   `now`, `timers` and `win` are for tests
+ *   `ownGeneration` the generation of the own keys that are open (null: not known), and `onNewerKeys` is told of a grant
+ *   sealed to a newer generation than that (another device rotated): the share waits for the keys of that generation
+ *   instead of being refused; `now`, `timers` and `win` are for tests
  */
-export function createSharedFeed({ api, client, store, scope, now = Date.now, timers = realTimers, win = globalThis, restoreEpoch, pollMs = POLL_MS }) {
+export function createSharedFeed({
+  api, client, store, scope, now = Date.now, timers = realTimers, win = globalThis, restoreEpoch, pollMs = POLL_MS, ownGeneration, onNewerKeys,
+}) {
   const where = { serverUrl: scope.serverUrl, accountId: scope.accountId };
   const epochOf = restoreEpoch ?? (async () => {
     const state = typeof store.loadSyncState === "function" ? await store.loadSyncState(await store.open(), scope.serverUrl, scope.accountId) : null;
@@ -266,11 +272,21 @@ export function createSharedFeed({ api, client, store, scope, now = Date.now, ti
     } catch (error) {
       if (isFatal(error)) throw error;
       const code = codeOf(error);
-      if (code === "user_keys_missing") {
-        // The own keys are not open yet: the share waits for them, kept as it is (in the store, and its row here).
+      const own = ownGeneration?.() ?? null;
+      const newer = code === "decrypt" && Number.isSafeInteger(own) && Number.isSafeInteger(g.key_generation) && g.key_generation > /** @type {number} */ (own);
+      if (code === "user_keys_missing" || newer) {
+        // The own keys are not open yet, or only an older generation is: the share waits for them, kept as it is (in the
+        // store, and its row here). For a newer generation the caller is told, and reads the keys again.
         entry.state = "keys";
         entry.code = code;
         entry.view = null;
+        if (newer) {
+          try {
+            onNewerKeys?.(g.key_generation);
+          } catch {
+            // The caller's to handle; the share waits in any case.
+          }
+        }
         return false;
       }
       entry.state = /** @type {Entry["state"]} */ (GRANT_STATES[/** @type {keyof typeof GRANT_STATES} */ (code)] ?? "refused");
@@ -517,6 +533,8 @@ export function createSharedFeed({ api, client, store, scope, now = Date.now, ti
      */
     async reopen() {
       if (!running) return;
+      // A round that runs opens the entries itself: wait for it, so the two never open the same entry at once.
+      if (inflight !== null) await inflight.catch(() => {});
       const mine = generation;
       let any = false;
       for (const entry of [...entries.values()]) {
@@ -530,7 +548,21 @@ export function createSharedFeed({ api, client, store, scope, now = Date.now, ti
           continue;
         }
         any = true;
-        if (row !== null) await openKept(entry, row);
+        if (row === null) continue;
+        const share = entry.share;
+        try {
+          entry.view = await viewOf(entry, row);
+          entry.row = row;
+        } catch (error) {
+          if (isFatal(error)) throw error;
+          // A round that closed the share meanwhile is not a refused row: it opens the entry again itself.
+          if (entry.share !== share) {
+            entry.row = entry.row ?? row;
+            continue;
+          }
+          entry.row = null;
+          entry.rowCode = codeOf(error);
+        }
       }
       if (any && !stale(mine)) changed();
     },
@@ -691,10 +723,23 @@ export function mergedItems(own, feed) {
       const ids = new Set(mine.map((item) => item.id));
       return [...mine, ...feed.list().filter((item) => !ids.has(item.id))];
     },
-    open(id) {
-      if (own.list().some((item) => item.id === id)) return own.open(id);
-      if (feed.list().some((item) => item.id === id)) return feed.open(id);
-      return own.open(id); // the engine's own answer for an id nobody has
+    /**
+     * The engine first (an own id wins, and the engine finds its items by id), then the feed (its index), so an open
+     * builds no list. An id neither holds gets the engine's answer.
+     * @param {string} id
+     */
+    async open(id) {
+      try {
+        return await own.open(id);
+      } catch (error) {
+        if (codeOf(error) !== "not_found") throw error;
+        try {
+          return await feed.open(id);
+        } catch (theirs) {
+          if (codeOf(theirs) !== "not_found") throw theirs;
+          throw error;
+        }
+      }
     },
   };
 }

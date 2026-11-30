@@ -8,7 +8,7 @@ import { b64u, hex16 } from "../../src/b64.mjs";
 import { shared } from "../../src/store/shared.mjs";
 import syncService from "../../src/services/sync.service.mjs";
 import { ACCOUNT, SERVER, VAULT } from "./idbHelpers.mjs";
-import { fakeSharingClient, keysOf, SharingServer, sharingApi } from "./sharingHelpers.mjs";
+import { codeOf, fakeSharingClient, keysOf, SharingServer, sharingApi } from "./sharingHelpers.mjs";
 import { sharingData } from "../../src/views/sharedSource.mjs";
 import { createFakeApi, createFakeClient, createFakeStore, FakeLocks, Model, settle, until } from "./syncHelpers.mjs";
 import { fakeClock } from "./vaultHelpers.mjs";
@@ -252,4 +252,41 @@ test("a_share_a_rotation_ends_is_named_for_the_sharing_page", async (t) => {
   assert.deepEqual(data.health().ended, [{ shareId: SHARE, email: "bea@example.test", name: "Netflix" }]);
   data.dismissEnded(SHARE);
   assert.deepEqual(data.health().ended, []);
+});
+
+test("keys_opened_offline_from_the_kept_copy_are_read_again_once_the_server_answers", async (t) => {
+  const w = await world();
+  t.after(() => w.service.stop());
+  // Online: the keys are made, and the device keeps the copy the server took.
+  await w.service.start(scope);
+  await run();
+  const first = w.service.sharing().keys.code;
+  assert.match(first ?? "", /^\d{5}( \d{5}){5}$/);
+  w.service.stop();
+  w.keysClient.lock();
+  // Another device rotates the keys meanwhile; this one unlocks without a network.
+  const newer = keysOf(ACCOUNT, 2, "other-device");
+  w.server.account(ACCOUNT).keys = newer;
+  w.server.offline = true;
+  await w.service.start(scope);
+  await run();
+  const offline = w.service.sharing().keys;
+  assert.equal(offline.code, first, "opened from the kept copy");
+  assert.equal(offline.offline, true, "and marked as such");
+  // Nothing re-keys, signs or rotates with keys the server was not asked about.
+  const outgoing = () => w.server.log.filter(([, method, path]) => method === "GET" && path === "/api/sharing/outgoing").length;
+  const before = outgoing();
+  await assert.rejects(w.service.sharing().rotate(), (e) => /** @type {any} */ (e).code === "sharing_keys");
+  assert.deepEqual(await w.service.sharing().maintain(), []);
+  // The first round that reaches the server reads them again: the newer generation is pinned and kept.
+  w.server.offline = false;
+  await w.service.sharedFeed().refresh();
+  await run();
+  const fresh = w.service.sharing().keys;
+  assert.equal(fresh.offline, false);
+  assert.equal(fresh.code, codeOf(ACCOUNT, newer));
+  assert.equal(w.keysClient.record().ownPin.key_generation, 2, "the pin follows the server");
+  assert.equal((await shared.meta(await w.store.open(), { serverUrl: SERVER, accountId: ACCOUNT })).ownKeys?.key_generation, 2, "the copy too");
+  assert.ok(outgoing() > before, "the sharer's side runs once the keys are fresh");
+  w.service.stop();
 });

@@ -555,6 +555,8 @@ export function fakeSharingClient({ accountId }) {
     },
     share_open(/** @type {any} */ grant, /** @type {any} */ sharer) {
       if (keys === null) fail("user_keys_missing");
+      // The seal is to the recipient's keys of the grant's generation: other keys do not open it.
+      if (grant.key_generation !== keys.key_generation) fail("decrypt");
       const account = hex16.encode(sharer.account_id);
       const st = stateOf(account, wireKeysOf(sharer));
       if (st === "unknown") fail("share_unverified");

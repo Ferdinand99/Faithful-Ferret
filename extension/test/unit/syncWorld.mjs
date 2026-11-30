@@ -63,10 +63,10 @@ export function forgettingStore(db) {
 
 /**
  * The background with the sync wired in, the page's flows, and the fake server it talks to.
- * @param {{ engines?: ReturnType<typeof fakeEngines>, channels?: ReturnType<typeof fakeChannels> | null, server?: ReturnType<typeof deviceServer>, client?: any, feeds?: { create: (options: any) => any } | null }} [o]
+ * @param {{ engines?: ReturnType<typeof fakeEngines>, channels?: ReturnType<typeof fakeChannels> | null, server?: ReturnType<typeof deviceServer>, client?: any, feeds?: { create: (options: any) => any } | null, openKeys?: ((env: any) => Promise<any>) | null }} [o]
  *   `channels: null` uses the shared live channel; `feeds` the fake of the shared feed (none by default)
  */
-export async function syncWorld({ engines = fakeEngines(), channels = fakeChannels(), server = deviceServer(), client = coreClient(), feeds = null } = {}) {
+export async function syncWorld({ engines = fakeEngines(), channels = fakeChannels(), server = deviceServer(), client = coreClient(), feeds = null, openKeys = null } = {}) {
   /** Paths whose next request waits until the test lets it go (`hold(path)` returns that). @type {Map<string, { reached: Promise<void>, go: () => void, arrived: () => void }>} */
   const holds = new Map();
   const { load } = await pkg();
@@ -103,7 +103,7 @@ export async function syncWorld({ engines = fakeEngines(), channels = fakeChanne
     client,
     store,
     // The feed of shared items: a fake when the test gives one, none otherwise (sharedItems.test.mjs tests the wiring).
-    sync: { createEngine: engines.create, ...(channels ? { createChannel: channels.create } : {}), createFeed: feeds?.create ?? null },
+    sync: { createEngine: engines.create, ...(channels ? { createChannel: channels.create } : {}), createFeed: feeds?.create ?? null, ...(openKeys ? { openKeys } : {}) },
   });
   store.locks.held = () => [...world.locks.held];
   const popup = createPopupFlow(world.page("pages/popup.html").request);

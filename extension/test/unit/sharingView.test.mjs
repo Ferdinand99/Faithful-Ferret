@@ -22,7 +22,9 @@ async function background({ action = "open" } = {}) {
   return { sync, feeds, server };
 }
 
-test("the_sharing_view_shows_codes_from_the_extensions_own_wasm", async () => {
+// The codes here come from a fake of the core (`sharingCore`); the real binding's codes are compared with the web vault's in the
+// Firefox spec 74-shared (the_recipient_fills_password_and_totp_from_a_shared_item).
+test("the_sharing_view_shows_the_codes_the_background_reads_from_its_core", async () => {
   const { load } = await pkg();
   const [{ encode, decode, UI_TYPES, FORBIDDEN_KEYS }, handler] = await Promise.all([load("shared/protocol.mjs"), load("background/handlers/sharing.handler.mjs")]);
   const { sync, server } = await background();

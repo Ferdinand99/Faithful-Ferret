@@ -477,6 +477,11 @@ export function fakeEngines(behaviour = {}) {
       /** @type {any[]} */
       items: [],
       list: () => engine.items,
+      // The engine finds its items by id and answers `not_found` for any other (a test that opens items gives its own).
+      async open(/** @type {string} */ id) {
+        if (behaviour.open) return behaviour.open(engine, id);
+        throw Object.assign(new Error("not_found"), { code: "not_found" });
+      },
       previews: 0,
       accepts: 0,
       async restorePreview() {
@@ -683,6 +688,7 @@ export async function sessionWorld({ createSession, client = coreClient(), store
         ...(sync.createEngine ? { createEngine: sync.createEngine } : {}),
         ...(sync.createChannel ? { createChannel: sync.createChannel } : {}),
         ...(sync.createFeed !== undefined ? { createFeed: sync.createFeed } : {}),
+        ...(sync.openKeys ? { openKeys: sync.openKeys } : {}),
       })
     : null;
   const events = createAlarmsAndIdle();
