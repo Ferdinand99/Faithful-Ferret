@@ -228,3 +228,12 @@
     }
   }
 }
+
+.ff-sharing-add-row .ff-button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.ff-sharing-page > .ff-hint:empty {
+  display: none;
+}

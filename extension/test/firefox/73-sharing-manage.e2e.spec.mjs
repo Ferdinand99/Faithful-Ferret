@@ -636,7 +636,8 @@ test("a_share_made_in_the_extension_stops_in_the_web_vault_and_the_other_way", a
       }
       await confirmAndSee(dVault, account.email, name);
       await goTo(cVault, "/sharing");
-      const row = cVault.locator('[data-role="outgoing-share"]', { hasText: d.email });
+      // (C shares more than one item with D in this stack: the row of this item.)
+      const row = cVault.locator('[data-role="outgoing-item"]', { hasText: name }).locator('[data-role="outgoing-share"]', { hasText: d.email });
       await row.first().waitFor({ timeout: SLOW });
       await row.first().locator('[data-role="outgoing-stop"]').click();
       await cVault.locator('[data-role="dialog-confirm"]').click({ timeout: 20_000 });

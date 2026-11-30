@@ -27,7 +27,10 @@ import { errorKey, looksLikeEmail, spokenOf } from "./sharingFlow.mjs";
 /** What a screen reader hears for a code: each digit alone, the groups apart. @param {string[]} groups */
 export const spokenCode = spokenOf;
 
-/** How often the open page looks (without moving the lock's deadline) whether the vault is still open and what waits. */
+/**
+ * How often the open options page looks (without moving the lock's deadline, and without a request to the server) whether the
+ * vault is still open, and at the notes, the held choices and the contacts.
+ */
 const POLL_MS = 15_000;
 
 /**
@@ -107,6 +110,19 @@ export function createSharingSection(flow, texts, options = {}) {
   let reads = 0;
   /** @type {unknown} */
   let poller = null;
+  /**
+   * What each part was last drawn from: a look the page makes by itself draws a part again only when it changed, so the control
+   * that has the focus stays the same element and a screen reader is not told the same note again.
+   * @type {Map<string, string>}
+   */
+  const drawnFrom = new Map();
+  /** Whether the part `key` has to be drawn from `what`; notes it as drawn. @param {string} key @param {unknown} what */
+  const changedPart = (key, what) => {
+    const shape = JSON.stringify(what);
+    if (drawnFrom.get(key) === shape) return false;
+    drawnFrom.set(key, shape);
+    return true;
+  };
 
   /** @param {string} text */
   const say = (text) => mount(message, ...(text === "" ? [] : [document.createTextNode(text)]));
@@ -460,7 +476,31 @@ export function createSharingSection(flow, texts, options = {}) {
     if (rotate.childNodes.length === 0) drawRotate();
     const count = overview !== null && overview.ok ? (overview.contacts ?? []).length : codes !== null && codes.ok ? codes.contacts.length : null;
     if (count !== null) summary.textContent = t("settings.sharing.summary", { count });
-    if (poll && poller === null) poller = timers.setInterval(() => void refresh({ automatic: true }).catch(() => {}), POLL_MS);
+    if (overview !== null && overview.ok) {
+      drawnFrom.set("notes", JSON.stringify(overview.ended ?? []));
+      drawnFrom.set("held", JSON.stringify(overview.held ?? []));
+      drawnFrom.set("contacts", JSON.stringify((overview.contacts ?? []).map((/** @type {any} */ c) => ({ email: c.email, code: c.sharing_code, state: c.state, contactId: c.contact_id }))));
+    }
+    if (poll && poller === null) poller = timers.setInterval(() => void look().catch(() => {}), POLL_MS);
+  }
+
+  /**
+   * The options page's own look: only what this device holds (`sharing_overview`, no request to the server, the lock's deadline
+   * left as it is). A lock wipes the page; the notes, the held choices and the contacts are drawn again when they changed.
+   */
+  async function look() {
+    if (actions === null || wiped) return;
+    const mine = reads;
+    const overview = await actions.overview({ automatic: true });
+    if (mine !== reads || wiped) return;
+    if (!overview.ok) {
+      if (overview.reason === "vault_locked") lockedNow();
+      return;
+    }
+    if (changedPart("notes", overview.ended ?? [])) drawNotes(overview.ended ?? []);
+    if (changedPart("held", overview.held ?? [])) drawHeld(overview.held ?? []);
+    const list = (overview.contacts ?? []).map((/** @type {any} */ c) => ({ email: c.email, code: c.sharing_code, state: c.state, contactId: c.contact_id }));
+    if (!comparing && changedPart("contacts", list)) drawContacts(list);
   }
 
   /** The lock: every e-mail, code, name and reference on the page goes, and every dialog closes. */
@@ -471,6 +511,7 @@ export function createSharingSection(flow, texts, options = {}) {
     if (poller !== null) timers.clearInterval(/** @type {any} */ (poller));
     poller = null;
     ownCode = null;
+    drawnFrom.clear();
     closeDialogsIn(host);
     for (const part of [notes, own, contacts, add, waiting, held, outgoing, rotate, host, message]) mount(part);
     fail("");
