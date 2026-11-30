@@ -58,7 +58,8 @@ function listedOf(raw) {
 /**
  * @typedef {{ request_id: string, origin: string }} Listed the conditional request a list is for
  * @typedef {{ waiting: { host: string, kind: "create" | "get" } | null, conditional: boolean, request: Listed | null, pass: boolean, foreign: boolean }} TabState
- * @typedef {{ itemId: string, name: string, userName: string, created: number | null }} Candidate
+ * @typedef {{ itemId: string, name: string, userName: string, created: number | null, sharedBy: string | null }} Candidate `sharedBy`:
+ *   in an item another account shares with the user (the e-mail of who shares it, or ""), null for an own one
  * @typedef {{ mode: "none" | "pick" | "info", request: Listed | null, host: string, candidates: Candidate[], methods: string[] }} TabList
  */
 
@@ -103,7 +104,7 @@ export function createTabBackend(request, tabId) {
       for (const raw of Array.isArray(reply.candidates) ? reply.candidates.slice(0, 200) : []) {
         if (!isRecord(raw) || typeof raw.item_id !== "string" || !/^[0-9a-f]{32}$/.test(raw.item_id)) continue;
         const created = typeof raw.created === "number" && Number.isSafeInteger(raw.created) && raw.created > 0 ? raw.created : null;
-        candidates.push({ itemId: raw.item_id, name: siteText(raw.name), userName: siteText(raw.user_name), created });
+        candidates.push({ itemId: raw.item_id, name: siteText(raw.name), userName: siteText(raw.user_name), created, sharedBy: typeof raw.shared_by === "string" ? siteText(raw.shared_by, 254) : null });
       }
       return {
         mode: reply.mode,
@@ -281,7 +282,10 @@ export function createPopupPasskeys({
   function row(c, button) {
     const name = c.name !== "" ? bdi(c.name) : el("span", { class: "ff-pk-none" }, t("passkeys.unnamed"));
     const user = c.userName !== "" ? bdi(c.userName) : el("span", { class: "ff-pk-none" }, t("passkeys.no_username"));
-    const main = el("span", { class: "ff-pk-row-main" }, el("span", { class: "ff-pk-row-name" }, name), el("span", { class: "ff-pk-row-sub" }, user));
+    const shared = c.sharedBy === null || c.sharedBy === undefined
+      ? null
+      : el("span", { class: "ff-pk-row-sub ff-pk-shared", "data-role": "passkey-shared-by" }, c.sharedBy === "" ? t("passkeys.shared_with_you") : t("passkeys.shared_by", { email: c.sharedBy }));
+    const main = el("span", { class: "ff-pk-row-main" }, el("span", { class: "ff-pk-row-name" }, name), el("span", { class: "ff-pk-row-sub" }, user), shared);
     if (!button) return el("div", { class: "ff-pk-row ff-pk-row-info", "data-role": "passkey-popup-info", "data-item": c.itemId }, main);
     const node = action({ class: "ff-pk-row", "data-role": "passkey-popup-pick", "data-item": c.itemId }, "", () => pick(c.itemId));
     node.append(main, el("span", { class: "ff-pk-row-go", "aria-hidden": "true" }, t("passkeys.get.use")));

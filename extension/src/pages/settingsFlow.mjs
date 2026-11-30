@@ -36,6 +36,45 @@ export function passkeyErrorKey(reason) {
   return `passkeys.settings.error.${typeof reason === "string" && known.includes(reason) ? reason : "unknown"}`;
 }
 
+/** Six groups of five digits, as the core makes a sharing code. */
+const CODE = /^[0-9]{5}( [0-9]{5}){5}$/;
+
+/** The states of the own code that have a text of their own (`settings.sharing.own_state.<state>`). */
+const OWN_STATES = Object.freeze(["waiting", "no_sharing_keys", "user_keys_older", "none"]);
+
+/** The states of a contact (`settings.sharing.state.<state>`). */
+const CONTACT_STATES = Object.freeze(["here", "elsewhere", "refused"]);
+
+/**
+ * The groups of a sharing code, or null for anything else.
+ * @param {unknown} code
+ * @returns {string[] | null}
+ */
+export function codeGroups(code) {
+  return typeof code === "string" && CODE.test(code) ? code.split(" ") : null;
+}
+
+/**
+ * The sharing codes as the settings flow reads them: the own code (or why there is none) and the contacts. An answer of
+ * another shape is not shown.
+ * @typedef {{ ok: true, own: string | null, ownState: string, contacts: Array<{ email: string, code: string, state: string }> } | { ok: false, reason: string }} SharingCodes
+ */
+
+/**
+ * Reads what the background answers to `sharing_codes`, as the page shows it.
+ * @param {any} reply
+ * @returns {SharingCodes}
+ */
+export function sharingCodesOf(reply) {
+  if (reply?.ok !== true) return { ok: false, reason: typeof reply?.reason === "string" ? reply.reason : "unknown" };
+  const contacts = (Array.isArray(reply.contacts) ? reply.contacts : [])
+    .filter((/** @type {any} */ c) => typeof c?.email === "string" && codeGroups(c.sharing_code) !== null && CONTACT_STATES.includes(c.state))
+    .map((/** @type {any} */ c) => ({ email: c.email, code: c.sharing_code, state: c.state }));
+  const own = codeGroups(reply.own) === null ? null : /** @type {string} */ (reply.own);
+  const ownState = own !== null ? "open" : OWN_STATES.includes(reply.own_state) ? reply.own_state : "waiting";
+  return { ok: true, own, ownState, contacts };
+}
+
 /** @param {unknown} error */
 const reasonOf = (error) => {
   const code = /** @type {{ code?: unknown }} */ (error)?.code;
@@ -117,6 +156,17 @@ export function createSettingsFlow(request, { requestPermission = null, openTab 
   return {
     /** Reads the setting. */
     load: () => ask({}),
+    /** The sharing codes of the Sharing page (read only): the own code and the contacts' codes, made by this extension's core. */
+    sharing: Object.freeze({
+      /** @returns {Promise<SharingCodes>} */
+      async load() {
+        try {
+          return sharingCodesOf(await request("sharing_codes", {}));
+        } catch (error) {
+          return { ok: false, reason: reasonOf(error) };
+        }
+      },
+    }),
     /**
      * The steps of the "Unlock" part (the PIN and the passkeys). Nothing is asked of the background until the part, which
      * a build with unlock off does not show, calls one of them.

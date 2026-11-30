@@ -9,6 +9,8 @@
 //        to (a login that matches the frame's address by host or exactly, that has no passkey, that can be written and whose
 //        change is not waiting to be sent), whether one of them has the request's user name, the item that already holds a
 //        passkey for the same RP ID and user handle, the passkeys of the vault (for `excludeCredentials`) and the folders.
+//        The passkeys of items other accounts share with the user (`shared`) count for `excludeCredentials` too (the person
+//        can already sign in with one), but such an item is never a target: it is read only here (`shared_read_only`).
 // save   The write itself, and nothing but it decides what the page gets:
 //          1. the core makes the passkey and seals it into an item (`passkey_create`), and holds the answer for the page back;
 //          2. the sealed item is sent to the server at once, with a key of its own (`idem`). It never goes into the outbox and
@@ -154,7 +156,8 @@ function userNameOf(view) {
  * @param {Summary} s
  */
 export const attachable = (s) =>
-  (s.type ?? "login") === "login" && s.hasPasskey !== true && s.readOnly !== true && s.damaged !== true && s.quarantined !== true &&
+  (s.type ?? "login") === "login" && s.hasPasskey !== true && s.readOnly !== true && /** @type {any} */ (s).source !== "shared" &&
+  (/** @type {any} */ (s).shared ?? false) === false && s.damaged !== true && s.quarantined !== true &&
   s.blocked !== true && s.conflict !== true && s.missingOnServer !== true && s.pending !== true;
 
 /**
@@ -188,6 +191,7 @@ export function judge(error, sent) {
  *   engine: PasskeyEngine,
  *   vault: any,
  *   api: PasskeyApi,
+ *   shared?: { list(): Summary[], open(id: string): Promise<{ handle: number, view: any, close(): Promise<void> }> } | null,
  *   epoch: () => Promise<number | null>,
  *   scope: string,
  *   leftovers: Map<string, Leftover>,
@@ -205,6 +209,7 @@ export function createPasskeyWrite({
   engine,
   vault,
   api,
+  shared = null,
   epoch,
   scope,
   leftovers,
@@ -249,17 +254,35 @@ export function createPasskeyWrite({
     }
   };
 
+  /** The items other accounts share with the user (read only), or none. @returns {Summary[]} */
+  const sharedItems = () => {
+    try {
+      const list = shared?.list() ?? [];
+      return Array.isArray(list) ? list.filter((s) => typeof s?.id === "string" && ITEM_ID.test(s.id)) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  /**
+   * Whether `id` names an item another account shares with the user (its share id or the sharer's item id), and no own item.
+   * @param {unknown} id
+   */
+  const isShared = (id) =>
+    typeof id === "string" && !items().some((s) => s.id === id) && sharedItems().some((s) => s.id === id || /** @type {any} */ (s).itemId === id);
+
   /**
    * Opens the items in batches and gives each opened one to `each`; every handle is closed before this returns or throws.
    * @param {Summary[]} list @param {(opened: Array<{ summary: Summary, handle: number, view: any }>) => Promise<void>} each
+   * @param {(id: string) => Promise<any>} [openOne] how an item is opened (the engine's own, or the shared feed's)
    */
-  async function inBatches(list, each) {
+  async function inBatches(list, each, openOne = (id) => engine.open(id)) {
     for (let at = 0; at < list.length; at += BATCH) {
       const batch = list.slice(at, at + BATCH);
       /** @type {Array<{ summary: Summary, handle: number, view: any, close(): Promise<void> }>} */
       const opened = [];
       try {
-        const results = await Promise.allSettled(batch.map((s) => engine.open(s.id)));
+        const results = await Promise.allSettled(batch.map((s) => openOne(s.id)));
         results.forEach((r, i) => {
           if (r.status === "fulfilled") opened.push({ ...r.value, summary: batch[i] });
         });
@@ -296,6 +319,17 @@ export function createPasskeyWrite({
         if (existing === null && p.rp_id === rpId && sameBytes(p.user_handle, userId)) existing = { item_id: o.summary.id, name: o.summary.name ?? "" };
       }
     });
+    // The passkeys of the shared items: the core refuses a create whose page excludes one of them, as for an own one.
+    const own = new Set(all.map((s) => s.id));
+    const sharedWithPasskey = sharedItems().filter((s) => !own.has(s.id) && s.hasPasskey === true && s.damaged !== true && s.quarantined !== true);
+    if (shared !== null && sharedWithPasskey.length > 0) {
+      await inBatches(sharedWithPasskey, async (opened) => {
+        for (const o of opened) {
+          const p = o.view?.passkey;
+          if (p && typeof p.rp_id === "string" && p.cred_id instanceof Uint8Array) stored.push({ rp_id: p.rp_id, id: p.cred_id });
+        }
+      }, (id) => /** @type {NonNullable<typeof shared>} */ (shared).open(id));
+    }
     // The items a new passkey can go to: those of this address by host or exactly, by the core's own rule.
     await inBatches(all.filter(attachable), async (opened) => {
       if (targets.length >= MAX_TARGETS) return;
@@ -495,6 +529,8 @@ export function createPasskeyWrite({
       let itemId;
       let baseRev = 0;
       if (attach !== null) {
+        // An item someone else shares with the user takes no passkey of the user's.
+        if (isShared(attach.item_id)) return { kind: "refused", reason: "shared_read_only" };
         target = await engine.open(attach.item_id);
         const current = items().find((s) => s.id === attach.item_id);
         if (!current || current.rev !== attach.rev || !attachable(current) || target.view?.passkey) return { kind: "refused", reason: "not_found" };
@@ -607,6 +643,7 @@ export function createPasskeyWrite({
 
   return Object.freeze({
     scan,
+    isShared,
     save,
     /** Whether a write can be made now: the engine runs and is not stopped by the server's state. */
     ready: () => {

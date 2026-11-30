@@ -35,7 +35,7 @@ import { fileURLToPath } from "node:url";
 import { startFirefox } from "./driver.mjs";
 import { appliesTo, caseAddress, computeMatrix, loadCases, observe, specOf, writeReport } from "./passkeyCases.mjs";
 import { BRIDGE_URL, defaultManifest, e2eCertificateFile, EXTENSION_ORIGIN, openBridge, TEST_ADDON_ID, xpiPath } from "./harness.mjs";
-import { KEEP_BACKGROUND, extensionSignIn, pace, webVaultAccount } from "./e2e.mjs";
+import { KEEP_BACKGROUND, extensionSignIn, pace, webVaultAccount, webVaultSignIn } from "./e2e.mjs";
 import { addPasskey, ask } from "./unlock.mjs";
 import { freshUnlock, runActionCase, secondProfile, vaultRows, windowWatch } from "./passkeyDrive.mjs";
 import { runDemoCase } from "./passkeyDemo.mjs";
@@ -152,16 +152,18 @@ const POPUP_PAGE = `${EXTENSION_ORIGIN}/pages/popup.html`;
  * The Ferret provider: an account on the end-to-end stack (made by the first channel, signed in to by the next), the extension
  * signed in to it, the permission for https pages, the setting, and both passkey scripts registered. Comes back to the tab the
  * session was in. `revoke`: the devices an earlier run left in the account are revoked first (not for a second profile of the
- * same run, which would end the first one's device).
- * @param {import("./driver.mjs").Session} session @param {string} channel @param {{ revoke?: boolean, prf?: boolean }} [o]
+ * same run, which would end the first one's device). `account`: another account of the stack than the first (signed in to in the
+ * web vault and the extension instead of it).
+ * @param {import("./driver.mjs").Session} session @param {string} channel
+ * @param {{ revoke?: boolean, prf?: boolean, account?: { email: string, password: string, secretKey: string, qrText: string } }} [o]
  * @returns {Promise<{ tab: string, account: { email: string, password: string, secretKey: string, qrText: string } }>} the handle of the
  *   extension's tab (the test bridge page) and the account
  */
-export async function turnOnFerret(session, channel, { revoke = true, prf = false } = {}) {
+export async function turnOnFerret(session, channel, { revoke = true, prf = false, account: chosen } = {}) {
   if (!process.env.FERRET_E2E_CA_PEM) throw new Error("the Ferret provider needs the end-to-end stack (scripts/lanbox-ext.sh passkey-matrix --provider ferret)");
   const back = await session.windowHandle();
   await session.waitFor(() => session.addonInfo(TEST_ADDON_ID), 30_000, "the add-on");
-  const account = await webVaultAccount(session, channel);
+  const account = chosen ? await webVaultSignIn(session, channel, chosen) : await webVaultAccount(session, channel);
   ferretAccount = account;
   if (revoke) await revokeLeftDevices(session);
   // The account's passkey for verifying with PRF (the cases with "verify-prf"), made in the web vault while it is open here: the

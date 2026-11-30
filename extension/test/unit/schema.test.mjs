@@ -368,6 +368,7 @@ test("every UI request and reply round-trips with a sample body", () => {
     settings: [{ lock_seconds: 900 }, { lock_seconds: 900 }],
     sync_state: [{}, { running: true, status: "idle", live: "live", halted: "server_restored", warnings: ["rev_lower_than_local"], pending: 2, blocked: 1, conflicts: 1 }],
     sync_retry: [{}, { ok: false, reason: "sync_still_halted" }],
+    sharing_codes: [{}, { ok: true, own: "11111 22222 33333 44444 55555 66666", own_state: "open", contacts: [{ email: "ada@example.test", sharing_code: "12345 67890 12345 67890 12345 67890", state: "here" }] }],
     sync_older_preview: [{}, { ok: true, reupload: 3, conflicts: 1, manifest_older: false }],
     sync_accept_older: [{ confirmed: true }, { ok: true, reuploaded: 3, conflicts: 1, manifest_older: true, unreadable: 0 }],
     forget_preview: [{ server: "https://vault.example" }, { ok: true, pending: 2, shared: false }],

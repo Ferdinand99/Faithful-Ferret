@@ -233,16 +233,28 @@ const closed = (s, reason) => ({
  *   language: "en" | "nb" | string,
  *   now?: () => number,
  *   sleep?: ((ms: number) => Promise<void>) | null,
+ *   shared?: { list(): any[] } | null,
  * }} options `liveClient`: the core client of the vault that is open (every call of it is refused after a lock);
+ *   `shared`: the list of the items other accounts share with the user (the gate refuses each; null: none);
  *   `language`: the language of the labels of a new field (the web vault's); `now` and `sleep`: the clock and the wait
  *   of an Undo (tests pass their own; by default a timer that the end of the wait clears)
  */
-export function createItemWriter({ engine, liveClient, language, now = Date.now, sleep = null }) {
+export function createItemWriter({ engine, liveClient, language, now = Date.now, sleep = null, shared = null }) {
   const labels = language === "nb" ? FIELD_LABELS.nb : FIELD_LABELS.en;
   const vault = liveClient.vault;
 
-  /** @param {string} id */
-  const summaryOf = (id) => engine.list().find((s) => s.id === id);
+  /**
+   * The summary of an item: an own one, or one another account shares with the user (the feed marks it `shared`, so the
+   * gate refuses it with `shared_read_only`; it is never opened or written here).
+   * @param {string} id
+   * @returns {Summary | undefined}
+   */
+  const summaryOf = (id) => {
+    const own = engine.list().find((s) => s.id === id);
+    if (own !== undefined) return own;
+    const theirs = (shared?.list() ?? []).find((s) => s?.id === id || s?.itemId === id);
+    return theirs === undefined ? undefined : { ...theirs, shared: theirs.shared ?? true };
+  };
 
   /** Whether a write has not reached the server yet. An item the list does not show (yet) counts as pending too. @param {string} id */
   const pendingOf = (id) => summaryOf(id)?.pending !== false;

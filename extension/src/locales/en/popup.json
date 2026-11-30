@@ -76,5 +76,6 @@
   "popup.bar.label": "Navigation",
   "popup.bar.vault": "Vault",
   "popup.bar.health": "Health",
-  "popup.bar.soon": "Coming soon"
+  "popup.bar.soon": "Coming soon",
+  "popup.item.shared_by": "Shared by {email}"
 }

@@ -125,5 +125,7 @@
   "passkeys.verify.prf": "Use Windows Hello, Touch ID or a passkey",
   "passkeys.verify.recent": "Ferret was just unlocked: one click is enough.",
   "passkeys.verify.signs_in": "Ferret checks the master password by signing in to your server.",
-  "passkeys.verify.title": "Confirm it is you"
+  "passkeys.verify.title": "Confirm it is you",
+  "passkeys.shared_by": "Shared by {email}",
+  "passkeys.shared_with_you": "Shared with you"
 }

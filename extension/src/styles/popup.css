@@ -364,6 +364,23 @@ body.ff-popup[data-view="unlocked"] .ff-popup-body {
   white-space: nowrap;
 }
 
+/* "Shared by <e-mail>": an item another account shares with the user (read only). A long address is cut, never wider than the row. */
+.ff-row-shared {
+  color: var(--muted);
+  font-size: 12px;
+  font-style: italic;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ff-item .ff-row-shared {
+  display: block;
+  margin: 4px 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 .ff-star {
   color: var(--brand);
 }

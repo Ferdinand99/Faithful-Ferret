@@ -67,6 +67,7 @@ export const OFFER_ERRORS = Object.freeze([
   "sync_not_running",
   "worker_failed",
   "read_only",
+  "shared_read_only",
 ]);
 
 /** The i18n key of a refused answer. @param {unknown} reason */

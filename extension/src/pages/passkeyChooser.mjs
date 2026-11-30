@@ -262,6 +262,7 @@ export function createChooser({
   function itemRow(row, extra, verb, role, run) {
     const name = row.name !== "" ? bdi(row.name) : el("span", { class: "ff-pk-none" }, t("passkeys.unnamed"));
     const user = row.userName !== "" ? bdi(row.userName) : el("span", { class: "ff-pk-none" }, t("passkeys.no_username"));
+    const by = /** @type {any} */ (row).sharedBy;
     const button = action(
       { class: "ff-pk-row", "data-role": role, "data-item": row.itemId },
       "",
@@ -274,10 +275,21 @@ export function createChooser({
         { class: "ff-pk-row-main" },
         el("span", { class: "ff-pk-row-name" }, name),
         el("span", { class: "ff-pk-row-sub" }, user, extra !== "" ? ` · ${extra}` : null),
+        sharedLine(by),
       ),
       el("span", { class: "ff-pk-row-go", "aria-hidden": "true" }, verb),
     );
     return button;
+  }
+
+  /**
+   * The mark of a passkey in an item another account shares with the user: "Shared by <e-mail>" (or "Shared with you" when the
+   * contact book does not name who), or nothing for an own one.
+   * @param {unknown} by
+   */
+  function sharedLine(by) {
+    if (typeof by !== "string") return null;
+    return el("span", { class: "ff-pk-row-sub ff-pk-shared", "data-role": "passkey-shared-by" }, by === "" ? t("passkeys.shared_with_you") : t("passkeys.shared_by", { email: by }));
   }
 
   /**

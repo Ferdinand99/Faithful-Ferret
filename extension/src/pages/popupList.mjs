@@ -326,8 +326,18 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
         { class: "ff-row-text" },
         el("span", { class: "ff-row-name", "data-role": "row-name" }, name, row.favorite ? el("span", { class: "ff-star", role: "img", "aria-label": t("popup.item.favorite") }, " ★") : null),
         row.username !== "" ? el("span", { class: "ff-row-user", "data-role": "row-user" }, row.username) : null,
+        sharedMark(row.sharedBy),
       ),
     ];
+  }
+
+  /**
+   * "Shared by <e-mail>" on a row or an item another account shares with the user (read only), or nothing for an own item.
+   * @param {unknown} by
+   */
+  function sharedMark(by) {
+    if (typeof by !== "string" || by === "") return null;
+    return el("span", { class: "ff-row-shared", "data-role": "shared-by", dir: "auto" }, t("popup.item.shared_by", { email: by }));
   }
 
   /**
@@ -640,6 +650,7 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
         "section",
         { class: "ff-item", "data-role": "item-view" },
         el("div", { class: "ff-item-top" }, back, editButton(row, view)),
+        sharedMark(typeof view.shared_by === "string" ? view.shared_by : row.sharedBy),
         editReason(view),
         el("div", { class: "ff-item-head" }, el("span", { class: `ff-tile ${tintOf(name)}`, "aria-hidden": "true" }, initialOf(name)), el("h2", { class: "ff-item-name", "data-role": "item-name" }, name, view.favorite ? el("span", { class: "ff-star", role: "img", "aria-label": t("popup.item.favorite") }, " ★") : null)),
         copyable.includes("username") ? valueRow("username", typeof view.username === "string" ? view.username : "") : null,

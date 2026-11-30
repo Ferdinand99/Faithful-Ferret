@@ -394,7 +394,7 @@ test("no_item_or_copy_reply_carries_a_hidden_field", () => {
   // The view of an item and the answer of a copy carry names and marks only (design document, section 10.1): no stored
   // password, code, card number or security code, and no note text either (that goes down only in the reply of
   // `item_edit_open`, after the click on Edit).
-  assert.deepEqual(keysOf(UI_TYPES.item.reply).sort(), ["copyable", "edit_reason", "editable", "favorite", "name", "ok", "reason", "type", "urls", "username"]);
+  assert.deepEqual(keysOf(UI_TYPES.item.reply).sort(), ["copyable", "edit_reason", "editable", "favorite", "name", "ok", "reason", "shared_by", "type", "urls", "username"]);
   assert.deepEqual(keysOf(UI_TYPES.copy.reply).sort(), ["ok", "reason"]);
   const view = { ok: true, name: "Netflix", username: "anna", type: "login", favorite: false, urls: ["https://netflix.com"], copyable: ["username", "password"], editable: true };
   assert.deepEqual(decode(ui("item", view), UI_TYPES, { reply: true }).body, view);

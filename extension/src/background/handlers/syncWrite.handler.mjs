@@ -26,6 +26,7 @@ export const REASONS = Object.freeze([
   "vault_locked",
   "worker_failed",
   "sharing_web_vault",
+  "shared_read_only",
   "unknown",
 ]);
 

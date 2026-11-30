@@ -71,6 +71,7 @@ export const CORE_OPS = Object.freeze([
   "item_conflict",
   "item_resolve",
   "item_discard",
+  "sharing_codes",
   "page_origin",
   "same_site",
   "display_host",

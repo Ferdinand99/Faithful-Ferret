@@ -154,5 +154,6 @@
   "sync.warning.trash_copy_skipped": "Serveren slettet et element, og det ble ikke laget en kopi av det i papirkurven på denne enheten. Slettingen er likevel gjennomført her. Elementet kan ikke hentes tilbake fra papirkurven på denne enheten.",
   "sync.warning.unexpected_rev": "Serveren lagret en endring under et uventet versjonsnummer.",
   "sync.warning.unknown": "Synkroniseringen fant noe på serveren som ikke stemmer. Ingenting er slettet på denne enheten.",
-  "sync.warning.verify_deferred": "Kontrollen av sjekkpunkter er satt på pause. Et element som serveren skjulte, ble lastet opp på nytt fra denne enheten, så serverens sjekkpunkt kan ikke sammenlignes med det før elementet er endret forbi den gamle versjonen. Ingen sjekkpunkter lastes opp i mellomtiden. Ingenting er slettet."
+  "sync.warning.verify_deferred": "Kontrollen av sjekkpunkter er satt på pause. Et element som serveren skjulte, ble lastet opp på nytt fra denne enheten, så serverens sjekkpunkt kan ikke sammenlignes med det før elementet er endret forbi den gamle versjonen. Ingen sjekkpunkter lastes opp i mellomtiden. Ingenting er slettet.",
+  "sync.item.error.shared_read_only": "Dette elementet er delt med deg. Bare den som deler det, kan endre det."
 }

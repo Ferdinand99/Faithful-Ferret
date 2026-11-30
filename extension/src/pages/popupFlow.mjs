@@ -211,7 +211,7 @@ export const blockedKey = (code) => `sync.blocked.${typeof code === "string" && 
 /** The reasons of the item answers that the popup has a text for (`sync.item.error.<reason>`); any other gets `unknown`. */
 export const ITEM_ERRORS = Object.freeze([
   "not_offered", "not_shown", "not_found", "in_conflict", "conflict_changed", "conflict_unsettled", "busy", "invalid_state",
-  "sync_not_running", "vault_locked", "worker_failed", "sharing_web_vault",
+  "sync_not_running", "vault_locked", "worker_failed", "sharing_web_vault", "shared_read_only",
 ]);
 
 /** The i18n key of a refused item answer. @param {unknown} reason */
@@ -559,8 +559,8 @@ export const actionErrorKey = (reason) =>
 /**
  * @typedef {{
  *   ref: string, name: string, username: string, favorite: boolean, type: string, site: boolean, hasTotp: boolean,
- *   insecure: boolean, frameId: number | null, next?: true,
- * }} Row `hasTotp`: the item holds a one-time code, so the copy menu offers it. `next`: the item was filled in this tab a short while ago and holds a one-time code, so the page may ask for it next
+ *   insecure: boolean, frameId: number | null, next?: true, sharedBy?: string,
+ * }} Row `hasTotp`: the item holds a one-time code, so the copy menu offers it. `next`: the item was filled in this tab a short while ago and holds a one-time code, so the page may ask for it next. `sharedBy`: another account shares the item with the user (its e-mail): read only
  * @typedef {{ rows: Row[], total: number }} Section
  * @typedef {{ origin: string, host: string }} Grant a frame of the page's site that waits for its host permission
  * @typedef {{ host: string, insecure: boolean, rows: Row[], grant: Grant[] }} PageSection `host` is "" when the tab shows no web page
@@ -585,6 +585,7 @@ export function rowsOf(reply) {
       hasTotp: h.has_totp === true,
       insecure: h.insecure === true,
       ...(h.next === true ? { next: /** @type {const} */ (true) } : {}),
+      ...(typeof h.shared_by === "string" && h.shared_by !== "" ? { sharedBy: h.shared_by } : {}),
       frameId: Number.isSafeInteger(h.frame_id) && h.frame_id >= 0 ? h.frame_id : null,
     }));
 }

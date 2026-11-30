@@ -72,6 +72,7 @@ export const WITHOUT_SHARED_IMPORTS = Object.freeze({
   "src/pages/settings.mjs": "export {};\n",
   "src/pages/settingsParts.mjs": "export {};\n",
   "src/pages/settingsView.mjs": "export {};\n",
+  "src/pages/sharingView.mjs": "export {};\n",
   "src/pages/unlockDialog.mjs": "export {};\n",
   "src/pages/unlockSettings.mjs": "export {};\n",
   "src/pages/unlockWindow.mjs": "export {};\n",

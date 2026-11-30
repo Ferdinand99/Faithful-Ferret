@@ -21,6 +21,11 @@
 // Either kind can also open its item in the popup's edit form (the `edit` feature: editFlow.mjs reads `refs`; to edit
 // is not to fill), and the view of an item then says whether it may be edited (`editable`, `edit_reason`).
 //
+// The items another account shares with the user are in the same list (the sync's `items()`, after the own ones), with
+// their share id as the id: they fill, copy and give one-time codes like the user's own, and every handle and view of
+// one names who shares it (`shared_by`, the e-mail of the contact book). They are never editable (`edit_reason:
+// "shared"`): the edit form and every write of the background refuse them.
+//
 // "Fill" (`fill`): the reference must be a "fill" reference of this session for
 // this tab; the frames are fetched again and each must still be there with the
 // same origin and document and still match the item (the page matching, which
@@ -398,13 +403,24 @@ export function createFillHost({
     }
   }
 
+  /**
+   * Who shares an item with the user (the e-mail of the contact book), or null for an own item.
+   * @param {any} s
+   */
+  const sharedByOf = (s) => {
+    const by = s?.source === "shared" ? s?.shared?.by : null;
+    return typeof by === "string" && by !== "" && by.length <= 254 ? by : null;
+  };
+
   /** @param {Summary} s @param {string} ref @param {Record<string, unknown>} [extra] */
   const handleOf = (s, ref, extra = {}) => {
     const username = listText(s.username);
+    const by = sharedByOf(s);
     return {
       ref,
       name: listText(s.name),
       ...(username !== "" ? { username } : {}),
+      ...(by !== null ? { shared_by: by } : {}),
       favorite: s.favorite === true,
       // Whether the item holds a one-time code (the row's copy menu offers it); never the code.
       has_totp: s.hasTotp === true,
@@ -509,10 +525,12 @@ export function createFillHost({
       /** @type {string[]} */
       const urls = (Array.isArray(view?.urls) ? view.urls : []).map((/** @type {any} */ u) => String(u?.url ?? "")).filter((/** @type {string} */ u) => u !== "" && u.length <= 2048).slice(0, 16);
       const username = typeof user?.value === "string" ? listText(user.value) : "";
+      const by = view?.shared === true ? sharedByOf(engine().list().find((s) => s.id === entry.itemId)) : null;
       return {
         ok: true,
         name: listText(view?.name),
         ...(username !== "" ? { username } : {}),
+        ...(by !== null ? { shared_by: by } : {}),
         type: typeOf(view?.item_type),
         favorite: view?.favorite === true,
         urls,

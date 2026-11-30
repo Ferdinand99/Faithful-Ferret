@@ -119,7 +119,9 @@ export function defaultItemName(host) {
 
 /**
  * @typedef {{ origin: string, hostUnicode: string, rpId: string, rpIdUnicode: string }} Site what the core says (public text)
- * @typedef {{ itemId: string, name: string, userName: string, created: number | null }} Candidate a passkey of Ferret that can answer
+ * @typedef {{ itemId: string, name: string, userName: string, created: number | null, sharedBy: string | null }} Candidate a passkey
+ *   of Ferret that can answer; `sharedBy`: in an item another account shares with the user (the e-mail of who shares it, "" when
+ *   the contact book does not name them), null for an own one
  * @typedef {{ itemId: string, name: string, userName: string, sameUser: boolean }} Target an item a new passkey can be added to
  * @typedef {{
  *   kind: "create" | "get",
@@ -148,6 +150,9 @@ const text = (value) => (typeof value === "string" ? value : "");
 const itemId = (value) => (typeof value === "string" && /^[0-9a-f]{32}$/.test(value) ? value : null);
 /** @param {unknown} value */
 const stamp = (value) => (typeof value === "number" && Number.isSafeInteger(value) && value > 0 ? value : null);
+
+/** Who shares a candidate's item with the user, as the wire says it (an e-mail, or ""), or null for an own one. @param {unknown} raw */
+export const sharedByOf = (raw) => (typeof raw === "string" ? siteText(raw, 254) : null);
 
 /**
  * The order of the passkeys of a get request: by when each was created (oldest first), the item id breaking a tie, so two
@@ -214,7 +219,7 @@ export function viewOf(reply) {
   for (const raw of Array.isArray(reply.candidates) ? reply.candidates.slice(0, 200) : []) {
     const id = isRecord(raw) ? itemId(raw.item_id) : null;
     if (id === null || !isRecord(raw)) continue;
-    candidates.push({ itemId: id, name: siteText(raw.name), userName: siteText(raw.user_name), created: stamp(raw.created) });
+    candidates.push({ itemId: id, name: siteText(raw.name), userName: siteText(raw.user_name), created: stamp(raw.created), sharedBy: sharedByOf(raw.shared_by) });
   }
   /** @type {Target[]} */
   const targets = [];

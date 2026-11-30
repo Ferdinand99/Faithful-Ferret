@@ -682,6 +682,7 @@ export async function sessionWorld({ createSession, client = coreClient(), store
         win: null,
         ...(sync.createEngine ? { createEngine: sync.createEngine } : {}),
         ...(sync.createChannel ? { createChannel: sync.createChannel } : {}),
+        ...(sync.createFeed !== undefined ? { createFeed: sync.createFeed } : {}),
       })
     : null;
   const events = createAlarmsAndIdle();

@@ -234,9 +234,26 @@ const handle = object(
     // A candidate of a page: the first frame it was matched in, and every frame it may be filled in (the top first).
     frame_id: frameId,
     frame_ids: array(frameId, { max: 4 }),
+    // An item another account shares with the user: the e-mail of who shares it (from the contact book). Read only.
+    shared_by: email,
   },
-  { optional: ["username", "insecure", "favorite", "type", "site", "has_totp", "next", "frame_id", "frame_ids"] },
+  { optional: ["username", "insecure", "favorite", "type", "site", "has_totp", "next", "frame_id", "frame_ids", "shared_by"] },
 );
+// A passkey the chooser or the popup lists for a sign-in: the item, its name, the passkey's user name and when it was made;
+// `shared_by` for a passkey in an item another account shares with the user (the e-mail of who shares it, or "" when the
+// contact book does not name them).
+const pkCandidate = object(
+  {
+    item_id: string({ min: 32, max: 32, pattern: /^[0-9a-f]{32}$/ }),
+    name: string({ max: 1024 }),
+    user_name: string({ max: 1024 }),
+    created: nullable(integer({ min: 0, max: 8_640_000_000_000_000 })),
+    shared_by: string({ max: 254 }),
+  },
+  { optional: ["shared_by"] },
+);
+// A sharing code as the core makes it: six groups of five digits, single spaces between them.
+const sharingCode = string({ min: 35, max: 35, pattern: /^[0-9]{5}( [0-9]{5}){5}$/ });
 // A generation: a random name for a value that the background keeps for a while.
 const generationId = string({ min: 1, max: 64, pattern: ID });
 const count = integer({ min: 0, max: 1_000_000 });
@@ -569,10 +586,7 @@ export const UI_TYPES = defineTypes({
       {
         ok: boolean(),
         reason,
-        candidates: array(
-          object({ item_id: pkRequestRef, name: string({ max: 1024 }), user_name: string({ max: 1024 }), created: nullable(integer({ min: 0, max: 8_640_000_000_000_000 })) }),
-          { max: 200 },
-        ),
+        candidates: array(pkCandidate, { max: 200 }),
         recent: boolean(),
         methods: pkWays,
         online: boolean(),
@@ -635,10 +649,7 @@ export const UI_TYPES = defineTypes({
         request_id: pkRequestRef,
         origin: string({ min: 1, max: 300 }),
         host: string({ max: 300 }),
-        candidates: array(
-          object({ item_id: pkRequestRef, name: string({ max: 1024 }), user_name: string({ max: 1024 }), created: nullable(integer({ min: 0, max: 8_640_000_000_000_000 })) }),
-          { max: 200 },
-        ),
+        candidates: array(pkCandidate, { max: 200 }),
         recent: boolean(),
         methods: pkWays,
         online: boolean(),
@@ -714,8 +725,10 @@ export const UI_TYPES = defineTypes({
         copyable: array(field, { max: 3 }),
         editable: boolean(),
         edit_reason: editReason,
+        // An item another account shares with the user: who shares it (the e-mail of the contact book).
+        shared_by: email,
       },
-      { optional: ["reason", "name", "username", "type", "favorite", "urls", "copyable", "editable", "edit_reason"] },
+      { optional: ["reason", "name", "username", "type", "favorite", "urls", "copyable", "editable", "edit_reason", "shared_by"] },
     ),
   },
   // Editing in the popup (the `edit` feature; design document, section 10.11), from a top-level extension page only.
@@ -865,6 +878,24 @@ export const UI_TYPES = defineTypes({
   },
   // "Try again" after a stop of the sync.
   sync_retry: { request: empty, reply: okReply },
+  // The Sharing page of the settings (read only): the own sharing code, null while the user keys are not open
+  // (`own_state` says why: `waiting` for them, `no_sharing_keys` when the account has none this device may open yet,
+  // `user_keys_older` when the device's pin refuses what the server shows, `none` without sharing), and each contact's
+  // e-mail, code and how it stands on this device (`here`: confirmed on this device; `elsewhere`: confirmed on another
+  // device; `refused`: the pin refuses the book's keys). Codes and e-mails only, made by this extension's core: never a key.
+  sharing_codes: {
+    request: empty,
+    reply: object(
+      {
+        ok: boolean(),
+        reason,
+        own: nullable(sharingCode),
+        own_state: string({ max: 16, oneOf: ["open", "waiting", "no_sharing_keys", "user_keys_older", "none"] }),
+        contacts: array(object({ email, sharing_code: sharingCode, state: string({ max: 16, oneOf: ["here", "elsewhere", "refused"] }) }), { max: 100 }),
+      },
+      { optional: ["reason", "own", "own_state", "contacts"] },
+    ),
+  },
   // What accepting the older state of a restored server would do: how many of this device's newer changes would be sent,
   // how many items would become conflicts, and whether the server's unlock methods are older. Nothing is done.
   sync_older_preview: {
