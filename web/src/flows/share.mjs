@@ -60,14 +60,21 @@ const codeOf = (error) => /** @type {any} */ (error)?.code ?? "internal";
 const readOutgoing = ({ api }) => api.get(OUTGOING_PATH, { shape: "outgoing_res" });
 
 /**
- * @typedef {{ shareId: string, itemId: string, recipient: { accountId: string, email: string, keyGeneration: number }, paused: boolean, createdAt: number }} OutgoingShare
+ * @typedef {{
+ *   shareId: string, itemId: string, paused: boolean, createdAt: number,
+ *   recipient: { accountId: string, email: string, keyGeneration: number, keys?: Record<string, any> },
+ * }} OutgoingShare `recipient.keyGeneration` is the generation the share is sealed to; `recipient.keys` the public keys the
+ *   server shows for her now (wire form), when it gave them
  */
 
 /** The shares of an outgoing list, one entry per item and person. @param {any} out @returns {OutgoingShare[]} */
 const sharesOf = (out) => out.shares.map((/** @type {any} */ s) => ({
   shareId: s.share_id,
   itemId: s.item_id,
-  recipient: { accountId: s.recipient_id, email: s.recipient_email, keyGeneration: s.key_generation },
+  recipient: {
+    accountId: s.recipient_id, email: s.recipient_email, keyGeneration: s.key_generation,
+    ...(s.recipient_keys ? { keys: s.recipient_keys } : {}),
+  },
   paused: s.paused,
   createdAt: s.created_at,
 }));

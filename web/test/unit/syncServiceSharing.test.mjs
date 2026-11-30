@@ -9,6 +9,7 @@ import { shared } from "../../src/store/shared.mjs";
 import syncService from "../../src/services/sync.service.mjs";
 import { ACCOUNT, SERVER, VAULT } from "./idbHelpers.mjs";
 import { fakeSharingClient, keysOf, SharingServer, sharingApi } from "./sharingHelpers.mjs";
+import { sharingData } from "../../src/views/sharedSource.mjs";
 import { createFakeApi, createFakeClient, createFakeStore, FakeLocks, Model, settle, until } from "./syncHelpers.mjs";
 import { fakeClock } from "./vaultHelpers.mjs";
 
@@ -44,19 +45,23 @@ async function world() {
   const keysClient = fakeSharingClient({ accountId: ACCOUNT });
   /** The binding's re-key, over the engine's fake core: the row at the next revision, marked `fresh`. */
   const rekeys = [];
+  /** The shares the next re-key cannot seal to (their recipient's key changed): the binding ends them. */
+  const endNext = { ids: /** @type {string[]} */ ([]) };
   const rekey_item = async (handle, remaining, afterRestore) => {
     rekeys.push({ remaining, afterRestore });
     const open = engineClient.vault.handles.get(handle);
     const rev = engineClient.vault.calls.filter((c) => c[0] === "open_item").at(-1)[2] + 1;
     const made = await engineClient.vault.encrypt_item(hex16.decode(open.id), rev, { fresh: true }, handle);
-    return { item: { rev, envelope: made.envelope, tag: made.tag }, ik_commit: new Uint8Array(32), row_sig: new Uint8Array(64), reseal: [], ended: [] };
+    const ended = endNext.ids.map((id) => hex16.decode(id));
+    endNext.ids = [];
+    return { item: { rev, envelope: made.envelope, tag: made.tag }, ik_commit: new Uint8Array(32), row_sig: new Uint8Array(64), reseal: [], ended };
   };
   const clock = fakeClock();
   const store = await createFakeStore();
   const service = syncService.create({
     api, store, client: { vault: { ...keysClient.vault, ...engineClient.vault, rekey_item } }, serverUrl: SERVER, locks: new FakeLocks(), nav: { userAgent: "" }, timers: clock,
   });
-  return { server, service, clock, keyReads: () => keyReads, keysClient, engineClient, model, rekeys, throttle, store };
+  return { server, service, clock, keyReads: () => keyReads, keysClient, engineClient, model, rekeys, throttle, store, endNext };
 }
 
 /** Lets the service's work run: the feed's start, the keys, a round. */
@@ -212,4 +217,39 @@ test("replacing_the_sharing_keys_rekeys_every_share_and_the_pages_hear_of_it", a
   off();
   w.service.stop();
   assert.equal(w.service.outgoing(), null);
+});
+
+test("a_share_a_rotation_ends_is_named_for_the_sharing_page", async (t) => {
+  const w = await world();
+  t.after(() => w.service.stop());
+  const ID = "22".repeat(16);
+  const SHARE = "5e".repeat(16);
+  const content = { item_type: "login", name: "Netflix", fields: [] };
+  w.model.set(ID, { rev: 1, ...w.engineClient.wireRow(ID, 1, content) });
+  // Ada's item is shared with Bea, and signed at revision 1.
+  const bea = w.server.addAccount("bea@example.test");
+  w.server.account(bea).keys = keysOf(bea, 1);
+  const row = w.engineClient.wireRow(ID, 1, content);
+  w.server.account(ACCOUNT).items.set(ID, { rev: 1, blob: row.blob, tag: row.tag });
+  w.server.shares.set(SHARE, { id: SHARE, sharer: ACCOUNT, item: ID, recipient: bea, key_generation: 1, ik_seal: "A", grant_sig: "B", paused: false });
+  w.server.sigs.set(`${ACCOUNT}.${ID}`, { rev: 1, ik_commit: b64u.encode(new Uint8Array(32)), row_sig: b64u.encode(new Uint8Array(64)) });
+  const engine = await w.service.start(scope);
+  await run();
+  await until(() => engine.list().some((i) => i.id === ID), "the item");
+  await until(() => (w.service.outgoing() ?? []).length === 1, "the outgoing list");
+  assert.deepEqual(w.service.sharing().ended, []);
+
+  // Ada replaces her keys; the re-key of the item cannot seal to Bea (her key changed), so her share ends.
+  w.endNext.ids = [SHARE];
+  const { ended } = await w.service.sharing().rotate();
+  assert.deepEqual(ended, [{ shareId: SHARE, itemId: ID, email: "bea@example.test" }], "the rotation names the share it ended");
+  assert.equal(w.server.shares.has(SHARE), false, "ended on the server in the re-key's request");
+  assert.deepEqual(w.service.outgoing(), [], "it left the list of the user's shares");
+  assert.deepEqual(w.service.sharing().ended.map((e) => e.email), ["bea@example.test"], "and is kept to be named");
+
+  // The Sharing page's data names it, with the item's name, until it is dismissed.
+  const data = sharingData({ sync: w.service, engine });
+  assert.deepEqual(data.health().ended, [{ shareId: SHARE, email: "bea@example.test", name: "Netflix" }]);
+  data.dismissEnded(SHARE);
+  assert.deepEqual(data.health().ended, []);
 });

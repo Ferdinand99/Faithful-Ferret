@@ -9,7 +9,7 @@
 //
 // `sharingData` is what the Sharing page reads and does, over the flows of sharing (`flows/contacts.mjs`,
 // `flows/share.mjs`) and the sync service's `sharing()`.
-import { confirmContact, contactsOf, loadContacts, lookupContact, removeContact } from "../flows/contacts.mjs";
+import { confirmContact, contactsOf, loadContacts, lookupContact, publicOf, removeContact } from "../flows/contacts.mjs";
 import { outgoingShares, resumeShare, shareItem, stopSharing } from "../flows/share.mjs";
 
 /**
@@ -138,6 +138,9 @@ export function onlineNow(engine) {
  */
 const emailsOf = (list, ids) => ids.map((id) => list.find((share) => share.shareId === id)?.recipient.email).filter((email) => typeof email === "string");
 
+/** A Sharing page looks up at most this many contacts that no share shows the keys of (the server limits look-ups). */
+export const MAX_STATE_LOOKUPS = 10;
+
 /**
  * What the Sharing page reads and does, over the sync service's sharing (`sync.sharing()`) and the feed.
  * @param {{ sync: any, engine: any, source?: import("../views/sharedSource.mjs").SharedSource }} vault
@@ -194,7 +197,49 @@ export function sharingData({ sync, engine, source = sharedSourceOf(sync) }) {
       void now.maintain();
       return { ended: emailsOf(before, ended) };
     },
-    rotate: () => need().rotate(),
+    rotate: async () => {
+      const { code, ended } = await need().rotate();
+      return { code, ended: (ended ?? []).map((/** @type {any} */ e) => e.email) };
+    },
+    dismissEnded: (shareId) => env()?.dismissEnded(shareId),
+    contactStates: async (contacts, outgoing = null) => {
+      const now = need();
+      /** @type {Map<string, "verified" | "changed" | "refused">} */
+      const states = new Map();
+      // What is known without a request: the feed found a sharer's key changed or older, and the outgoing list carries the keys
+      // the server shows now for each recipient. The core compares those with the book and the device's pins.
+      for (const w of source.health()?.waiting ?? []) {
+        if (w.state === "key_changed") states.set(w.sharerId, "changed");
+        else if (w.state === "key_older") states.set(w.sharerId, "refused");
+      }
+      /** @type {Map<string, { email: string, keys: Record<string, any> }>} */
+      const shown = new Map();
+      for (const share of outgoing ?? source.outgoing() ?? []) {
+        if (share.recipient.keys) shown.set(share.recipient.accountId, { email: share.recipient.email, keys: share.recipient.keys });
+      }
+      let lookups = 0;
+      for (const contact of contacts) {
+        if (states.has(contact.accountId) || contact.refused) continue;
+        const known = shown.get(contact.accountId);
+        if (!known && lookups >= MAX_STATE_LOOKUPS) continue;
+        try {
+          let state;
+          if (known) {
+            state = (await now.client.vault.contact_candidate(publicOf(contact.accountId, known.keys), known.email)).state;
+          } else {
+            lookups += 1;
+            state = (await lookupContact(now, contact.email)).state;
+          }
+          if (state === "changed" || state === "verified") states.set(contact.accountId, state);
+        } catch (error) {
+          const code = /** @type {any} */ (error)?.code;
+          const status = /** @type {any} */ (error)?.status;
+          if (code === "contact_key_older") states.set(contact.accountId, "refused");
+          else if (status === 429 || status === 0) lookups = MAX_STATE_LOOKUPS; // throttled or offline: no more look-ups now
+        }
+      }
+      return states;
+    },
     // A held choice is a "Keep mine" or a restore from the trash: its item may not be in the list (a deleted one has no name here).
     held: () => (env()?.held() ?? []).map((/** @type {string} */ id) => nameOf(id) ?? ""),
     health: () => {
@@ -207,6 +252,7 @@ export function sharingData({ sync, engine, source = sharedSourceOf(sync) }) {
         recordFull: health?.recordFull === true,
         refused: Array.isArray(health?.refused) ? health.refused.length : 0,
         offline: health?.offline === true,
+        ended: (env()?.ended ?? []).map((/** @type {any} */ e) => ({ shareId: e.shareId, email: e.email, name: nameOf(e.itemId) })),
       };
     },
     online: () => onlineNow(engine),

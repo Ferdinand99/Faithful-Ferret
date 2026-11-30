@@ -2,8 +2,10 @@
 // states and the rotation).
 //
 //   - "Your sharing code": the user's own code, six groups, for the people who add her;
-//   - "Contacts": the people she confirmed, each with the code of the keys she confirmed, a warning where this
-//     device refuses the keys the book holds, "Compare again" and "Remove" (removing ends no share);
+//   - "Contacts": the people she confirmed, each with the code of the keys she confirmed and its state: confirmed, key
+//     changed (the server shows other or newer keys for the person: compare all 30 digits again), or key refused (this
+//     device refuses the keys the book holds, or the server shows older ones); "Compare codes again" and "Remove"
+//     (removing ends no share);
 //   - "Add contact": the e-mail, the lookup, then the comparison of all 30 digits ("All 30 digits match" or
 //     "They don't match", which adds nothing);
 //   - "Waiting for you": shares from people who are not confirmed (with "Confirm"), or whose key changed;
@@ -14,7 +16,9 @@
 //
 // Notes at the top say what the feed found: the data of a sharer was restored, the server showed an older contact
 // book or older own keys (an attack or a restore this device did not accept: refused, never taken), the device's
-// record is full or could not be opened, a newer version of a shared item did not check out.
+// record is full or could not be opened, a newer version of a shared item did not check out. They also name each share
+// that a re-key of the sharer's side ended because its recipient could no longer be sealed to (a rotation of the keys,
+// an accepted restore, a re-key the server asked for): it left "You share", and the note says why, until dismissed.
 //
 // Everything the page shows comes from the flows through `data` (sharing.route.mjs): e-mails, item names, finished
 // codes and states. It never sees a key.
@@ -37,9 +41,15 @@ import { compareStep, sharingCodeView } from "./sharingCode.mjs";
  * @property {(itemId: string) => string | null} itemName the name of an own item on this device, or null
  * @property {(itemId: string, shareIds: string[]) => Promise<{ ended: string[] }>} stop answers the e-mails whose share ended too
  * @property {(shareId: string) => Promise<{ ended: string[] }>} resume answers the e-mails whose share ended first
- * @property {() => Promise<{ code: string }>} rotate "Replace my sharing keys"
+ * @property {() => Promise<{ code: string, ended: string[] }>} rotate "Replace my sharing keys"; `ended`: the e-mails whose share the re-keys ended
+ * @property {(shareId: string) => void} dismissEnded the user has read the note of an ended share
+ * @property {(contacts: import("../flows/contacts.mjs").Contact[], outgoing?: import("../flows/share.mjs").OutgoingShare[] | null) => Promise<Map<string, "verified" | "changed" | "refused">>} [contactStates]
+ *   how each contact stands against the keys the server shows now (a contact left out is shown as confirmed)
  * @property {() => string[]} held the names of the choices that wait for the sharing keys
- * @property {() => { restored: string[], bookCode: string | null, recordUnreadable: boolean, recordFull: boolean, refused: number, offline: boolean }} health
+ * @property {() => {
+ *   restored: string[], bookCode: string | null, recordUnreadable: boolean, recordFull: boolean, refused: number, offline: boolean,
+ *   ended: Array<{ shareId: string, email: string, name: string | null }>,
+ * }} health
  * @property {() => boolean} online
  * @property {() => Promise<unknown>} refresh reads the feed again (after a confirmation)
  * @property {(fn: () => void) => () => void} on calls `fn` when something above changed
@@ -60,13 +70,15 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
   const host = el("div", { class: "dialog-host", "data-role": "dialog-host" });
   const notes = el("div", { class: "sharing-notes", "data-role": "sharing-notes" });
   const message = el("p", { class: "status", role: "status", "data-role": "sharing-message" });
-  const ownBox = el("div", { "data-role": "sharing-own" });
+  const ownBox = el("section", { class: "sharing-section", "data-role": "sharing-own" });
   const contactsList = el("ul", { class: "sharing-list", "data-role": "contacts-list" });
-  const addBox = el("div", { "data-role": "add-contact" });
-  const waitingBox = el("div", { "data-role": "waiting" });
-  const heldBox = el("div", { "data-role": "held" });
-  const outBox = el("div", { "data-role": "outgoing" });
-  const rotateBox = el("div", { "data-role": "rotate" });
+  const addBox = el("section", { class: "sharing-section", "data-role": "add-contact" });
+  const waitingBox = el("section", { class: "sharing-section", "data-role": "waiting" });
+  const heldBox = el("section", { class: "sharing-section", "data-role": "held" });
+  const outBox = el("section", { class: "sharing-section", "data-role": "outgoing" });
+  const rotateBox = el("section", { class: "sharing-section", "data-role": "rotate" });
+  /** How each contact stands against the keys the server shows now (`contactStates`); a contact not in it is confirmed. @type {Map<string, string>} */
+  let states = new Map();
   let gone = false;
   /** The contacts as last read, for the codes and the states. @type {import("../flows/contacts.mjs").Contact[]} */
   let contacts = [];
@@ -94,6 +106,19 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     if (health.recordFull) note("info", t("sharing.health.record_full"));
     if (health.refused > 0) note("info", t("sharing.health.refused"));
     if (health.offline) note("info", t("sharing.health.offline"));
+    // A share a re-key ended: said until the user dismisses it.
+    for (const ended of health.ended ?? []) {
+      const name = ended.name === null ? t("sharing.out.unnamed_item") : ended.name === "" ? t("vault.item.unnamed") : ended.name;
+      const dismiss = el("button", { type: "button", class: "btn btn-secondary btn-sm", "aria-label": t("sharing.health.ended_dismiss_label", { name, email: ended.email }), "data-role": "ended-dismiss" }, t("vault.banner.dismiss"));
+      dismiss.addEventListener("click", () => {
+        if (!touch()) return;
+        data.dismissEnded(ended.shareId);
+        renderNotes();
+        /** @type {any} */ (message).focus?.();
+      });
+      out.push(el("div", { class: "notice notice-warning", role: "status", "data-role": "sharing-note", "data-note": "ended", "data-share": ended.shareId },
+        el("p", null, t("sharing.health.ended", { name, email: ended.email })), el("div", { class: "actions" }, dismiss)));
+    }
     mount(notes, ...out);
   }
 
@@ -194,12 +219,14 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
         await reload();
       });
       const since = formatMoment(contact.verifiedAt, locale);
-      return el("li", { class: "sharing-row", "data-role": "contact", "data-state": contact.refused ? "refused" : "verified" },
+      const state = contact.refused || states.get(contact.accountId) === "refused" ? "refused" : states.get(contact.accountId) === "changed" ? "changed" : "verified";
+      const mark = { refused: ["mark-blocked", "sharing.contacts.refused_mark"], changed: ["mark-blocked", "sharing.contacts.changed_mark"], verified: ["mark-verified", "sharing.contacts.verified"] }[state];
+      return el("li", { class: "sharing-row", "data-role": "contact", "data-state": state },
         el("div", { class: "sharing-row-head" },
           el("strong", { class: "sharing-email" }, contact.email),
-          el("span", { class: `mark ${contact.refused ? "mark-blocked" : "mark-verified"}`, "data-role": "contact-state" },
-            t(contact.refused ? "sharing.contacts.refused_mark" : "sharing.contacts.verified"))),
-        contact.refused ? el("p", { class: "sharing-warn", role: "note", "data-role": "contact-refused" }, t("sharing.contacts.refused", { email: contact.email })) : null,
+          el("span", { class: `mark ${mark[0]}`, "data-role": "contact-state" }, t(mark[1]))),
+        state === "refused" ? el("p", { class: "sharing-warn", role: "note", "data-role": "contact-refused" }, t("sharing.contacts.refused", { email: contact.email })) : null,
+        state === "changed" ? el("p", { class: "sharing-warn", role: "note", "data-role": "contact-changed" }, t("sharing.contacts.changed", { email: contact.email })) : null,
         sharingCodeView({ t, code: contact.code, label: t("sharing.contacts.code_label", { email: contact.email }), role: "contact-code" }),
         since === null ? null : el("p", { class: "help" }, t("sharing.contacts.since", { time: since })),
         el("div", { class: "actions" }, again, remove),
@@ -292,7 +319,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
         known === null ? el("strong", null, name) : el("a", { href: `#/items/${itemId}`, class: "sharing-item-name", "data-role": "outgoing-item-link" }, name),
         el("ul", { class: "sharing-list" }, ...shares.map((share) => {
           const email = share.recipient.email;
-          const stop = el("button", { type: "button", class: "btn btn-danger btn-sm", "aria-label": t("sharing.out.stop_label", { name, email }), "data-role": "outgoing-stop" }, t("sharing.out.stop"));
+          const stop = el("button", { type: "button", class: "btn btn-secondary btn-sm", "aria-label": t("sharing.out.stop_label", { name, email }), "data-role": "outgoing-stop" }, t("sharing.out.stop"));
           stop.addEventListener("click", async () => {
             if (!touch()) return;
             if (!data.online()) {
@@ -352,8 +379,8 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
       }
       say(t("sharing.rotate.busy"));
       try {
-        await data.rotate();
-        say(t("sharing.rotate.done"));
+        const { ended } = await data.rotate();
+        say([t("sharing.rotate.done"), ...ended.map((email) => t("sharing.stop.ended_too", { email }))].join(" "));
       } catch (error) {
         say(shareErrorText(t, error));
       }
@@ -375,8 +402,17 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     } else {
       outgoingError = out.reason;
     }
-    renderContacts();
+    if (!comparing) renderContacts();
     renderOutgoing();
+    // How each contact stands against the keys the server shows now: a contact who replaced her keys is "Key changed".
+    if (typeof data.contactStates === "function" && contacts.length > 0) {
+      try {
+        states = await data.contactStates(contacts, outgoing);
+      } catch {
+        return;
+      }
+      if (!gone && !comparing) renderContacts();
+    }
   }
 
   /** What follows the feed and the keys without the network. */
@@ -384,7 +420,10 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     if (gone) return;
     renderNotes();
     renderOwn();
-    if (!comparing) renderWaiting();
+    if (!comparing) {
+      renderWaiting();
+      renderContacts();
+    }
     renderHeld();
   }
 
@@ -394,7 +433,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     notes,
     message,
     ownBox,
-    el("div", { "data-role": "contacts" }, el("h2", null, t("sharing.contacts.heading")), contactsList),
+    el("section", { class: "sharing-section", "data-role": "contacts" }, el("h2", null, t("sharing.contacts.heading")), contactsList),
     addBox,
     waitingBox,
     heldBox,

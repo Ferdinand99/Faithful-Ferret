@@ -23,9 +23,15 @@ import { compareStep } from "./sharingCode.mjs";
 /** The refusals of sharing with a text of their own under `sharing.error.` (each may name `{email}`). */
 export const SHARE_ERRORS = Object.freeze([
   "no_sharing_keys", "not_found", "key_changed", "quota_exceeded", "record_full", "sync_pending", "network", "throttled", "conflict",
-  "contact_key_older", "contacts_full", "sharing_keys", "user_keys_missing", "user_keys_older", "shares_changed", "invalid_email", "offline",
-  "unauthorized", "busy",
+  "contact_key_older", "contact_key_changed", "contact_unverified", "contacts_full", "user_keys_older", "shares_changed", "invalid_email",
+  "offline", "unauthorized", "busy",
 ]);
+
+/**
+ * The refusals that mean the user keys are not open yet. On these pages nothing is kept for later (unlike a held "Keep mine"):
+ * the user tries again once they are.
+ */
+const KEYS_NOT_OPEN = Object.freeze(["sharing_keys", "user_keys_missing"]);
 
 /**
  * The text of a refusal of sharing. Only the code is read; the message of an error is never shown.
@@ -33,6 +39,7 @@ export const SHARE_ERRORS = Object.freeze([
  */
 export function shareErrorText(t, error, vars = {}) {
   const code = codeOf(error);
+  if (KEYS_NOT_OPEN.includes(code)) return t("sharing.error.keys_not_open");
   return t(SHARE_ERRORS.includes(code) ? `sharing.error.${code}` : "sharing.error.unknown", { email: "", ...vars });
 }
 
@@ -57,11 +64,36 @@ function focusables(root) {
 }
 
 /**
- * A modal dialog in `host`: a heading and a body that the caller fills. Escape closes it, Tab stays in it, and
- * closing it gives the focus back to `opener`.
- * @param {{ t: Translate, host: HTMLElement, title: string, opener?: any, role?: string }} options
+ * Makes everything in the vault's frame outside `node` inert (not clickable, not focusable, hidden from assistive
+ * technology), as a modal dialog needs; answers the function that undoes it. Only what this call made inert is given back.
+ * It stops at the frame (`data-role="shell"`): what a lock or a new screen puts in place of the frame's content starts
+ * fresh, so nothing outside the frame can stay inert when a dialog is left open.
+ * @param {any} node
+ * @returns {() => void}
  */
-export function openDialog({ t, host, title, opener = null, role = "share-dialog" }) {
+function inertAround(node) {
+  /** @type {any[]} */
+  const made = [];
+  const top = /** @type {any} */ (globalThis).document?.body ?? null;
+  for (let at = node; at?.parentNode && at !== top && at.getAttribute?.("data-role") !== "shell"; at = at.parentNode) {
+    for (const sibling of at.parentNode.childNodes ?? []) {
+      if (sibling === at || sibling.nodeType !== 1 || sibling.getAttribute?.("inert") !== null) continue;
+      sibling.setAttribute("inert", "");
+      made.push(sibling);
+    }
+  }
+  return () => {
+    for (const sibling of made) sibling.removeAttribute?.("inert");
+  };
+}
+
+/**
+ * A modal dialog in `host`: a heading and a body that the caller fills. The rest of the page is inert while it is open,
+ * Escape closes it, Tab stays in it, and closing it gives the focus back to `opener` (or, when the opener has left the
+ * page, to what `fallback` gives).
+ * @param {{ t: Translate, host: HTMLElement, title: string, opener?: any, fallback?: () => any, role?: string }} options
+ */
+export function openDialog({ t, host, title, opener = null, fallback, role = "share-dialog" }) {
   dialogs += 1;
   const titleId = `sharing-dialog-${dialogs}`;
   const heading = el("h2", { id: titleId, tabindex: "-1" }, title);
@@ -75,9 +107,12 @@ export function openDialog({ t, host, title, opener = null, role = "share-dialog
   const finish = () => {
     if (!open) return;
     open = false;
+    release();
     root.remove();
     for (const fn of closing) fn();
-    /** @type {any} */ (opener)?.focus?.();
+    // The opener may have been drawn again meanwhile (the page follows the shares): then the fallback takes the focus.
+    const back = opener && /** @type {any} */ (opener).isConnected !== false ? opener : fallback?.() ?? null;
+    /** @type {any} */ (back)?.focus?.();
   };
   close.addEventListener("click", finish);
   root.addEventListener("keydown", (/** @type {any} */ event) => {
@@ -101,6 +136,7 @@ export function openDialog({ t, host, title, opener = null, role = "share-dialog
     }
   });
   host.appendChild(root);
+  const release = inertAround(root);
   return {
     root,
     body,
@@ -275,14 +311,15 @@ export function shareDialog({ t, host, name, opener, own, online, lookup, confir
  * (their key changed), says that `email` has seen the password, and offers "Change password now" when the item is
  * on this device (`changePassword`).
  * @param {{
- *   t: Translate, host: HTMLElement, name: string, email: string, opener?: any,
+ *   t: Translate, host: HTMLElement, name: string, email: string, opener?: any, fallback?: () => any,
  *   stop: () => Promise<{ ended: string[] }>,
  *   changePassword?: (() => void) | null,
  *   onStopped?: () => void,
- * }} options `stop` answers the e-mails of the shares that ended too
+ * }} options `stop` answers the e-mails of the shares that ended too; `fallback` gives what takes the focus when the dialog
+ *   closes and the opener has left the page (a stop redraws the list it was in)
  * @returns {Promise<boolean>} whether the share was stopped
  */
-export async function stopDialog({ t, host, name, email, opener, stop, changePassword = null, onStopped }) {
+export async function stopDialog({ t, host, name, email, opener, fallback, stop, changePassword = null, onStopped }) {
   const yes = await askConfirm({
     t, host, title: "sharing.stop.title", body: "sharing.stop.body", confirm: "sharing.stop.confirm", cancel: "sharing.dialog.cancel", vars: { name, email },
   });
@@ -290,7 +327,7 @@ export async function stopDialog({ t, host, name, email, opener, stop, changePas
     /** @type {any} */ (opener)?.focus?.();
     return false;
   }
-  const dialog = openDialog({ t, host, title: t("sharing.stop.heading", { name }), opener, role: "stop-dialog" });
+  const dialog = openDialog({ t, host, title: t("sharing.stop.heading", { name }), opener, ...(fallback ? { fallback } : {}), role: "stop-dialog" });
   const status = el("p", { class: "status", role: "status", "data-role": "stop-status" }, t("sharing.stop.busy"));
   dialog.show(status);
   /** @type {any} */ (dialog.heading).focus?.();

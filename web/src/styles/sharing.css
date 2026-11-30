@@ -1,10 +1,41 @@
 /* Sharing: the Sharing page, the 30-digit codes, the comparison step, the share dialog and the marks of shared
    items. Colours and components come from base.css; nothing is said by colour alone (every mark has its words). */
 
-.sharing-page > h2,
-.sharing-page [data-role] > h2 {
+/* Each part of the page is a section of its own: a rule above it, room around it, and its heading close to what it heads. */
+.sharing-section {
   margin-top: var(--sp-6);
+  padding-top: var(--sp-5);
+  border-top: 1px solid var(--line);
+}
+
+.sharing-section:empty,
+.sharing-section[hidden] {
+  display: none;
+}
+
+.sharing-section > h2 {
+  margin: 0 0 var(--sp-3);
   font-size: 1.0625rem;
+}
+
+.sharing-section > p {
+  margin: 0 0 var(--sp-3);
+}
+
+.sharing-section > .actions {
+  margin-top: var(--sp-3);
+}
+
+.sharing-add-form > label {
+  font-weight: 500;
+}
+
+.sharing-row > .actions {
+  margin-top: var(--sp-2);
+}
+
+.sharing-notes .notice > .actions {
+  margin-top: var(--sp-2);
 }
 
 .sharing-notes > * + * {

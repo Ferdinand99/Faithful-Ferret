@@ -398,11 +398,12 @@ export function createSharedFeed({ api, client, store, scope, now = Date.now, ti
         // A new grant or other sharer keys: the last good row stays only if the new grant opens it.
         entry.grant = grant;
       }
-      /** The grant was opened again in this round: a share that was refused before (and so taken off the store) is kept again. */
+      /** A share that was refused before (and so taken off the store) and opens again in this round is kept again. */
+      const wasClosed = entry.share === null || entry.state !== "open";
       let reopened = false;
       if (!known || entry.share === null || entry.bookRev !== bookRev) {
         if (!(await openGrant(entry))) continue;
-        reopened = true;
+        reopened = wasClosed;
         if (entry.row !== null) {
           try {
             entry.view = await viewOf(entry, entry.row);

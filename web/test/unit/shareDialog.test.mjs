@@ -212,3 +212,50 @@ test("stopping_offers_to_change_the_password", async () => {
     assert.equal(find(host3, "stop-change-password"), null);
   });
 });
+
+test("the_share_dialog_makes_the_page_inert_and_tab_goes_round_inside", async () => {
+  await withDom(async () => {
+    const page = globalThis.document.createElement("div");
+    const before = globalThis.document.createElement("button");
+    const host = globalThis.document.createElement("div");
+    const after = globalThis.document.createElement("button");
+    for (const node of [before, after]) node.removeAttribute = (name) => node.attributes.delete(name);
+    page.appendChild(before);
+    page.appendChild(host);
+    page.appendChild(after);
+    const made = shareDialog({
+      t, host, name: "Netflix", own: () => OWN, online: () => true,
+      lookup: async () => ({}), confirm: async () => {}, share: async () => {},
+    });
+    assert.equal(before.getAttribute("inert"), "", "what is outside the dialog cannot be used while it is open");
+    assert.equal(after.getAttribute("inert"), "");
+    // Tab from the last control goes to the first, Shift+Tab from the first to the last.
+    const box = find(host, "share-dialog");
+    const focusable = [find(box, "dialog-close"), find(box, "share-email"), find(box, "share-next"), find(box, "share-cancel")];
+    let focused = null;
+    for (const node of focusable) node.focus = () => (focused = node);
+    globalThis.document.activeElement = focusable.at(-1);
+    let e = await fire(box, "keydown", { key: "Tab" });
+    assert.equal(focused, focusable[0]);
+    assert.equal(e.prevented, true);
+    globalThis.document.activeElement = focusable[0];
+    e = await fire(box, "keydown", { key: "Tab", shiftKey: true });
+    assert.equal(focused, focusable.at(-1));
+    assert.equal(e.prevented, true);
+    // Closed: the page can be used again.
+    made.close();
+    assert.equal(before.getAttribute("inert"), null);
+    assert.equal(after.getAttribute("inert"), null);
+  });
+});
+
+test("the_core_s_refusals_and_keys_that_are_not_open_have_their_own_texts", () => {
+  assert.ok(shareErrorText(t, coded("contact_unverified"), { email: "x@example.test" }).includes("You have not confirmed x@example.test"));
+  assert.ok(shareErrorText(t, coded("contact_key_changed"), { email: "x@example.test" }).includes("has changed"));
+  // On these pages nothing waits for the keys: the text says to try again, not that the choice is kept.
+  for (const code of ["sharing_keys", "user_keys_missing"]) {
+    const text = shareErrorText(t, coded(code));
+    assert.equal(text, "Waiting for the sharing keys. Try again in a moment.");
+    assert.ok(!text.includes("kept"));
+  }
+});

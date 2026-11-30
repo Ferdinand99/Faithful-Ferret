@@ -10,6 +10,7 @@ import { createI18n } from "../../src/i18n.mjs";
 import { sharingView } from "../../src/views/sharing.mjs";
 import { codeGroups, spokenCode } from "../../src/views/sharingCode.mjs";
 import route from "../../src/routes/sharing.route.mjs";
+import { MAX_STATE_LOOKUPS, sharingData } from "../../src/views/sharedSource.mjs";
 import { web } from "./helpers.mjs";
 import { all, click, find, settle, submit, textOf, withDom } from "./vaultHelpers.mjs";
 
@@ -73,10 +74,11 @@ function fakeData(over = {}) {
     },
     rotate: async () => {
       calls.push("rotate");
-      return { code: OWN };
+      return { code: OWN, ended: [] };
     },
+    dismissEnded: () => {},
     held: () => ["Mail"],
-    health: () => ({ restored: [], bookCode: null, recordUnreadable: false, recordFull: false, refused: 0, offline: false }),
+    health: () => ({ restored: [], bookCode: null, recordUnreadable: false, recordFull: false, refused: 0, offline: false, ended: [] }),
     online: () => true,
     refresh: async () => calls.push("refresh"),
     on: (fn) => {
@@ -201,4 +203,84 @@ test("the_sharing_route_needs_an_open_vault", async () => {
   assert.equal(route.menu, "account");
   assert.equal(route.title, "sharing.title");
   assert.equal(t("sharing.title"), "Sharing");
+});
+
+test("a_share_a_re_key_ended_is_named_until_it_is_dismissed", async () => {
+  await withDom(async () => {
+    let ended = [{ shareId: "e1", email: "ingrid@example.test", name: "Netflix" }];
+    const dismissed = [];
+    const { root } = await page({
+      health: () => ({ restored: [], bookCode: null, recordUnreadable: false, recordFull: false, refused: 0, offline: false, ended }),
+      dismissEnded: (id) => {
+        dismissed.push(id);
+        ended = ended.filter((e) => e.shareId !== id);
+      },
+      rotate: async () => ({ code: OWN, ended: ["kari@example.test"] }),
+    });
+    const endedNotes = () => all(root, "sharing-note").filter((n) => n.getAttribute("data-note") === "ended");
+    assert.equal(endedNotes().length, 1);
+    assert.ok(textOf(endedNotes()[0]).includes("The share of “Netflix” with ingrid@example.test ended: their key has changed."));
+    await click(find(endedNotes()[0], "ended-dismiss"));
+    assert.deepEqual(dismissed, ["e1"]);
+    assert.equal(endedNotes().length, 0);
+
+    // A rotation names the shares its re-keys ended.
+    const rotating = click(find(root, "rotate-keys")); // waits for the answer to the question
+    await settle();
+    await click(find(root, "dialog-confirm"));
+    await rotating;
+    await settle();
+    assert.ok(textOf(find(root, "sharing-message")).includes("The share with kari@example.test ends too: their key has changed."));
+  });
+});
+
+test("a_contact_with_new_keys_says_key_changed_and_offers_to_compare_again", async () => {
+  await withDom(async () => {
+    const { root } = await page({ contactStates: async (contacts) => new Map(contacts.map((c) => [c.accountId, "changed"])) });
+    await settle();
+    const contact = find(root, "contact");
+    assert.equal(contact.getAttribute("data-state"), "changed");
+    assert.equal(textOf(find(contact, "contact-state")).trim(), "Key changed");
+    assert.ok(textOf(find(contact, "contact-changed")).includes("kari@example.test has new keys."));
+    assert.equal(textOf(find(contact, "contact-compare-again")).trim(), "Compare codes again");
+  });
+});
+
+test("contact_states_come_from_the_keys_the_server_shows_and_a_few_lookups", async () => {
+  const contact = (id, email) => ({ accountId: id, email, keyGeneration: 1, verifiedAt: 1, code: OWN, here: true, refused: false });
+  const kari = contact("1".repeat(32), "kari@example.test");
+  const per = contact("2".repeat(32), "per@example.test");
+  const ola = contact("3".repeat(32), "ola@example.test");
+  const many = Array.from({ length: MAX_STATE_LOOKUPS + 3 }, (_, i) => contact(`4${String(i).padStart(31, "0")}`, `x${i}@example.test`));
+  const looked = [];
+  const env = {
+    api: {
+      post: async (_path, body) => {
+        const { email } = JSON.parse(typeof body === "string" ? body : new TextDecoder().decode(body));
+        looked.push(email);
+        return { account_id: "9".repeat(32), email, keys: { key_generation: 2, sign_public: "AA", seal_public: "AA", self_sig: "AA" } };
+      },
+    },
+    client: {
+      vault: {
+        contact_candidate: async (_pub, email) => ({ code: OWN, state: email === "kari@example.test" ? "changed" : "verified", pending: 1 }),
+      },
+    },
+  };
+  const sync = {
+    sharing: () => env,
+    sharedFeed: () => ({ list: () => [], health: () => ({ waiting: [{ shareId: "s", sharerId: per.accountId, state: "key_changed" }] }), onChange: () => () => {} }),
+    outgoing: () => null,
+  };
+  const data = sharingData({ sync, engine: { list: () => [] } });
+  const outgoing = [{
+    shareId: "o", itemId: "i", paused: false, createdAt: 1,
+    recipient: { accountId: kari.accountId, email: kari.email, keyGeneration: 1, keys: { key_generation: 2, sign_public: "AA", seal_public: "AA", self_sig: "AA" } },
+  }];
+  const states = await data.contactStates([kari, per, ola, ...many], outgoing);
+  assert.equal(states.get(kari.accountId), "changed", "a recipient's keys from the outgoing list, compared by the core");
+  assert.equal(states.get(per.accountId), "changed", "a sharer whose key the feed found changed");
+  assert.equal(states.get(ola.accountId), "verified", "another contact is looked up");
+  assert.ok(!looked.includes(kari.email) && !looked.includes(per.email), "no look-up where the keys are known");
+  assert.equal(looked.length, MAX_STATE_LOOKUPS, "at most a few look-ups per visit");
 });

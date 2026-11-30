@@ -111,11 +111,19 @@ export default {
      *   keys: { code: string | null, error: string | null }, keysRunning: Promise<void> | null, keysTimer: any, keysWait: number,
      *   keysRetryAfter: number | null, keysNotBefore: number,
      *   sharedIds: Set<string> | null, lastError: string | null,
-     *   outgoing: import("../flows/share.mjs").OutgoingShare[] | null, rekeyAll: boolean,
-     *   off: () => void, offFeed: () => void, timer: any, running: Promise<void> | null,
+     *   outgoing: import("../flows/share.mjs").OutgoingShare[] | null, rekeyAll: boolean, again: boolean,
+     *   ended: EndedShare[],
+     *   off: () => void, offFeed: () => void, timer: any, running: Promise<EndedShare[]> | null,
      * } | null}
      */
     let sharing = null;
+    /**
+     * A share that a re-key of the sharer's side ended because its recipient could no longer be sealed to (her key changed,
+     * or she is no longer confirmed): the Sharing page names it until the user dismisses it.
+     * @typedef {{ shareId: string, itemId: string, email: string }} EndedShare
+     */
+    /** At most this many ended shares are kept to be named. */
+    const MAX_ENDED = 100;
     /** Who is told when the outgoing list, the own keys or the sharer's side changed (the pages of sharing, the pause banner). @type {Set<() => void>} */
     const sharingListeners = new Set();
     const announceSharing = () => {
@@ -158,31 +166,56 @@ export default {
     const codeOfError = (error) => /** @type {any} */ (error)?.code ?? "internal";
 
     /**
-     * The sharer's side after a change: sign a newer row, or re-key (see `flows/share.mjs`).
+     * The sharer's side after a change: sign a newer row, or re-key (see `flows/share.mjs`). A call while a run is going makes
+     * one more run after it (the running one may have read the outgoing list before the change that asked for it); the promise
+     * of the running one covers that run too. Answers the shares that the runs ended (their recipient could no longer be sealed
+     * to), which are also kept on `one.ended` for the Sharing page.
      * @param {NonNullable<typeof sharing>} one
-     * @returns {Promise<void>}
+     * @returns {Promise<EndedShare[]>}
      */
     async function maintain(one) {
-      if (sharing !== one || one.keys.code === null) return;
-      if (one.running !== null) return one.running;
+      if (sharing !== one || one.keys.code === null) return [];
+      if (one.running !== null) {
+        one.again = true;
+        return one.running;
+      }
       one.running = (async () => {
+        /** @type {EndedShare[]} */
+        const endedNow = [];
         try {
-          const info = one.feed.recordInfo();
-          const restoreItems = await afterRestoreItems(one.env, info);
-          if (sharing !== one) return;
-          const rekeyAll = one.rekeyAll;
-          const done = await maintainShares({ ...one.env, own: { list: () => one.engine.list() }, afterRestore: restoreItems, rekeyAll });
-          one.sharedIds = new Set([...done.items, ...info.items.map((i) => hex16.encode(i.item_id))]);
-          one.outgoing = done.shares;
-          // After a rotation every shared item is re-keyed under the new keys; one with a change waiting is done at a later run.
-          if (rekeyAll && done.skipped.length === 0) one.rekeyAll = false;
-          if (restoreItems.length > 0 && !done.skipped.some((id) => restoreItems.includes(id))) await afterRestoreDone(one.env, info.restoreEpoch);
-          one.lastError = null;
-        } catch (error) {
-          // Offline, or the server refused: the next change or round tries again. The code is kept for the Sharing page.
-          one.lastError = codeOfError(error);
+          do {
+            one.again = false;
+            try {
+              const info = one.feed.recordInfo();
+              const restoreItems = await afterRestoreItems(one.env, info);
+              if (sharing !== one) return endedNow;
+              const rekeyAll = one.rekeyAll;
+              const done = await maintainShares({ ...one.env, own: { list: () => one.engine.list() }, afterRestore: restoreItems, rekeyAll });
+              one.sharedIds = new Set([...done.items, ...info.items.map((i) => hex16.encode(i.item_id))]);
+              // The list was read before the re-keys: a share they ended is gone, and named.
+              const gone = new Set(done.ended);
+              for (const share of done.shares) {
+                if (!gone.has(share.shareId)) continue;
+                endedNow.push({ shareId: share.shareId, itemId: share.itemId, email: share.recipient.email });
+              }
+              one.outgoing = done.shares.filter((share) => !gone.has(share.shareId));
+              if (endedNow.length > 0) {
+                const known = new Set(one.ended.map((e) => e.shareId));
+                one.ended = [...one.ended, ...endedNow.filter((e) => !known.has(e.shareId))].slice(-MAX_ENDED);
+              }
+              // After a rotation every shared item is re-keyed under the new keys; one with a change waiting is done at a later run.
+              if (rekeyAll && done.skipped.length === 0) one.rekeyAll = false;
+              if (restoreItems.length > 0 && !done.skipped.some((id) => restoreItems.includes(id))) await afterRestoreDone(one.env, info.restoreEpoch);
+              one.lastError = null;
+            } catch (error) {
+              // Offline, or the server refused: the next change or round tries again. The code is kept for the Sharing page.
+              one.lastError = codeOfError(error);
+            }
+          } while (one.again && sharing === one);
+          return endedNow;
         } finally {
           one.running = null;
+          one.again = false;
           if (sharing === one) announceSharing();
         }
       })();
@@ -247,18 +280,18 @@ export default {
      * "Replace my sharing keys": new keys at the next generation, then every item the user shares is re-keyed under them
      * (the sharer's side with `rekeyAll`, again at later runs until none was left out). Answers the new own code.
      * @param {NonNullable<typeof sharing>} one
-     * @returns {Promise<{ code: string }>}
+     * @returns {Promise<{ code: string, ended: EndedShare[] }>} `ended`: the shares the re-keys ended (their recipient's key changed)
      */
     async function rotate(one) {
       if (sharing !== one || one.keys.code === null) throw new SyncError("sharing_keys");
       if (one.running !== null) await one.running.catch(() => {});
       const { code } = await rotateUserKeys(one.env);
-      if (sharing !== one) return { code };
+      if (sharing !== one) return { code, ended: [] };
       one.keys = { code, error: null };
       one.rekeyAll = true;
       announceSharing();
-      await maintain(one);
-      return { code };
+      const ended = await maintain(one);
+      return { code, ended };
     }
 
     /**
@@ -340,7 +373,7 @@ export default {
       const one = {
         engine: made, feed, env, keys: { code: null, error: null }, keysRunning: null, keysTimer: null, keysWait: KEYS_FIRST_MS,
         keysRetryAfter: null, keysNotBefore: 0,
-        sharedIds: null, lastError: null, outgoing: null, rekeyAll: false, off: () => {}, offFeed: () => {}, timer: null, running: null,
+        sharedIds: null, lastError: null, outgoing: null, rekeyAll: false, again: false, ended: [], off: () => {}, offFeed: () => {}, timer: null, running: null,
       };
       sharing = one;
       if (typeof made.on === "function") {
@@ -852,6 +885,14 @@ export default {
           ...one.env, active: one.feed.activeShares(), keys: { ...one.keys }, lastError: one.lastError, maintain: () => maintain(one),
           rotate: () => rotate(one),
           held: () => (typeof one.engine.heldChoices === "function" ? one.engine.heldChoices() : []),
+          // The shares a re-key of the sharer's side ended (a rotation, an accepted restore, `rekey_due`): named until dismissed.
+          ended: one.ended.map((e) => ({ ...e })),
+          /** @param {string} shareId */
+          dismissEnded: (shareId) => {
+            const before = one.ended.length;
+            one.ended = one.ended.filter((e) => e.shareId !== shareId);
+            if (one.ended.length !== before) announceSharing();
+          },
         };
       },
       /**

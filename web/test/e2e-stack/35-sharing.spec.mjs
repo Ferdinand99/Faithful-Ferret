@@ -2,7 +2,9 @@
 // Fase 1 § 8.9): the administrator of the run (A) shares an item with a person she invites (B). Both compare the 30-digit
 // sharing codes, A shares, B confirms A and the item arrives in B's list as "Shared by <A>", read only. An edit of A reaches
 // B within five seconds; B can use the password and the one-time code of the item; a share from a sender B has not
-// confirmed waits under "Waiting for you"; and a stop removes the item from B's list and from B's browser store.
+// confirmed waits under "Waiting for you"; and a stop removes the item from B's list and from B's browser store. When B
+// replaces her keys, A's Sharing page says "Key changed" for her; when A then replaces her own, the re-key cannot seal to B
+// any more, her share ends, and the page names it.
 //
 // Screenshots of the Sharing page, the share dialog and the shared item are left at desktop and phone width.
 import { randomBytes, createHmac } from "node:crypto";
@@ -238,4 +240,48 @@ test("stop_sharing_removes_it_from_the_recipients_list_and_storage", async () =>
   // B: the item leaves the list, and nothing of the share stays in her browser's store.
   await expect(await sharedRow()).toHaveCount(0, { timeout: 30_000 });
   await expect.poll(async () => JSON.stringify((await readStores(bee.page)).shared.keys).includes(shareId), { timeout: 20_000 }).toBe(false);
+});
+
+test("new_keys_show_as_key_changed_and_a_share_the_re_key_ends_is_named", async () => {
+  test.setTimeout(300_000);
+  const { a: ay, b: bee } = people();
+  // A shares the item with B again: B is confirmed with these keys, so the dialog goes straight to what B gets.
+  await openItem(ay.page, NAME);
+  await ay.page.locator('[data-role="share"]').click();
+  const dialog = ay.page.locator('[data-role="share-dialog"]');
+  await dialog.locator('[data-role="share-email"]').fill(bee.email);
+  await dialog.locator('[data-role="share-next"]').click();
+  await dialog.locator('[data-role="share-confirm"]').click();
+  await expect(dialog.locator('[data-role="share-done"]')).toBeVisible({ timeout: 30_000 });
+  await dialog.locator('[data-role="share-done-close"]').click();
+  await expect(await sharedRow()).toHaveCount(1, { timeout: 30_000 });
+
+  // B replaces her sharing keys: a new code.
+  const oldB = await ownCode(bee.page);
+  await bee.page.locator('[data-role="rotate-keys"]').click();
+  await bee.page.locator('[data-role="dialog-confirm"]').click();
+  await expect(bee.page.locator('[data-role="sharing-message"]')).toContainText("Your sharing keys were replaced", { timeout: 30_000 });
+  await expect(bee.page.locator('[data-role="own-code"]')).not.toHaveAttribute("data-code", oldB);
+
+  // On A's Sharing page B is no longer "Confirmed": her key changed, and the codes are to be compared again.
+  await goTo(ay.page, "/sharing");
+  const contact = ay.page.locator('[data-role="contact"]', { hasText: bee.email });
+  await expect(contact).toHaveAttribute("data-state", "changed", { timeout: 30_000 });
+  await expect(contact.locator('[data-role="contact-state"]')).toHaveText("Key changed");
+  await expect(contact.locator('[data-role="contact-compare-again"]')).toHaveText("Compare codes again");
+
+  // A replaces her own keys: every shared item is re-keyed, B can no longer be sealed to, and her share ends, named.
+  await ay.page.locator('[data-role="rotate-keys"]').click();
+  await ay.page.locator('[data-role="dialog-confirm"]').click();
+  await expect(ay.page.locator('[data-role="sharing-message"]')).toContainText(`The share with ${bee.email} ends too: their key has changed.`, { timeout: 30_000 });
+  const note = ay.page.locator('[data-role="sharing-note"][data-note="ended"]');
+  await expect(note).toContainText(`The share of “${NAME}” with ${bee.email} ended: their key has changed.`);
+  await expect(ay.page.locator('[data-role="outgoing-share"]', { hasText: bee.email })).toHaveCount(0);
+  await shots(ay.page, "sharing-ended");
+
+  // B: the item leaves her list.
+  await expect(await sharedRow()).toHaveCount(0, { timeout: 30_000 });
+  // The note goes once A dismisses it.
+  await note.locator('[data-role="ended-dismiss"]').click();
+  await expect(note).toHaveCount(0);
 });

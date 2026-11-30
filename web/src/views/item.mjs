@@ -28,7 +28,7 @@
 import { el, mount } from "../dom.mjs";
 import { secretClipboardFor } from "../secretClipboard.mjs";
 import { askConfirm, canChange, describeError, formatMoment, isShared, listenWhileShown, markBadges } from "./common.mjs";
-import { shareDialog, stopDialog } from "./shareDialog.mjs";
+import { shareDialog, shareErrorText, stopDialog } from "./shareDialog.mjs";
 import { MAX_FOLDER_CHIPS, favouriteDraft, folderLabels, groupFields, historyEntries, passkeyOf, tileLetter, tileType } from "./itemModel.mjs";
 import { focusNode, popMenu, within } from "./popMenu.mjs";
 import { groupCode } from "../items/totpModel.mjs";
@@ -678,8 +678,14 @@ export async function itemView({
         const stop = el("button", { type: "button", class: "btn btn-secondary btn-sm", "aria-label": t("sharing.out.stop_label", { name, email }), "data-role": "stop-share" }, t("sharing.out.stop"));
         stop.addEventListener("click", async () => {
           if (!touch()) return;
+          if (!share.online()) {
+            say(shareErrorText(t, { code: "offline" }));
+            return;
+          }
           await stopDialog({
             t, host, name, email, opener: stop,
+            // The card is drawn again after the stop: the focus goes to the Share button, or the page's heading.
+            fallback: () => root.querySelector?.('[data-role="share"]') ?? root.querySelector?.("h1") ?? null,
             stop: () => share.stop(id, [one.shareId]),
             changePassword: () => go(`/items/${id}/edit?gen=1`),
           });
