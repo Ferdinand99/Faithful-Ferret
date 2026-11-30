@@ -15,16 +15,37 @@
 // - sharing_offline_in_the_extension_says_so: without the server a look-up says `offline`.
 // - no_reply_carries_key_material: no answer of these flows carries A's public keys or C's sealed seeds.
 //
-// The pages of these flows (the Sharing page's actions, the share dialog) are L2-EXT-b's; this spec drives the protocol.
+// The pages (L2 task EXT-b), driven as a person drives them: the Sharing page on the add-on's options page and the share dialog
+// in the real popup. A fourth account (D) is made for them in the web vault, so the tests above are left as they were.
+//
+// - the_extension_and_the_web_vault_show_the_same_codes_for_both: C adds D on the Sharing page; the comparison shows the code D's
+//   web vault shows as its own and C's own code as C's web vault shows it; "All 30 digits match"; C shares an item with D from
+//   the popup's dialog; D confirms C in the web vault and sees the item. Screenshots of the page, the comparison and the dialog,
+//   light and dark.
+// - not_matching_in_the_extension_adds_no_contact_and_sharing_is_refused: C looks the second account up on the Sharing page and
+//   answers "They don't match": no contact; the dialog offers no Share for it, and a comparison in the dialog stores nothing.
+// - a_share_made_in_the_extension_stops_in_the_web_vault_and_the_other_way: a share made in the popup is stopped in C's web
+//   vault; a share made in C's web vault is stopped in the popup's dialog, which offers "Change password now": the edit form
+//   opens with a new generated password. D's web vault loses the item both times.
+// - leak_tap_finds_no_seed_ik_or_password_after_the_sharing_flows: during the flows above, the background's messages, the
+//   browser's requests, the console, storage.local, storage.session and IndexedDB were watched for the item's password: never
+//   found (each scan with its control). The seeds and item keys never leave the extension's core and cannot be named from
+//   here; the unit tests' canaries cover them (shareFlow.test.mjs).
+// - remove_and_compare_again_after_older_keys: D rotates the sharing keys in the web vault; C confirms D's new keys; then the
+//   look-up shows D's first keys (this spec's stand-in for a restore from a backup: Firefox's network layer answers the look-up
+//   with D's earlier answer of the real server); the Sharing page refuses them and says to remove the contact; "Remove", and
+//   the comparison of all 30 digits takes the first keys.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
-import { SLOW } from "./e2e.mjs";
-import { ENTRIES, world } from "./adversary.mjs";
+import { SETTINGS_URL, SLOW, VAULT_HOST } from "./e2e.mjs";
+import { ENTRIES, shotPath, world } from "./adversary.mjs";
+import { openPopup, showItem } from "./editWorld.mjs";
 import { channels, stopFixtures } from "./harness.mjs";
+import { CONSOLE_PREFS, consoleFindings, messageFindings, networkFindings, watchMessages, watchNetwork } from "./passkeyLeak.mjs";
 import { apiGet, chromiumBrowser, makeAccount, sleep, theTwoAccounts, vaultOf } from "./secondAccount.mjs";
 import { setOffline } from "./unlock.mjs";
 
@@ -62,10 +83,13 @@ async function codeOn(page) {
   return /** @type {string} */ (await code.getAttribute("data-code"));
 }
 
-/** The extension's world of C, with one login made in the extension, and C's own code once the keys are open. @param {string} channel */
-async function worldOfC(channel) {
+/**
+ * The extension's world of C, with one login made in the extension, and C's own code once the keys are open.
+ * @param {string} channel @param {Record<string, unknown>} [prefs]
+ */
+async function worldOfC(channel, prefs = {}) {
   const { account, keysSelf } = await thirdAccount(channel);
-  const w = await world(/** @type {any} */ (channel), { account, entries: { host: ENTRIES.host }, webVault: false });
+  const w = await world(/** @type {any} */ (channel), { account, entries: { host: ENTRIES.host }, webVault: false, prefs });
   await w.ui.open();
   const codes = await w.session.waitFor(async () => {
     const reply = await w.ui.body("sharing_codes", {});
@@ -281,4 +305,539 @@ test("no_reply_carries_key_material", async () => {
   }
   // Positive control.
   assert.ok(JSON.stringify([...replies, { x: canaries[0] }]).includes(canaries[0]));
+});
+
+// ------------------------------------------------------------------------------------------------ the pages (L2 task EXT-b)
+
+/** The fourth account (D): made once per stack in the web vault, with its user keys, and its own code at its first keys. */
+const FOURTH_FILE = join(tmpdir(), "ferret-ext-e2e-fourth-account.json");
+
+/** The extension's English texts of sharing, as the pages show them. */
+const TEXT = Object.freeze({
+  ...JSON.parse(readFileSync(new URL("../../src/locales/en/sharing.json", import.meta.url), "utf8")),
+  ...JSON.parse(readFileSync(new URL("../../src/locales/en/settings.json", import.meta.url), "utf8")),
+});
+/** @param {string} key @param {Record<string, string>} [vars] */
+const say = (key, vars = {}) => String(TEXT[key]).replace(/\{(\w+)\}/g, (all, name) => vars[name] ?? all);
+
+/** What the leak scans of the cross-client stop saw, for the leak test after it. @type {Map<string, any>} */
+const leaks = new Map();
+
+/**
+ * D: made once per stack (the web vault makes its keys); `firstCode` is D's own code at its first keys, `firstLookup` the real
+ * server's answer to a look-up of D at them (kept for the restore stand-in), `rotated` whether D replaced its keys since.
+ * @param {string} channel
+ */
+async function fourthAccount(channel) {
+  if (existsSync(FOURTH_FILE)) {
+    const kept = JSON.parse(readFileSync(FOURTH_FILE, "utf8"));
+    if (typeof kept.firstCode === "string") return kept;
+  }
+  const { first } = await theTwoAccounts(/** @type {any} */ (channel));
+  const { person } = await makeAccount(first, { file: FOURTH_FILE, prefix: "fourth" });
+  const browser = await chromiumBrowser();
+  try {
+    const page = await vaultOf(await browser.newContext(), person);
+    const firstCode = await codeOn(page);
+    const aPage = await vaultOf(await browser.newContext(), first);
+    const firstLookup = await lookupAs(aPage, person.email);
+    const kept = { ...person, firstCode, firstLookup, rotated: false };
+    writeFileSync(FOURTH_FILE, JSON.stringify(kept));
+    return kept;
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}
+
+/** The real server's answer to a look-up of `email` by the account of `page` (its body, as sent). @param {any} page @param {string} email */
+const lookupAs = (page, email) => page.evaluate(async (/** @type {string} */ wanted) => {
+  const response = await fetch("/api/sharing/lookup", {
+    method: "POST", headers: { "Ferret-Protocol": "1", "Content-Type": "application/json", Accept: "application/json" }, cache: "no-store", body: JSON.stringify({ email: wanted }),
+  });
+  if (!response.ok) throw new Error(`lookup ${response.status}`);
+  return response.text();
+}, email);
+
+/** The add-on's options page, on its Sharing page, in a tab of its own. @param {any} w */
+async function sharingPage(w) {
+  const handle = await w.session.newTab();
+  await w.session.switchTo(handle);
+  await w.session.navigate(SETTINGS_URL);
+  await w.page.ready();
+  await w.page.click('[data-role="settings-row-sharing"]');
+  await w.page.waitVisible('[data-role="sharing-own-code"]', SLOW);
+  return {
+    handle,
+    close: async () => {
+      await w.session.switchTo(handle);
+      await w.session.closeTab().catch(() => {});
+      await w.session.switchTo(w.pageTab);
+    },
+  };
+}
+
+/** An attribute of the first element of `css` in the selected tab. @param {any} w @param {string} css @param {string} name */
+const attr = (w, css, name) => w.session.content((/** @type {string} */ s, /** @type {string} */ n) => document.querySelector(s)?.getAttribute(n) ?? null, css, name);
+
+/** Empties a field and types `text` into it with real keys. @param {any} w @param {string} css @param {string} text */
+async function typeInto(w, css, text) {
+  await w.session.content((/** @type {string} */ s) => {
+    const input = /** @type {HTMLInputElement} */ (document.querySelector(s));
+    input.value = "";
+  }, css);
+  await w.page.type(css, text);
+}
+
+/** "Add contact" on the Sharing page: the e-mail, then "Look up". @param {any} w @param {string} email */
+async function addContact(w, email) {
+  await typeInto(w, '[data-role="add-email"]', email);
+  await w.page.click('[data-role="add-lookup"]');
+}
+
+/** The light or the dark theme for the pages (the content's colour scheme). @param {any} w @param {"light" | "dark"} theme */
+const theme = (w, theme) => w.session.chrome((/** @type {number} */ value) => {
+  /** @type {any} */ (globalThis).Services.prefs.setIntPref("layout.css.prefers-color-scheme.content-override", value);
+}, theme === "dark" ? 0 : 1);
+
+/** A screenshot in both themes. @param {any} w @param {string} channel @param {string} name */
+async function shots(w, channel, name) {
+  for (const which of /** @type {const} */ (["light", "dark"])) {
+    await theme(w, which);
+    await sleep(300);
+    await w.session.screenshot(shotPath(channel, `73-${name}-${which}`));
+  }
+  await theme(w, "light");
+}
+
+/**
+ * In D's web vault: the item named `name` in the list, after a confirmation of `sharer` on the Sharing page when the share
+ * waits for one. @param {any} page @param {string} sharer @param {string} name
+ */
+async function confirmAndSee(page, sharer, name) {
+  const until = Date.now() + SLOW;
+  while (Date.now() < until) {
+    await goTo(page, "/items");
+    await sleep(1_000);
+    if ((await page.locator('[data-role="list"]', { hasText: name }).count()) > 0) return;
+    await goTo(page, "/sharing");
+    await sleep(1_000);
+    const confirm = page.locator('[data-role="waiting-share"]', { hasText: sharer }).locator('[data-role="waiting-confirm"]');
+    if ((await confirm.count()) > 0) {
+      await confirm.first().click();
+      await page.locator('[data-role="compare-step"] [data-role="compare-match"]').click({ timeout: 20_000 });
+      await page.locator('[data-role="sharing-message"]', { hasText: `${sharer} is confirmed.` }).waitFor({ timeout: 30_000 });
+    }
+  }
+  assert.fail(`${name} did not arrive in the web vault`);
+}
+
+/** Waits until the web vault of `page` no longer lists `name`. @param {any} page @param {string} name @param {string} what */
+async function gone(page, name, what) {
+  for (let n = 0; n < 60; n += 1) {
+    await goTo(page, "/items");
+    await sleep(1_000);
+    if ((await page.locator('[data-role="list"]', { hasText: name }).count()) === 0) return;
+  }
+  assert.fail(`${what}: the item is still listed`);
+}
+
+/** The popup in a window of its own, on the item's view of `name`, with the share dialog open. @param {any} w @param {string} name */
+async function shareDialogOf(w, name) {
+  const popup = await openPopup(w);
+  await showItem(w, name);
+  await w.page.waitVisible('[data-role="item-share"]', SLOW);
+  await w.page.click('[data-role="item-share"]');
+  await w.page.waitVisible('[data-role="share-dialog"] [data-role="share-everything"]', SLOW);
+  return popup;
+}
+
+/** In the open share dialog: "Share" on the contact `email`, then "Share" once more. @param {any} w @param {string} email */
+async function shareWith(w, email) {
+  await w.session.waitFor(() => w.session.content((/** @type {string} */ tail) => {
+    const button = [...document.querySelectorAll('[data-role="contact-share"]')].find((b) => (b.getAttribute("aria-label") ?? "").endsWith(tail));
+    if (!button) return false;
+    button.setAttribute("data-e2e-share", "1");
+    return true;
+  }, ` with ${email}`), SLOW, `"Share" for ${email}`);
+  await w.page.click('[data-e2e-share="1"]');
+  await w.page.waitVisible('[data-role="share-confirm"]', 20_000);
+  await w.page.click('[data-role="share-confirm"]');
+  await w.session.waitFor(async () => (await w.page.text('[data-role="share-status"]')).includes(`is shared with ${email}.`), SLOW, `the share with ${email}`);
+}
+
+test("the_extension_and_the_web_vault_show_the_same_codes_for_both", async () => {
+  for (const channel of channels()) {
+    const d = await fourthAccount(channel);
+    const { w, account, own } = await worldOfC(channel);
+    const browser = await chromiumBrowser();
+    try {
+      const dVault = await vaultOf(await browser.newContext(), d);
+      const codeD = await codeOn(dVault);
+      const page = await sharingPage(w);
+      // The extension's own code is C's code in C's web vault (spec 73's first test), and the page shows it.
+      assert.equal(await attr(w, '[data-role="sharing-own-code"]', "data-code"), own);
+      await shots(w, channel, "sharing-page");
+      await addContact(w, d.email);
+      await w.page.waitVisible('[data-role="compare-step"]', SLOW);
+      // The comparison: D's code as the extension's core computed it is D's own code in D's web vault, and C's own code.
+      assert.equal(await attr(w, '[data-role="compare-theirs"]', "data-code"), codeD, `${channel}: the extension and D's web vault show the same code for D`);
+      assert.equal(await attr(w, '[data-role="compare-own"]', "data-code"), own);
+      // Neither answer has the focus when the step opens: the step's heading has.
+      assert.equal(await w.session.content(() => document.activeElement?.getAttribute("data-role") ?? ""), "compare-heading");
+      await shots(w, channel, "compare-step");
+      await w.page.click('[data-role="compare-match"]');
+      await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === `${d.email} is confirmed.`, 30_000, "the confirmation");
+      const row = await w.session.content((/** @type {string} */ email) => {
+        const li = [...document.querySelectorAll('[data-role="sharing-contact"]')].find((n) => n.textContent?.includes(email));
+        return li ? { state: li.getAttribute("data-state"), code: li.querySelector('[data-role="sharing-contact-code"]')?.getAttribute("data-code") } : null;
+      }, d.email);
+      assert.deepEqual(row, { state: "here", code: codeD });
+      await page.close();
+      // C shares the item from the popup's dialog.
+      const name = /** @type {string} */ (w.named.host);
+      const popup = await shareDialogOf(w, name);
+      try {
+        assert.equal(await w.page.text('[data-role="share-everything"]'), say("sharing.dialog.everything"));
+        await shots(w, channel, "share-dialog");
+        await shareWith(w, d.email);
+        await shots(w, channel, "share-dialog-shared");
+      } finally {
+        await popup.close();
+      }
+      // D confirms C in the web vault (both directions compared) and sees the item.
+      await confirmAndSee(dVault, account.email, name);
+      shared.set(`${channel} d`, { name });
+    } finally {
+      await browser.close().catch(() => {});
+      await w.quit();
+    }
+  }
+});
+
+test("not_matching_in_the_extension_adds_no_contact_and_sharing_is_refused", async () => {
+  for (const channel of channels()) {
+    const { second } = await theTwoAccounts(channel);
+    // The second account has user keys (it opened its vault in the protocol test above, or does so now).
+    const browser = await chromiumBrowser();
+    try {
+      await codeOn(await vaultOf(await browser.newContext(), second));
+    } finally {
+      await browser.close().catch(() => {});
+    }
+    const { w } = await worldOfC(channel);
+    try {
+      const page = await sharingPage(w);
+      const known = await w.session.content((/** @type {string} */ email) => document.body.textContent?.includes(email) ?? false, second.email);
+      if (!known) {
+        await addContact(w, second.email);
+        await w.page.waitVisible('[data-role="compare-step"]', SLOW);
+        await w.page.click('[data-role="compare-no-match"]');
+        await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === say("sharing.compare.not_confirmed"), 20_000, "the answer");
+        const contacts = await w.session.content(() => [...document.querySelectorAll('[data-role="sharing-contact-email"]')].map((n) => n.textContent));
+        assert.equal(contacts.includes(second.email), false, `${channel}: no contact added`);
+      }
+      await page.close();
+      // The dialog offers no "Share" for the second account; a comparison in it that does not match stores nothing either.
+      const name = /** @type {string} */ (w.named.host);
+      const popup = await shareDialogOf(w, name);
+      try {
+        const offered = await w.session.content((/** @type {string} */ email) => [...document.querySelectorAll('[data-role="contact-share"]')].some((b) => (b.getAttribute("aria-label") ?? "").includes(email)), second.email);
+        assert.equal(offered, known, `${channel}: Share is offered only for a confirmed contact`);
+        if (!known) {
+          await typeInto(w, '[data-role="share-email"]', second.email);
+          await w.page.click('[data-role="share-lookup"]');
+          await w.page.waitVisible('[data-role="share-dialog"] [data-role="compare-step"]', SLOW);
+          await w.page.click('[data-role="compare-no-match"]');
+          await w.session.waitFor(async () => (await w.page.text('[data-role="share-status"]')) === say("sharing.compare.not_confirmed"), 20_000, "the answer");
+          const after = await w.session.content((/** @type {string} */ email) => [...document.querySelectorAll('[data-role="contact-share"]')].some((b) => (b.getAttribute("aria-label") ?? "").includes(email)), second.email);
+          assert.equal(after, false, `${channel}: still no Share`);
+        }
+      } finally {
+        await popup.close();
+      }
+    } finally {
+      await w.quit();
+    }
+  }
+});
+
+/**
+ * Which of `needles` the extension's own storage holds as readable text: every IndexedDB database and store, storage.local and
+ * storage.session, read in an extension page. `control` says whether `known` (stored in the clear: the server's host) was found.
+ * @param {any} session @param {string[]} needles @param {string} known
+ */
+function storedText(session, needles, known) {
+  return session.content(async (/** @type {string[]} */ wanted, /** @type {string} */ control) => {
+    const decoder = new TextDecoder("utf-8", { fatal: false });
+    /** @type {string[]} */
+    const texts = [];
+    const seen = new Set();
+    /** @param {unknown} value */
+    const walk = (value) => {
+      if (value === null || value === undefined) return;
+      if (typeof value === "string") texts.push(value);
+      else if (value instanceof ArrayBuffer) texts.push(decoder.decode(new Uint8Array(value)));
+      else if (ArrayBuffer.isView(value)) texts.push(decoder.decode(new Uint8Array(value.buffer, value.byteOffset, value.byteLength)));
+      else if (typeof value === "object") {
+        if (seen.has(value)) return;
+        seen.add(value);
+        for (const [key, inner] of Object.entries(value)) {
+          texts.push(key);
+          walk(inner);
+        }
+      }
+    };
+    /** @type {string[]} */
+    const stores = [];
+    for (const info of await indexedDB.databases()) {
+      if (!info.name) continue;
+      const db = /** @type {IDBDatabase} */ (await new Promise((resolve, reject) => {
+        const open = indexedDB.open(/** @type {string} */ (info.name));
+        open.onerror = () => reject(open.error);
+        open.onsuccess = () => resolve(open.result);
+      }));
+      for (const store of db.objectStoreNames) {
+        stores.push(`${info.name}/${store}`);
+        walk(await new Promise((resolve, reject) => {
+          const request = db.transaction([store], "readonly").objectStore(store).getAll();
+          request.onerror = () => reject(request.error);
+          request.onsuccess = () => resolve(request.result);
+        }));
+      }
+      db.close();
+    }
+    walk(await browser.storage.local.get(null));
+    walk(await browser.storage.session.get(null));
+    const all = texts.join(" | ");
+    return { found: wanted.filter((needle) => all.includes(needle)), control: all.includes(control), stores };
+  }, needles, known);
+}
+
+test("a_share_made_in_the_extension_stops_in_the_web_vault_and_the_other_way", async () => {
+  for (const channel of channels()) {
+    const d = await fourthAccount(channel);
+    const { w, account } = await worldOfC(channel, CONSOLE_PREFS);
+    const name = /** @type {string} */ (w.named.host);
+    const password = /** @type {string} */ (w.passwords.host);
+    const needles = [password];
+    const browser = await chromiumBrowser();
+    try {
+      // Every message of the background, every request of the browser and every console line is watched from here on.
+      await w.fromBridge(() => watchMessages(w.session, needles));
+      await watchNetwork(w.session, needles, []);
+      const dVault = await vaultOf(await browser.newContext(), d);
+      const cVault = await vaultOf(await browser.newContext(), account);
+      // 1. A share made in the popup is stopped in C's web vault.
+      const popup = await shareDialogOf(w, name);
+      try {
+        await shareWith(w, d.email);
+      } finally {
+        await popup.close();
+      }
+      await confirmAndSee(dVault, account.email, name);
+      await goTo(cVault, "/sharing");
+      const row = cVault.locator('[data-role="outgoing-share"]', { hasText: d.email });
+      await row.first().waitFor({ timeout: SLOW });
+      await row.first().locator('[data-role="outgoing-stop"]').click();
+      await cVault.locator('[data-role="dialog-confirm"]').click({ timeout: 20_000 });
+      await cVault.locator('[data-role="stop-done"]').waitFor({ timeout: SLOW });
+      await gone(dVault, name, `${channel}: stopped in the web vault`);
+      // The extension's pages follow: the dialog no longer lists D among the people it is shared with.
+      const again = await shareDialogOf(w, name);
+      try {
+        await w.session.waitFor(() => w.session.content((/** @type {string} */ email) => ![...document.querySelectorAll('[data-role="recipient"]')].some((r) => r.textContent?.includes(email)), d.email), SLOW, "the stop in the dialog");
+      } finally {
+        await again.close();
+      }
+      // 2. A share made in C's web vault is stopped in the popup's dialog.
+      await goTo(cVault, "/items");
+      await cVault.locator('[data-role="search"]').fill(name);
+      await cVault.locator('[data-role="item"]', { hasText: name }).locator('[data-role="item-link"]').first().click();
+      await cVault.locator('[data-role="share"]').click();
+      const webDialog = cVault.locator('[data-role="share-dialog"]');
+      await webDialog.locator('[data-role="share-email"]').fill(d.email);
+      await webDialog.locator('[data-role="share-next"]').click();
+      await webDialog.locator('[data-role="share-confirm"]').click({ timeout: 30_000 });
+      await webDialog.locator('[data-role="share-done"]').waitFor({ timeout: 30_000 });
+      await confirmAndSee(dVault, account.email, name);
+      const last = await shareDialogOf(w, name);
+      try {
+        await w.session.waitFor(() => w.session.content((/** @type {string} */ email) => [...document.querySelectorAll('[data-role="recipient"]')].some((r) => r.textContent?.includes(email)), d.email), SLOW, "the web vault's share in the dialog");
+        await w.page.click('[data-role="recipient-stop"]');
+        await w.page.waitVisible('[data-role="stop-dialog"] [data-role="stop-confirm"]', SLOW);
+        assert.equal(await w.session.content(() => document.activeElement?.getAttribute("data-role") ?? ""), "dialog-title", `${channel}: the question has the focus, not "Stop sharing"`);
+        await shots(w, channel, "stop-dialog");
+        await w.page.click('[data-role="stop-confirm"]');
+        await w.page.waitVisible('[data-role="stop-change-password"]', SLOW);
+        assert.equal(await w.page.text('[data-role="stop-done"]'), say("sharing.stop.done", { email: d.email }));
+        await shots(w, channel, "stop-done");
+        await w.page.click('[data-role="stop-change-password"]');
+        // The edit form of the item, with a new generated password: never the stored one.
+        await w.page.waitVisible('[data-role="edit-form"]', SLOW);
+        const generated = await w.session.waitFor(async () => {
+          const value = await w.session.content(() => /** @type {HTMLInputElement | null} */ (document.querySelector('[data-role="edit-password"]'))?.value ?? "");
+          return value.length >= 12 ? value : null;
+        }, 20_000, "the generated password");
+        assert.notEqual(generated, password, `${channel}: the field holds a new password, not the stored one`);
+        await shots(w, channel, "change-password-form");
+        await w.page.click('[data-role="edit-cancel"]').catch(() => {});
+      } finally {
+        await last.close();
+      }
+      await gone(dVault, name, `${channel}: stopped in the extension`);
+
+      // The scans, each with its control (asserted by the leak test after this one).
+      const messages = await w.fromBridge(() => messageFindings(w.session));
+      const network = await networkFindings(w.session);
+      await w.session.switchTo(w.pageTab);
+      await w.session.content(() => {
+        const script = document.createElement("script");
+        script.textContent = 'console.log("ferret-leak-control")';
+        document.head.append(script);
+      }).catch(() => {});
+      await sleep(1000);
+      const consoleSeen = await consoleFindings(w.session, needles);
+      const stored = await w.fromBridge(() => storedText(w.session, needles, VAULT_HOST));
+      leaks.set(channel, { messages, network, consoleSeen, stored });
+    } finally {
+      await browser.close().catch(() => {});
+      await w.quit();
+    }
+  }
+});
+
+test("leak_tap_finds_no_seed_ik_or_password_after_the_sharing_flows", () => {
+  for (const channel of channels()) {
+    const seen = leaks.get(channel);
+    assert.ok(seen, `${channel}: the cross-client stop ran first`);
+    const { messages, network, consoleSeen, stored } = seen;
+    // The controls: each scan saw what it reads.
+    assert.ok(messages.portMessages > 0, `${channel}: the message watch saw no port message`);
+    assert.deepEqual(messages.controls, { runtime: true, port: true }, `${channel}: the message watch did not find its own controls`);
+    assert.ok(network.requests > 0, `${channel}: the network watch saw no request`);
+    assert.ok(consoleSeen.control, `${channel}: the console scan did not find its own control line`);
+    assert.ok(stored.control, `${channel}: the storage scan sees what is stored (${stored.stores.join(", ")})`);
+    // The item's password: in no message of the background, no request, no console line, no storage of the extension.
+    assert.deepEqual(messages.hits, [], `${channel}: a message holds the password`);
+    assert.deepEqual(network.hits, [], `${channel}: a request holds the password`);
+    assert.deepEqual(consoleSeen.hits, [], `${channel}: the console holds the password`);
+    assert.deepEqual(stored.found, [], `${channel}: the extension's storage holds the password`);
+  }
+});
+
+/**
+ * Firefox's network layer answers every look-up (`POST /api/sharing/lookup`) of the extension with `body` from now on (null: the
+ * real server's answer again): this spec's stand-in for a server restored from a backup, which shows a person's earlier keys.
+ * The body is an earlier answer of the real server, so its keys and their self-signature are real.
+ * @param {any} w @param {string | null} body
+ */
+const answerLookupWith = (w, body) => w.session.chrome((/** @type {string} */ text) => {
+  const g = /** @type {any} */ (globalThis);
+  const shared = g.Components.utils.getGlobalForObject(g.Services);
+  const Ci = g.Components.interfaces;
+  const Cc = g.Components.classes;
+  shared.__ferretLookupBody = text;
+  if (shared.__ferretLookupObserver) return;
+  shared.__ferretLookupObserver = {
+    observe(/** @type {any} */ subject) {
+      const body = shared.__ferretLookupBody;
+      if (typeof body !== "string" || body === "") return;
+      const channel = subject.QueryInterface(Ci.nsIHttpChannel);
+      if (channel.requestMethod !== "POST" || !channel.URI.pathQueryRef.endsWith("/api/sharing/lookup")) return;
+      const bytes = [...body].map((ch) => ch.charCodeAt(0) & 0xff);
+      const traceable = subject.QueryInterface(Ci.nsITraceableChannel);
+      /** @type {any} */
+      let original = null;
+      const listener = {
+        QueryInterface: g.ChromeUtils.generateQI(["nsIStreamListener", "nsIRequestObserver"]),
+        onStartRequest(/** @type {any} */ request) {
+          original.onStartRequest(request);
+        },
+        onDataAvailable(/** @type {any} */ _request, /** @type {any} */ stream, /** @type {number} */ _offset, /** @type {number} */ count) {
+          const sink = Cc["@mozilla.org/binaryinputstream;1"].createInstance(Ci.nsIBinaryInputStream);
+          sink.setInputStream(stream);
+          sink.readByteArray(count);
+        },
+        onStopRequest(/** @type {any} */ request, /** @type {number} */ status) {
+          const storage = Cc["@mozilla.org/storagestream;1"].createInstance(Ci.nsIStorageStream);
+          storage.init(8192, bytes.length);
+          const out = Cc["@mozilla.org/binaryoutputstream;1"].createInstance(Ci.nsIBinaryOutputStream);
+          out.setOutputStream(storage.getOutputStream(0));
+          out.writeByteArray(bytes);
+          out.close();
+          original.onDataAvailable(request, storage.newInputStream(0), 0, bytes.length);
+          original.onStopRequest(request, status);
+        },
+      };
+      original = traceable.setNewListener(listener);
+    },
+  };
+  g.Services.obs.addObserver(shared.__ferretLookupObserver, "http-on-examine-response");
+}, body ?? "");
+
+test("remove_and_compare_again_after_older_keys", async () => {
+  for (const channel of channels()) {
+    const d = await fourthAccount(channel);
+    const browser = await chromiumBrowser();
+    try {
+      // D replaces the sharing keys in the web vault (once per stack): a second generation, another code.
+      const dVault = await vaultOf(await browser.newContext(), d);
+      if (!d.rotated) {
+        await goTo(dVault, "/sharing");
+        await dVault.locator('[data-role="rotate-keys"]').click();
+        await dVault.locator('[data-role="dialog-confirm"]').click();
+        await dVault.locator('[data-role="sharing-message"]', { hasText: "Your sharing keys were replaced" }).waitFor({ timeout: SLOW });
+        writeFileSync(FOURTH_FILE, JSON.stringify({ ...d, rotated: true }));
+      }
+      const secondCode = await codeOn(dVault);
+      assert.notEqual(secondCode, d.firstCode);
+      const { w } = await worldOfC(channel);
+      try {
+        const page = await sharingPage(w);
+        // C confirms D's new keys.
+        await addContact(w, d.email);
+        await w.page.waitVisible('[data-role="compare-step"]', SLOW);
+        assert.equal(await attr(w, '[data-role="compare-theirs"]', "data-code"), secondCode);
+        await w.page.click('[data-role="compare-match"]');
+        await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === `${d.email} is confirmed.`, 30_000, "the confirmation of the new keys");
+        // The server now shows D's first keys (D restored the account from a backup): refused, with the way out.
+        await answerLookupWith(w, d.firstLookup);
+        try {
+          await addContact(w, d.email);
+          const refused = `${say("sharing.error.contact_key_older", { email: d.email })} ${say("sharing.contacts.restored_hint", { email: d.email })}`;
+          await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-error"]')) === refused, SLOW, "the refusal of older keys");
+          assert.equal(await w.page.visible('[data-role="compare-step"]'), false, `${channel}: older keys are never offered for a comparison`);
+          await shots(w, channel, "older-keys-refused");
+          // "Remove": asked first, with the restore explained; then the comparison of all 30 digits takes the first keys.
+          await w.session.content((/** @type {string} */ email) => {
+            const li = [...document.querySelectorAll('[data-role="sharing-contact"]')].find((n) => n.textContent?.includes(email));
+            li?.querySelector('[data-role="contact-remove"]')?.setAttribute("data-e2e-remove", "1");
+          }, d.email);
+          await w.page.click('[data-e2e-remove="1"]');
+          await w.page.waitVisible('[data-role="confirm-dialog"]', 20_000);
+          assert.ok((await w.page.text('[data-role="confirm-dialog"]')).includes(say("sharing.contacts.remove_restored", { email: d.email })));
+          await shots(w, channel, "remove-contact");
+          await w.page.click('[data-role="confirm-yes"]');
+          await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === `${d.email} was removed from your contacts.`, 30_000, "the removal");
+          await addContact(w, d.email);
+          await w.page.waitVisible('[data-role="compare-step"]', SLOW);
+          assert.equal(await attr(w, '[data-role="compare-theirs"]', "data-code"), d.firstCode, `${channel}: the comparison shows the code of D's first keys`);
+          await w.page.click('[data-role="compare-match"]');
+          await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === `${d.email} is confirmed.`, 30_000, "the confirmation of the first keys");
+          const row = await w.session.content((/** @type {string} */ email) => {
+            const li = [...document.querySelectorAll('[data-role="sharing-contact"]')].find((n) => n.textContent?.includes(email));
+            return li ? li.querySelector('[data-role="sharing-contact-code"]')?.getAttribute("data-code") : null;
+          }, d.email);
+          assert.equal(row, d.firstCode);
+        } finally {
+          await answerLookupWith(w, null);
+        }
+        await page.close();
+      } finally {
+        await w.quit();
+      }
+    } finally {
+      await browser.close().catch(() => {});
+    }
+  }
 });
