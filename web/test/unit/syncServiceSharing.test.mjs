@@ -10,13 +10,14 @@ import syncService from "../../src/services/sync.service.mjs";
 import { ACCOUNT, SERVER, VAULT } from "./idbHelpers.mjs";
 import { codeOf, fakeSharingClient, keysOf, SharingServer, sharingApi } from "./sharingHelpers.mjs";
 import { sharingData } from "../../src/views/sharedSource.mjs";
+import { createSharedFeed } from "../../src/sync/shared.mjs";
 import { createFakeApi, createFakeClient, createFakeStore, FakeLocks, Model, settle, until } from "./syncHelpers.mjs";
 import { fakeClock } from "./vaultHelpers.mjs";
 
 const scope = { accountId: ACCOUNT, vaultId: VAULT, vkEpoch: 1 };
 
 /** A service whose crypto client has the sharing calls, over a model of the sync routes and one of the sharing routes. */
-async function world() {
+async function world({ wrapFeed = /** @type {((feed: any, options: any) => any) | null} */ (null) } = {}) {
   const server = new SharingServer();
   server.addAccount("ada@example.test", ACCOUNT);
   const share = sharingApi(server, ACCOUNT);
@@ -60,6 +61,7 @@ async function world() {
   const store = await createFakeStore();
   const service = syncService.create({
     api, store, client: { vault: { ...keysClient.vault, ...engineClient.vault, rekey_item } }, serverUrl: SERVER, locks: new FakeLocks(), nav: { userAgent: "" }, timers: clock,
+    ...(wrapFeed ? { createFeed: (/** @type {any} */ options) => wrapFeed(createSharedFeed(options), options) } : {}),
   });
   return { server, service, clock, keyReads: () => keyReads, keysClient, engineClient, model, rekeys, throttle, store, endNext };
 }
@@ -288,5 +290,58 @@ test("keys_opened_offline_from_the_kept_copy_are_read_again_once_the_server_answ
   assert.equal(w.keysClient.record().ownPin.key_generation, 2, "the pin follows the server");
   assert.equal((await shared.meta(await w.store.open(), { serverUrl: SERVER, accountId: ACCOUNT })).ownKeys?.key_generation, 2, "the copy too");
   assert.ok(outgoing() > before, "the sharer's side runs once the keys are fresh");
+  w.service.stop();
+});
+
+test("the_web_vault_keeps_a_newer_generation_grant_waiting_and_reads_the_keys_again", async (t) => {
+  /** What the service gave the feed, and how the feed was asked to open its waiting shares. */
+  const seen = { options: /** @type {any} */ (null), reopens: /** @type {any[]} */ ([]) };
+  const w = await world({
+    wrapFeed: (feed, options) => {
+      seen.options = options;
+      const reopen = feed.reopen;
+      return Object.assign(feed, { reopen: (/** @type {any} */ how) => (seen.reopens.push(how ?? {}), reopen(how)) });
+    },
+  });
+  t.after(() => w.service.stop());
+  await w.service.start(scope);
+  await run();
+  assert.equal(typeof seen.options?.onNewerKeys, "function", "the feed is told where to ask for newer keys");
+  assert.equal(seen.options.ownGeneration(), 1, "and which generation is open");
+  assert.deepEqual(seen.reopens.at(-1), { fresh: true }, "keys the server answered open the waiting shares as fresh");
+  // Another device rotated: a grant sealed to generation 2 asks for a fresh read, once while it runs.
+  w.server.account(ACCOUNT).keys = keysOf(ACCOUNT, 2, "other-device");
+  const reads = w.keyReads();
+  seen.options.onNewerKeys(2);
+  seen.options.onNewerKeys(2);
+  await run();
+  assert.equal(w.keyReads(), reads + 1, "one fresh read");
+  assert.equal(seen.options.ownGeneration(), 2, "the newer keys are open");
+  assert.deepEqual(seen.reopens.at(-1), { fresh: true });
+  // A made-up generation is taken as one above the open one: a read, which brings nothing newer; a real rotation later still reads.
+  seen.options.onNewerKeys(4_294_967_295);
+  await run();
+  assert.equal(w.keyReads(), reads + 2);
+  assert.equal(seen.options.ownGeneration(), 2);
+  w.server.account(ACCOUNT).keys = keysOf(ACCOUNT, 3, "third");
+  seen.options.onNewerKeys(3);
+  await run();
+  assert.equal(w.keyReads(), reads + 3, "the made-up claim did not use up the read of the real rotation");
+  assert.equal(seen.options.ownGeneration(), 3);
+  // A claim at or below the open generation reads nothing.
+  seen.options.onNewerKeys(3);
+  assert.equal(w.keyReads(), reads + 3, "nothing to read for the open generation (no read was started)");
+  // A read the network refuses is tried again at the next claim, and the open keys stay.
+  w.server.offline = true;
+  seen.options.onNewerKeys(4);
+  await run();
+  assert.equal(w.keyReads(), reads + 4);
+  assert.equal(seen.options.ownGeneration(), 3, "the open keys stay while the server cannot be reached");
+  w.server.offline = false;
+  w.server.account(ACCOUNT).keys = keysOf(ACCOUNT, 4, "fourth");
+  seen.options.onNewerKeys(4);
+  await run();
+  assert.equal(w.keyReads(), reads + 5, "tried again");
+  assert.equal(seen.options.ownGeneration(), 4);
   w.service.stop();
 });

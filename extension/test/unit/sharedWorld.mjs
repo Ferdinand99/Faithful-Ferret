@@ -62,8 +62,11 @@ export function fakeFeeds() {
         running = true;
         for (const [id, summary] of kept) entries.set(id, { summary, open: false });
       },
-      async reopen() {
+      /** How each reopen was asked for (`{ fresh }`: the keys were just read from the server). @type {any[]} */
+      reopens: [],
+      async reopen(/** @type {any} */ how) {
         calls.push("reopen");
+        feed.reopens.push(how ?? {});
         for (const entry of entries.values()) entry.open = true;
         changed();
       },

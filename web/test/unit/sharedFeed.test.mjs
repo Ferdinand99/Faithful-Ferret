@@ -340,6 +340,43 @@ test("a_grant_sealed_to_a_newer_generation_than_the_open_keys_waits_and_asks_for
   feed.stop();
 });
 
+test("a_tampered_grant_claiming_a_newer_generation_is_refused_after_the_fresh_read", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const client = w.clients[w.bea];
+  const shareId = await w.share(item);
+  /** @type {number[]} */
+  const asked = [];
+  const feed = createSharedFeed({
+    api: sharingApi(w.server, w.bea), client, store: w.store, scope: w.scope, timers: { set: (fn, ms) => w.clock.setTimeout(fn, ms), clear: (id) => w.clock.clearTimeout(id) },
+    win: w.page, now: w.clock.now, ownGeneration: () => 1, onNewerKeys: (g) => void asked.push(g),
+  });
+  await feed.start();
+  await feed.refresh();
+  assert.deepEqual(feed.list().map((i) => i.id), [shareId]);
+  // The server claims a generation the account never had: the grant does not open with the keys of generation 1.
+  w.server.shares.get(shareId).key_generation = 7;
+  await feed.refresh();
+  assert.deepEqual(asked, [7], "first the keys are read again");
+  assert.deepEqual(feed.health().waiting, [], "waiting for that read, not yet refused");
+  // The keys read from the server are still of generation 1: the claim is not true, and the share shows as one that does not open.
+  await feed.reopen({ fresh: true });
+  assert.deepEqual(feed.health().waiting.map((x) => [x.shareId, x.state, x.code]), [[shareId, "refused", "decrypt"]]);
+  assert.deepEqual(feed.list(), []);
+  assert.deepEqual((await shared.list(await w.store.open(), w.scope)).map((r) => r.shareId), [], "taken off the store like any refused grant");
+  // The next rounds keep the warning, and ask for no more reads of the same claim while the open keys stay at generation 1.
+  await feed.refresh();
+  await feed.refresh();
+  assert.deepEqual(asked, [7]);
+  assert.deepEqual(feed.health().waiting.map((x) => x.state), ["refused"]);
+  // A grant that opens again (the true generation) is shown again: the warning goes with it.
+  w.server.shares.get(shareId).key_generation = 1;
+  await feed.refresh();
+  assert.deepEqual(feed.health().waiting, []);
+  feed.stop();
+});
+
 test("mergedItems_routes_open_to_the_right_source_and_keeps_ids_apart", async () => {
   // The engine opens its own items and answers `not_found` for any other id, as the real one does.
   let ownLists = 0;

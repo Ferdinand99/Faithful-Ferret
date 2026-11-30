@@ -71,12 +71,21 @@
 //                  page was shown last (`item_conflict`)
 //   item_discard   "Discard the draft" of an item whose change was refused
 //
-// And for sharing (spec Fase 1 § 8.9, "The recipient's feed"): a feed of the items other accounts share with this one
-// runs beside the engine (`sync/shared.mjs`, the web vault's own, shared unchanged), with the same client of the unlock
-// and the session's API client, and stops with it. After every unlock the feed opens what the store `shared` keeps
-// (offline first), then the user keys are opened (`openUserKeys`: the keys the server shows, or the copy this device
-// kept when the server cannot be reached; this extension makes no keys), the kept shares open with them, and a round
-// with the server follows (also on the stream's `shared` event and every five minutes). `items()` gives the own items
+// And for sharing (spec Fase 1 § 8.9, "The recipient's feed", "The browser extension"): a feed of the items other accounts
+// share with this one runs beside the engine (`sync/shared.mjs`, the web vault's own, shared unchanged), with the same client
+// of the unlock and the session's API client, and stops with it. After every unlock the feed opens what the store `shared`
+// keeps (offline first), then the user keys are made or opened (`ensureUserKeys`, as in the web vault: the keys the server
+// shows, the first keys of an account that has none, uploaded with the device's token and the `sk_a` proof, or the copy this
+// device kept when the server cannot be reached, which is only ever opened), the kept shares open with them, and a round
+// with the server follows (also on the stream's `shared` event and every five minutes).
+//
+// The sharer's side runs here too, as in the web vault: after a change of the vault and once the keys are open, the
+// outgoing list is read and a newer row of a shared item is signed or the item re-keyed (`maintainShares`). The engine's
+// seam to sharing (`freshKeyFor`) puts a kept version of a shared item ("Keep mine", a restore from the trash, Undo of a
+// deletion) under a fresh item key, never the old one; while the keys are not open the engine holds that choice and makes
+// it once they are. The sharing flows of the extension's pages (shareFlow.mjs) get what they need through `sharing()`:
+// the API client, the client of the unlock, the feed, the store and a guard over the engine (whether an item has a change
+// waiting, its reading open, and "sync now"), never the engine. `items()` gives the own items
 // and the shared ones in one list (`mergedItems`), so the matching, the popup's list, a fill and a passkey's sign-in
 // see both; a shared item's id is its share id. Shared items are read only here: every write of the background
 // refuses one with `shared_read_only` (the offer, "Keep mine", "Discard the draft", the edit form and a passkey added
@@ -108,7 +117,8 @@
 import { deleteDeviceKey, loadDeviceKey } from "../shared/auth/deviceKey.mjs";
 import { hex16 } from "../shared/b64.mjs";
 import { forgetServer } from "../shared/flows/forgetServer.mjs";
-import { openUserKeys } from "../shared/flows/userKeys.mjs";
+import { afterRestoreDone, afterRestoreItems, maintainShares } from "../shared/flows/share.mjs";
+import { ensureUserKeys } from "../shared/flows/userKeys.mjs";
 import { createSyncEngine, SyncError } from "../shared/sync/engine.mjs";
 import { createLiveChannel } from "../shared/sync/events.mjs";
 import { createSharedFeed, mergedItems } from "../shared/sync/shared.mjs";
@@ -160,7 +170,7 @@ const SESSION = /^[0-9a-f]{32}$/;
 const ITEM_ID = /^[0-9a-f]{32}$/;
 
 /** The answers of the engine to a choice, a discard or an older state that the page has a text for; any other is an error. */
-const ITEM_REASONS = Object.freeze(["not_found", "conflict_changed", "conflict_unsettled", "busy", "invalid_state", "sharing_web_vault"]);
+const ITEM_REASONS = Object.freeze(["not_found", "conflict_changed", "conflict_unsettled", "busy", "invalid_state", "sharing_keys"]);
 
 /** The reasons `restore_not_verified` may carry that the page has a sentence for. */
 const NOT_VERIFIED_REASONS = Object.freeze(["no_checkpoint"]);
@@ -220,32 +230,11 @@ const defaultCreateEngine = (options) => /** @type {Engine} */ (/** @type {unkno
 /** The states of the live channel (`sync/events.mjs`). */
 const LIVE_STATES = Object.freeze(["connecting", "live", "fallback", "offline", "unauthorized"]);
 
-/**
- * The engine's seam to sharing (`FreshKey` of the shared engine) in this extension, until it holds the user keys: a kept
- * version of an item that is, or may have been, shared is never written again under the item key it had, which a former
- * recipient may hold. This extension cannot make a fresh item key yet, so such a choice is refused with
- * `sharing_web_vault` and made in the web vault. Which items: every write that brings a deleted item back (the outgoing
- * list names no deleted item, so nothing tells this extension it was never shared), and an item the outgoing list
- * names (or every item, when the list cannot be read).
- * @param {{ get(path: string, options?: { shape?: string }): Promise<any> }} api the session's API client
- */
-export function webVaultFreshKey(api) {
-  return {
-    /** @param {string} id @param {{ resurrect?: boolean }} [why] */
-    async needed(id, why = {}) {
-      if (why.resurrect === true) return true;
-      try {
-        const out = await api.get("/api/sharing/outgoing", { shape: "outgoing_res" });
-        return out.items.some((/** @type {any} */ i) => i.item_id === id) || out.shares.some((/** @type {any} */ s) => s.item_id === id);
-      } catch {
-        return true;
-      }
-    },
-    async seal() {
-      throw Object.assign(new Error("sharing_web_vault"), { code: "sharing_web_vault" });
-    },
-  };
-}
+/** How long after a change of the vault the sharer's side is looked at (changes that come together share one look). */
+export const MAINTAIN_DELAY_MS = 1_500;
+
+/** At most this many shares a re-key of the sharer's side ended are kept, to be named on the Sharing page. */
+const MAX_ENDED = 100;
 
 /** The error of this module: a short code. */
 export class SyncHostError extends Error {
@@ -271,6 +260,8 @@ export class SyncHostError extends Error {
  *   acceptOlderState(): Promise<{ reuploaded: number, conflicts: number, manifestOlder?: boolean }>,
  *   conflict(id: string): Promise<{ local: ConflictSide, server: ConflictSide, seen: Seen, close(): Promise<void> }>,
  *   resolve(id: string, choice: "mine" | "theirs", seen?: Seen): Promise<void>,
+ *   retryHeld(): Promise<string[]>,
+ *   heldChoices(): string[],
  *   discard(id: string): Promise<void>,
  * } & import("./offerWrite.mjs").WriteEngine} Engine the part of the sync engine this module uses
  * @typedef {{
@@ -288,10 +279,17 @@ export class SyncHostError extends Error {
  *   `offerId` that the popup session `uiSession` was given, `take` reads it and removes it; both answer null for an
  *   offer that is not there, has expired or belongs to another session
  * @typedef {{
- *   start(): Promise<void>, stop(): void, refresh(): Promise<void>, reopen(): Promise<void>,
+ *   start(): Promise<void>, stop(): void, refresh(): Promise<void>, reopen(how?: { fresh?: boolean }): Promise<void>,
  *   list(): any[], open(id: string): Promise<any>, health(): any, onChange(fn: () => void): () => void,
  *   saveRecord(): Promise<void>,
+ *   activeShares?(): any[] | null, recordInfo?(): { items: Array<{ item_id: Uint8Array }>, restoreEpoch: number }, reloadRecord?(): Promise<void>,
  * }} Feed the part of the shared feed (`sync/shared.mjs`) this module uses
+ * @typedef {{
+ *   sharedIds: Set<string> | null, lastError: string | null, outgoing: any[] | null, rekeyAll: boolean, again: boolean,
+ *   running: Promise<EndedShare[]> | null, timer: any, ended: EndedShare[], off: () => void,
+ * }} Sharer the sharer's side of a run: the items the outgoing list named the last time it was read (null before that), the
+ *   code of its last failure, the outgoing list as it read it, and the shares its re-keys ended (named on the Sharing page)
+ * @typedef {{ shareId: string, itemId: string, email: string }} EndedShare
  * @typedef {{ list(): any[], open(id: string): Promise<any> }} SharedReader what the writers and `items()` get of the feed
  * @typedef {{
  *   engine: Engine,
@@ -299,8 +297,10 @@ export class SyncHostError extends Error {
  *   shared: SharedReader,
  *   keys: {
  *     code: string | null, error: string | null, running: Promise<void> | null, offline: boolean, generation: number | null,
- *     freshFor: number, triedAt: number | null,
+ *     freshFor: number, triedAt: number | null, read: boolean,
  *   },
+ *   sharer: Sharer,
+ *   guard: { pending(id: string): boolean, open(id: string): Promise<any>, syncNow(): Promise<void> },
  *   writer: ReturnType<typeof createOfferWriter>,
  *   passkeys: any,
  *   itemWriter: any,
@@ -343,6 +343,7 @@ export class SyncHostError extends Error {
  *   passkeyStore?: { get(key: string): Promise<Record<string, unknown>>, set(items: Record<string, unknown>): Promise<void> } | null,
  *   createFeed?: ((options: Record<string, any>) => Feed) | null,
  *   openKeys?: (env: any) => Promise<{ code: string, offline: boolean, keyGeneration: number }>,
+ *   maintainDelayMs?: number,
  * }} options `createEngine` and `createChannel` are the shared engine and live channel (the tests pass fakes); `createFeed`
  *   the shared feed of shared items (null: none runs); `win`
  *   is where the `online` event comes from; `locks` is the Web Locks of the origin (`navigator.locks`); `captures` is
@@ -366,7 +367,8 @@ export function createSyncHost({
   passkeyWrite = null,
   passkeyStore = null,
   createFeed = (options) => /** @type {Feed} */ (/** @type {unknown} */ (createSharedFeed(/** @type {any} */ (options)))),
-  openKeys: openKeysWith = openUserKeys,
+  openKeys: openKeysWith = ensureUserKeys,
+  maintainDelayMs = MAINTAIN_DELAY_MS,
 }) {
   /** The follow-ups of passkey writes (passkeyWrite.mjs), kept across unlocks. @type {Map<string, any>} */
   const passkeyLeftovers = new Map();
@@ -402,6 +404,13 @@ export function createSyncHost({
       // A channel that cannot stop has nothing left to do.
     }
     old.channel = null;
+    if (old.sharer.timer !== null) clearTimeout(old.sharer.timer);
+    old.sharer.timer = null;
+    try {
+      old.sharer.off();
+    } catch {
+      // The listener of an engine that stops hears nothing more.
+    }
     try {
       old.feed?.stop();
     } catch {
@@ -440,9 +449,14 @@ export function createSyncHost({
   }
 
   /**
-   * Opens the user keys (read only: this extension makes none) and then the shares the store kept. A failure for want of
-   * the server is tried again at a later round of the feed; keys the device's pin refuses are not (nothing is made over them).
+   * Makes or opens the user keys (`ensureUserKeys`: as in the web vault, this extension makes the first keys of an account
+   * that has none), and then the shares the store kept. A failure for want of the server is tried again at a later round of
+   * the feed; keys the device's pin refuses are not (nothing is made over them). Keys that are open stay while the server
+   * cannot be reached, and a refusal of the server's answer ends them. Once keys the server answered are open, the sharer's
+   * side runs and the choices the engine held for them are made. `fresh`: open keys are read again all the same (from the
+   * device's copy, or for a grant sealed to a newer generation).
    * @param {Running} run
+   * @param {{ fresh?: boolean }} [how]
    * @returns {Promise<void>}
    */
   function openKeys(run, { fresh = false } = {}) {
@@ -460,8 +474,10 @@ export function createSyncHost({
         run.keys.offline = got.offline === true;
         run.keys.generation = Number.isSafeInteger(got.keyGeneration) ? got.keyGeneration : null;
         run.keys.error = null;
+        run.keys.read = got.offline !== true;
       } catch (error) {
         if (run.ended) return;
+        run.keys.read = false;
         run.keys.error = codeOfError(error);
         // Keys that are open stay while the server cannot be reached; a refusal of the server's answer ends them.
         if (before.code !== null && /** @type {any} */ (error)?.status !== 0) {
@@ -474,7 +490,14 @@ export function createSyncHost({
         run.keys.running = null;
         run.keys.triedAt = Date.now();
       }
-      await feed.reopen();
+      // Keys the server answered just now are fresh: a grant that waited for a newer generation and still does not open is
+      // refused then (it shows as one that does not open), never kept waiting for keys that do not come.
+      await feed.reopen({ fresh: run.keys.read });
+      if (run.ended || run.keys.offline === true) return;
+      // The sharer's side and the held choices follow; the opening does not wait for them (the feed's round does not either).
+      void maintain(run)
+        .then(() => (run.ended ? undefined : run.engine.retryHeld()))
+        .catch(() => {});
     })();
     run.keys.running = opening;
     return opening;
@@ -482,15 +505,142 @@ export function createSyncHost({
 
   /**
    * A grant sealed to a newer generation of the own keys than the open one (another device rotated): the keys are read again
-   * from the server, once for each generation seen, and the waiting share opens with them. It is never dropped meanwhile.
+   * from the server, and the waiting share opens with them. It is never dropped meanwhile; when the server's keys are no newer,
+   * the share is refused as one that does not open (the feed). The generation a server claims is taken at most one above the
+   * open one, so a made-up generation cannot use up the read for a real rotation later, and a read that fails is tried again
+   * at the next grant that asks.
    * @param {Running} run @param {number} generation
    */
   function newerKeys(run, generation) {
-    if (run.ended || !Number.isSafeInteger(generation) || generation <= run.keys.freshFor) return;
-    run.keys.freshFor = generation;
+    if (run.ended || !Number.isSafeInteger(generation) || run.keys.code === null) return;
+    const open = run.keys.generation ?? 0;
+    const wanted = Math.min(generation, open + 1);
+    if (wanted <= open || wanted <= run.keys.freshFor) return;
+    run.keys.freshFor = wanted;
     void openKeys(run, { fresh: true })
-      .then(() => (run.keys.code !== null && !run.ended ? run.feed?.refresh() : undefined))
+      .then(() => {
+        if (run.ended) return undefined;
+        // Read: a later claim asks again only above what the server showed. Not read: the next claim tries again.
+        run.keys.freshFor = run.keys.read ? (run.keys.generation ?? 0) : 0;
+        return run.keys.code !== null ? run.feed?.refresh() : undefined;
+      })
       .catch(() => {});
+  }
+
+  /**
+   * The sharer's side after a change of the vault, as in the web vault (`flows/share.mjs` `maintainShares`): sign a newer row
+   * of a shared item, or re-key it. A call while a run goes makes one more run after it; the promise of the running one
+   * covers that run too. Answers the shares the runs ended (their recipient could no longer be sealed to), which are also
+   * kept on the run for the Sharing page. Nothing is signed or re-keyed with keys the server has not answered (the copy).
+   * @param {Running} run
+   * @returns {Promise<EndedShare[]>}
+   */
+  function maintain(run) {
+    const one = run.sharer;
+    const feed = run.feed;
+    if (run.ended || feed === null || run.keys.code === null || run.keys.offline === true) return Promise.resolve([]);
+    if (one.running !== null) {
+      one.again = true;
+      return one.running;
+    }
+    one.running = (async () => {
+      /** @type {EndedShare[]} */
+      const endedNow = [];
+      try {
+        do {
+          one.again = false;
+          try {
+            const info = feed.recordInfo?.() ?? { items: [], restoreEpoch: 0 };
+            const env = sharingEnv(run);
+            const restoreItems = await afterRestoreItems(env, info);
+            if (run.ended) return endedNow;
+            const rekeyAll = one.rekeyAll;
+            const done = await maintainShares({ ...env, own: { list: () => /** @type {any[]} */ (listOf(run)) }, afterRestore: restoreItems, rekeyAll });
+            one.sharedIds = new Set([...done.items, ...info.items.map((i) => hex(i.item_id))]);
+            const gone = new Set(done.ended);
+            for (const share of done.shares) {
+              if (gone.has(share.shareId)) endedNow.push({ shareId: share.shareId, itemId: share.itemId, email: share.recipient.email });
+            }
+            one.outgoing = done.shares.filter((share) => !gone.has(share.shareId));
+            if (endedNow.length > 0) {
+              const known = new Set(one.ended.map((e) => e.shareId));
+              one.ended = [...one.ended, ...endedNow.filter((e) => !known.has(e.shareId))].slice(-MAX_ENDED);
+            }
+            if (rekeyAll && done.skipped.length === 0) one.rekeyAll = false;
+            if (restoreItems.length > 0 && !done.skipped.some((id) => restoreItems.includes(id))) await afterRestoreDone(env, info.restoreEpoch);
+            one.lastError = null;
+          } catch (error) {
+            // Offline, or the server refused: the next change or round tries again.
+            one.lastError = codeOfError(error);
+          }
+        } while (one.again && !run.ended);
+        return endedNow;
+      } finally {
+        one.running = null;
+        one.again = false;
+      }
+    })();
+    return one.running;
+  }
+
+  /**
+   * What the flows of sharing (`flows/{contacts,share,userKeys}.mjs`) are given for a run: the API client of the device's
+   * session, the client of this unlock, the store and the account, the device's sharing record and a guard over the engine,
+   * never the engine (the guard reads whether an item has a change waiting, opens it for reading, and asks for a sync).
+   * @param {Running} run
+   */
+  function sharingEnv(run) {
+    const feed = /** @type {Feed} */ (run.feed);
+    const reload = feed.reloadRecord;
+    return {
+      api: run.api,
+      client: run.client,
+      store,
+      scope: run.scope,
+      guard: run.guard,
+      record: { save: () => feed.saveRecord(), ...(typeof reload === "function" ? { reload: () => reload() } : {}) },
+    };
+  }
+
+  /**
+   * The engine's seam to sharing (`FreshKey` of the shared engine), as the web vault's: a kept version of an item the user
+   * shares, or shared, is sealed under a fresh item key, never the one it had (a former recipient may hold that). Which items:
+   * every write that brings a deleted item back (the outgoing list names no deleted item), and otherwise those the outgoing
+   * list or the device's record named; while that list is not known (not read yet in this run, or its last read failed)
+   * every item. While the user keys are not open (or come from the device's copy) the seal refuses with `sharing_keys`, and
+   * the engine holds the choice until they are.
+   * @param {{ run: Running | null }} holder the run, once it is made (the engine is made before it)
+   */
+  function freshKeyFor(holder) {
+    return {
+      /** @param {string} id @param {{ resurrect?: boolean }} [why] */
+      needed: async (id, why = {}) => {
+        const one = holder.run?.sharer ?? null;
+        return why.resurrect === true || one === null || one.sharedIds === null || one.lastError !== null || one.sharedIds.has(id);
+      },
+      /** @param {string} id @param {number} rev @param {number} handle */
+      seal: async (id, rev, handle) => {
+        const run = holder.run;
+        if (run === null || run.ended || run.feed === null || run.keys.code === null || run.keys.offline === true) {
+          throw Object.assign(new Error("sharing_keys"), { code: "sharing_keys" });
+        }
+        const vault = run.client.vault;
+        const itemId = hex16.decode(id);
+        // At revision 1 (an item written again after its tombstone was purged) there is no revision below to re-key from: the
+        // version keeps the key of the queued write, which this seam made fresh when that write brought the item back.
+        if (rev < 2) return vault.encrypt_item(itemId, rev, {}, handle, Date.now());
+        // The version at the revision below, under its old key, in memory only: the re-key seals it again at `rev`.
+        const step = await vault.encrypt_item(itemId, rev - 1, {}, handle, Date.now());
+        const below = await vault.open_item(itemId, rev - 1, step.envelope, step.tag);
+        try {
+          const made = await vault.rekey_item(below, [], false);
+          await run.feed.saveRecord();
+          return { envelope: made.item.envelope, tag: made.item.tag };
+        } finally {
+          await Promise.resolve(vault.close_item(below)).catch(() => {});
+        }
+      },
+    };
   }
 
   /**
@@ -505,8 +655,7 @@ export function createSyncHost({
     feed.onChange(() => {
       if (run.ended || run.keys.running !== null || run.keys.error === "user_keys_older") return;
       // Keys that are open and were read from the server stay; keys from the copy are read again at the first round that
-      // reaches the server, and missing keys are tried again (at most once a minute: an account without keys answers the
-      // same until the web vault makes them).
+      // reaches the server, and missing keys are tried again (at most once a minute: the server answers the same in between).
       const provisional = run.keys.code !== null && run.keys.offline === true;
       if (run.keys.code !== null && !provisional) return;
       if (feed.health()?.offline === true) return;
@@ -514,6 +663,14 @@ export function createSyncHost({
       void openKeys(run)
         .then(() => (run.keys.code !== null && run.keys.offline !== true && !run.ended ? feed.refresh() : undefined))
         .catch(() => {});
+    });
+    // After each change of the vault the sharer's side is looked at, once the changes have settled.
+    run.sharer.off = run.engine.on("changed", () => {
+      if (run.ended || run.sharer.timer !== null) return;
+      run.sharer.timer = setTimeout(() => {
+        run.sharer.timer = null;
+        void maintain(run);
+      }, maintainDelayMs);
     });
     try {
       await feed.start();
@@ -631,6 +788,8 @@ export function createSyncHost({
     const api = watchedApi(session.api, () => {
       watch.reused = true;
     });
+    /** The run, once it is made (the seam's and the feed's callbacks come after that). @type {{ run: Running | null }} */
+    const made0 = { run: null };
     const engine = createEngine({
       api,
       client,
@@ -640,13 +799,12 @@ export function createSyncHost({
       deviceName: () => sessionHost.deviceName(),
       pollMs: FALLBACK_POLL_MS,
       win,
-      freshKey: webVaultFreshKey(api),
+      // A kept version of a shared item goes up under a fresh item key, made with the user keys of this run.
+      freshKey: freshKeyFor(made0),
     }, defaultCreateEngine);
     // The feed of the items other accounts share with this one, with the same client of this unlock and the same API client.
     /** @type {Feed | null} */
     let feed = null;
-    /** The run, once it is made (the feed's callbacks come after that). @type {{ run: Running | null }} */
-    const made0 = { run: null };
     if (createFeed !== null) {
       try {
         feed = createFeed({
@@ -698,9 +856,22 @@ export function createSyncHost({
     const itemWriter = FEATURES.edit === true && typeof createItemWriter === "function" ? createItemWriter({ engine, liveClient: client, language, shared }) : null;
     /** @type {Running} */
     const run = {
-      engine, writer, feed, shared, keys: { code: null, error: null, running: null, offline: false, generation: null, freshFor: 0, triedAt: null }, passkeys, itemWriter, api, client,
+      engine, writer, feed, shared,
+      keys: { code: null, error: null, running: null, offline: false, generation: null, freshFor: 0, triedAt: null, read: false },
+      sharer: { sharedIds: null, lastError: null, outgoing: null, rekeyAll: false, again: false, running: null, timer: null, ended: [], off: () => {} },
+      guard: /** @type {any} */ (null), passkeys, itemWriter, api, client,
       scope: { serverUrl: server, accountId: scope.accountId }, server, session, channel: null, live: "offline", seen: new Set(), ended: false, watch,
     };
+    // What the flows of sharing read of the engine: whether an item has a change waiting, a conflict or a refused change
+    // (then a stop or a re-key waits: "Sync first"), its reading open, and "sync now". Never a write.
+    run.guard = Object.freeze({
+      pending: (/** @type {string} */ id) => {
+        const item = listOf(run).find((i) => i?.id === id);
+        return item !== undefined && (item.pending === true || item.conflict === true || item.blocked === true);
+      },
+      open: (/** @type {string} */ id) => run.engine.open(id),
+      syncNow: () => run.engine.syncNow(),
+    });
     running = run;
     made0.run = run;
     engine.on("state", (payload) => onEngineState(run, payload));
@@ -1094,10 +1265,17 @@ export function createSyncHost({
       }
     }
     if (run.ended) throw new SyncHostError("vault_locked");
+    // A sharer whose shares wait because her key changed (the feed found it): `changed` until she is confirmed again.
+    const waiting = run.feed?.health()?.waiting;
+    const changed = new Set(Array.isArray(waiting) ? waiting.filter((w) => w?.state === "key_changed").map((w) => String(w.sharerId)) : []);
     const contacts = book
       .filter((c) => typeof c?.email === "string" && c.email !== "" && c.email.length <= 254 && typeof c.code === "string" && SHARING_CODE.test(c.code))
       .slice(0, MAX_SHARING_CONTACTS)
-      .map((c) => ({ email: c.email, sharing_code: c.code, state: c.refused === true ? "refused" : c.here === true ? "here" : "elsewhere" }));
+      .map((c) => {
+        const id = c.account_id instanceof Uint8Array ? hex(c.account_id) : "";
+        const state = c.refused === true ? "refused" : changed.has(id) ? "changed" : c.here === true ? "here" : "elsewhere";
+        return { email: c.email, sharing_code: c.code, state };
+      });
     const own = typeof run.keys.code === "string" && SHARING_CODE.test(run.keys.code) ? run.keys.code : null;
     /** @type {string} */
     let keys = "waiting";
@@ -1389,6 +1567,32 @@ export function createSyncHost({
       // The own items first, then the shared ones (`mergedItems`: the engine's reading part only, never the engine).
       const merged = mergedItems({ list: () => run.engine.list(), open: (/** @type {string} */ id) => run.engine.open(id) }, run.shared);
       return Object.freeze({ list: () => merged.list(), open: (/** @type {string} */ id) => merged.open(id) });
+    },
+
+    /**
+     * What the sharing flows of the extension's pages (shareFlow.mjs) get for the vault that is open, or null while no feed
+     * runs: the flows' env (the API client, the client of this unlock, the store, the account, the device's record and the
+     * guard over the engine, never the engine), the own keys as codes and states, whether the server can be reached, the
+     * feed's reading part and health, the own items' summaries, and the sharer's side (run it now, and the outgoing list it
+     * read last). Nothing in it writes but the flows' requests.
+     */
+    sharing() {
+      const run = running;
+      if (run === null || run.ended || run.feed === null) return null;
+      const feed = run.feed;
+      return Object.freeze({
+        ...sharingEnv(run),
+        keys: () => ({ code: run.keys.code, offline: run.keys.offline, error: run.keys.error }),
+        // The engine's last request reached the server, and so did the feed's last round.
+        online: () => !run.ended && run.engine.status() !== "offline" && feed.health()?.offline !== true,
+        active: () => (typeof feed.activeShares === "function" ? feed.activeShares() : null),
+        health: () => feed.health(),
+        received: () => feed.list(),
+        own: () => listOf(run),
+        refresh: () => feed.refresh(),
+        maintain: () => maintain(run),
+        outgoing: () => run.sharer.outgoing,
+      });
     },
 
     /** The passkey writer of the vault that is open (passkeyWrite.mjs), or null when no engine runs or the build has none. */

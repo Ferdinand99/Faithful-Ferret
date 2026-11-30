@@ -13,10 +13,10 @@ import { ADA_CODE, BEA_CODE, KEYS_SELF, OWN_CODE, SHARER, fakeFeeds, sharingCore
 import { syncWorld, until } from "./syncWorld.mjs";
 
 /** The background with a fake feed, over a server that shows the own keys, and a core that opens them. @param {{ action?: string }} [o] */
-async function background({ action = "open" } = {}) {
+async function background({ action = "open", core = {} } = {}) {
   const feeds = fakeFeeds();
   const server = deviceServer({ "/api/sharing/keys/self": () => answer(200, KEYS_SELF) });
-  const sync = await syncWorld({ engines: fakeEngines(), feeds, server, client: coreClient(sharingCore(feeds.calls, { action })) });
+  const sync = await syncWorld({ engines: fakeEngines(), feeds, server, client: coreClient({ ...sharingCore(feeds.calls, { action }), ...core }) });
   await sync.signIn();
   await until(() => feeds.calls.includes("refresh"), "the feed's first round");
   return { sync, feeds, server };
@@ -60,11 +60,16 @@ test("the_sharing_view_shows_the_codes_the_background_reads_from_its_core", asyn
   assert.deepEqual(called, [["sharing_codes", {}]]);
   assert.deepEqual(handler.default.types, ["sharing_codes"]);
 
-  // An account without keys this device may open: no own code, the reason, and nothing is made or uploaded.
-  const none = await background({ action: "create" });
+  // Keys the device's pin refuses (older or other than this device pinned): no own code, the reason, and nothing is made or
+  // uploaded over them. (An account without keys gets them from the extension: sharedKeep.test.mjs.)
+  const refused = () => {
+    throw Object.assign(new Error("user_keys_older"), { code: "user_keys_older" });
+  };
+  const none = await background({ core: { user_keys_action: refused } });
   const empty = /** @type {any} */ (await none.sync.world.coreHost.call("sharing_codes", {}));
   assert.equal(empty.own, null);
-  assert.equal(empty.own_state, "no_sharing_keys");
+  assert.equal(empty.own_state, "user_keys_older");
+  assert.equal(none.server.calls.some((c) => c.method === "PUT" || c.path === "/api/auth/challenge"), false, "nothing made over refused keys");
   assert.equal(none.server.calls.some((c) => c.method === "PUT" || c.path === "/api/auth/challenge"), false);
 
   // The page: the own code as six groups (a screen reader hears the digits one by one), the contacts with their states.
@@ -100,7 +105,7 @@ test("the_sharing_view_shows_the_codes_the_background_reads_from_its_core", asyn
   answerNow = empty;
   await section.refresh();
   assert.equal(one(root, "sharing-own-code"), null);
-  assert.equal(/** @type {any} */ (one(root, "sharing-own-state")).getAttribute("data-state"), "no_sharing_keys");
+  assert.equal(/** @type {any} */ (one(root, "sharing-own-state")).getAttribute("data-state"), "user_keys_older");
   // A locked vault: the page says to unlock, and shows no code.
   answerNow = Object.assign(new Error("vault_locked"), { code: "vault_locked" });
   await section.refresh();

@@ -31,7 +31,9 @@ import { compareStep, sharingCodeView } from "./sharingCode.mjs";
 
 /**
  * @typedef {object} SharingData what the page reads and does (see sharing.route.mjs)
- * @property {() => { code: string | null, error: string | null }} own the own code, or why there is none yet
+ * @property {() => { code: string | null, error: string | null, provisional?: boolean }} own the own code, or why there is none yet;
+ *   `provisional`: the keys came from this device's copy and the server has not confirmed them yet (rotation, upkeep and held
+ *   choices wait)
  * @property {() => Promise<import("../flows/contacts.mjs").Contact[]>} contacts the book (read from the server when it can be)
  * @property {(email: string) => Promise<any>} lookup `lookupContact`
  * @property {(pending: any) => Promise<unknown>} confirm `confirmContact`
@@ -157,7 +159,11 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     const own = data.own();
     if (!changed("own", own)) return;
     const body = own.code !== null
-      ? [sharingCodeView({ t, code: own.code, label: t("sharing.own.heading"), role: "own-code" }), el("p", { class: "help" }, t("sharing.own.help"))]
+      ? [
+        sharingCodeView({ t, code: own.code, label: t("sharing.own.heading"), role: "own-code" }), el("p", { class: "help" }, t("sharing.own.help")),
+        // Keys opened from this device's copy (the server did not answer): what changes the server's state waits until it does.
+        ...(own.provisional === true ? [el("p", { class: "sharing-warn", role: "status", "data-role": "own-provisional" }, t("sharing.own.provisional"))] : []),
+      ]
       : [el("p", { "data-role": "own-code-waiting" }, t(own.error === null ? "sharing.own.waiting" : own.error === "user_keys_older" ? "sharing.own.refused" : "sharing.own.retrying"))];
     mount(ownBox, el("h2", null, t("sharing.own.heading")), ...body);
   }

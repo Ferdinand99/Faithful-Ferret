@@ -66,6 +66,7 @@ export default {
   name: "sync",
   deps: ["api", "store", "client"],
   // `serverUrl`, `locks`, `nav`, `win`, `doc`, `makeChannel`, `timers` and `tabId` are for tests: in the browser they are the page's own.
+  // `createFeed` too: the shared feed (`sync/shared.mjs`), which a test may wrap to see what the service gives it.
   create: ({
     api, store, client,
     serverUrl = globalThis.location?.origin,
@@ -76,6 +77,7 @@ export default {
     makeChannel = /** @type {((name: string) => any) | undefined} */ (undefined),
     timers = /** @type {any} */ (undefined),
     tabId = /** @type {string | undefined} */ (undefined),
+    createFeed = createSharedFeed,
   }) => {
     /** @type {ReturnType<typeof createSyncEngine> | null} */
     let engine = null;
@@ -108,7 +110,8 @@ export default {
      * of the sharer's side.
      * @type {{
      *   engine: any, feed: ReturnType<typeof createSharedFeed>, env: any,
-     *   keys: { code: string | null, error: string | null, offline?: boolean }, keysRunning: Promise<void> | null, keysTimer: any, keysWait: number,
+     *   keys: { code: string | null, error: string | null, offline?: boolean, generation?: number | null }, keysRunning: Promise<void> | null, keysTimer: any, keysWait: number,
+     *   freshFor: number, keysRead: boolean,
      *   keysRetryAfter: number | null, keysNotBefore: number,
      *   sharedIds: Set<string> | null, lastError: string | null,
      *   outgoing: import("../flows/share.mjs").OutgoingShare[] | null, rekeyAll: boolean, again: boolean,
@@ -235,11 +238,14 @@ export default {
      * Once they are open the sharer's side runs, and the choices the engine held for them are made. Keys opened from the
      * device's copy without a network (`offline`) stay provisional: they open the kept shares, but the sharer's side, the
      * held choices and a rotation wait until a round of the feed reaches the server, which reads them again.
+     * `fresh`: open keys are read again from the server all the same (a grant is sealed to a newer generation: another device
+     * rotated them).
      * @param {NonNullable<typeof sharing>} one
+     * @param {{ fresh?: boolean }} [how]
      * @returns {Promise<void>}
      */
-    function openKeys(one) {
-      if (sharing !== one || (one.keys.code !== null && one.keys.offline !== true) || one.keys.error === "user_keys_older") return Promise.resolve();
+    function openKeys(one, { fresh = false } = {}) {
+      if (sharing !== one || (one.keys.code !== null && one.keys.offline !== true && !fresh) || one.keys.error === "user_keys_older") return Promise.resolve();
       if (one.keysRunning !== null) return one.keysRunning;
       if (nowMs() < one.keysNotBefore) return Promise.resolve(); // the server asked for a wait (429 with Retry-After): the timer tries
       if (one.keysTimer !== null) {
@@ -251,10 +257,12 @@ export default {
         const before = one.keys;
         try {
           const got = await ensureUserKeys(one.env);
-          one.keys = { code: got.code, error: null, offline: got.offline };
+          one.keys = { code: got.code, error: null, offline: got.offline, generation: Number.isSafeInteger(got.keyGeneration) ? got.keyGeneration : null };
+          one.keysRead = got.offline !== true;
         } catch (error) {
-          // Provisional keys stay while the server cannot be reached; any other answer ends them.
-          const keep = before.code !== null && before.offline === true && /** @type {any} */ (error)?.status === 0;
+          one.keysRead = false;
+          // Open keys (provisional, or read again for a newer grant) stay while the server cannot be reached; any other answer ends them.
+          const keep = before.code !== null && /** @type {any} */ (error)?.status === 0;
           one.keys = keep ? before : { code: null, error: codeOfError(error) };
           const after = /** @type {any} */ (error)?.status === 429 ? /** @type {any} */ (error)?.retryAfter : null;
           one.keysRetryAfter = Number.isSafeInteger(after) && after > 0 ? after : null;
@@ -265,8 +273,9 @@ export default {
         announceSharing();
         if (one.keys.code !== null) {
           one.keysWait = KEYS_FIRST_MS;
-          // The shares the device kept open now (also without a network: the keys may come from the kept copy).
-          await one.feed.reopen().catch(() => {});
+          // The shares the device kept open now (also without a network: the keys may come from the kept copy). Keys the
+          // server answered just now are fresh: a grant that waited for a newer generation and still does not open is refused then.
+          await one.feed.reopen({ fresh: one.keysRead }).catch(() => {});
           // Keys from the copy: the first round of the feed that reaches the server reads them again (onChange below).
           if (one.keys.offline === true) return;
           await maintain(one);
@@ -288,6 +297,29 @@ export default {
     }
 
     /**
+     * A grant sealed to a newer generation of the own keys than the open one: the keys are read again from the server, and the
+     * waiting share opens with them (or, when the server's keys are no newer, is refused as a grant that does not open). The
+     * generation a server claims is taken at most one above the open one, so a made-up generation cannot use up the read for a
+     * real rotation later; a read that fails is tried again at the next grant that asks.
+     * @param {NonNullable<typeof sharing>} one @param {number} generation
+     */
+    function newerKeys(one, generation) {
+      if (sharing !== one || !Number.isSafeInteger(generation) || one.keys.code === null) return;
+      const open = one.keys.generation ?? 0;
+      const wanted = Math.min(generation, open + 1);
+      if (wanted <= open || wanted <= one.freshFor) return;
+      one.freshFor = wanted;
+      void openKeys(one, { fresh: true })
+        .then(() => {
+          if (sharing !== one) return undefined;
+          // Read: the next newer claim asks again only above what the server showed; not read: the next one tries again.
+          one.freshFor = one.keysRead ? (one.keys.generation ?? 0) : 0;
+          return one.keys.code !== null ? one.feed.refresh() : undefined;
+        })
+        .catch(() => {});
+    }
+
+    /**
      * "Replace my sharing keys": new keys at the next generation, then every item the user shares is re-keyed under them
      * (the sharer's side with `rekeyAll`, again at later runs until none was left out). Answers the new own code.
      * @param {NonNullable<typeof sharing>} one
@@ -296,9 +328,9 @@ export default {
     async function rotate(one) {
       if (sharing !== one || one.keys.code === null || one.keys.offline === true) throw new SyncError("sharing_keys");
       if (one.running !== null) await one.running.catch(() => {});
-      const { code } = await rotateUserKeys(one.env);
+      const { code, keyGeneration } = await rotateUserKeys(one.env);
       if (sharing !== one) return { code, ended: [] };
-      one.keys = { code, error: null, offline: false };
+      one.keys = { code, error: null, offline: false, generation: Number.isSafeInteger(keyGeneration) ? keyGeneration : null };
       one.rekeyAll = true;
       announceSharing();
       const ended = await maintain(one);
@@ -365,9 +397,17 @@ export default {
       const feedTimers = timers
         ? { set: (/** @type {() => void} */ fn, /** @type {number} */ ms) => timers.setTimeout(fn, ms), clear: (/** @type {any} */ h) => timers.clearTimeout(h) }
         : undefined;
-      const feed = createSharedFeed({
+      /** The sharing of this start, once it is made (the feed's callbacks come after that). @type {{ one: NonNullable<typeof sharing> | null }} */
+      const made0 = { one: null };
+      const feed = createFeed({
         api: boundApi, client, store, scope: { ...where, vaultId: scope.vaultId, vkEpoch: scope.vkEpoch },
         ...(feedTimers ? { timers: feedTimers } : {}), ...(win ? { win } : {}),
+        // A grant sealed to a newer generation of the own keys than the open one waits for them, as in the extension, and the
+        // keys are read again (never a false "does not verify" row after another device rotated them).
+        ownGeneration: () => made0.one?.keys.generation ?? null,
+        onNewerKeys: (/** @type {number} */ generation) => {
+          if (made0.one !== null) newerKeys(made0.one, generation);
+        },
       });
       const guard = {
         /** @param {string} id */
@@ -382,11 +422,12 @@ export default {
       const env = { api: boundApi, client, store, scope: where, guard, record: { save: feed.saveRecord, reload: feed.reloadRecord } };
       /** @type {NonNullable<typeof sharing>} */
       const one = {
-        engine: made, feed, env, keys: { code: null, error: null }, keysRunning: null, keysTimer: null, keysWait: KEYS_FIRST_MS,
+        engine: made, feed, env, keys: { code: null, error: null }, keysRunning: null, keysTimer: null, keysWait: KEYS_FIRST_MS, freshFor: 0, keysRead: false,
         keysRetryAfter: null, keysNotBefore: 0,
         sharedIds: null, lastError: null, outgoing: null, rekeyAll: false, again: false, ended: [], off: () => {}, offFeed: () => {}, timer: null, running: null,
       };
       sharing = one;
+      made0.one = one;
       if (typeof made.on === "function") {
         one.off = made.on("changed", () => {
           if (sharing !== one || one.timer !== null) return;

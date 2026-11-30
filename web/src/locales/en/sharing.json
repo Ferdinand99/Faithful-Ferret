@@ -102,6 +102,7 @@
   "sharing.out.unreadable": "Your shares could not be read. Check the connection and open this page again.",
   "sharing.own.heading": "Your sharing code",
   "sharing.own.help": "Read this code to a person who adds you as a contact. They compare it with the code their screen shows for you.",
+  "sharing.own.provisional": "Your sharing keys were opened from the copy on this device: the server has not confirmed them yet. Until it does, replacing your sharing keys, the upkeep of the items you share, and the choices that wait for the sharing keys all wait.",
   "sharing.own.refused": "The server shows older or other sharing keys for you than this device knows, so sharing waits.",
   "sharing.own.retrying": "Your sharing keys could not be opened yet. The vault tries again by itself.",
   "sharing.own.waiting": "Waiting for the sharing keys…",

@@ -21,6 +21,12 @@ import { checkStep, readJson, readWire, SHAPES } from "./wire.mjs";
 /** The routes of sharing: each needs `Ferret-Protocol: 1`, a GET too. */
 const SHARING_PREFIX = "/api/sharing/";
 
+/**
+ * The one signed write a device client makes: the account's user keys (`user-keys.put`, spec Fase 1 § 4.6, § 8.9 "The
+ * browser extension"). The server checks its proof against the device's binding; every other signed route takes a session.
+ */
+export const DEVICE_SIGNED = Object.freeze({ method: "PUT", path: "/api/sharing/keys/self" });
+
 /** Statuses the server answers for a request that retrying cannot fix. */
 const TERMINAL_STATUSES = Object.freeze([400, 403, 413, 422]);
 
@@ -331,8 +337,8 @@ export function createApi({ base = "", fetchImpl = fetch, timeoutMs = 60_000, au
    * A write with a proof. The body is sent as the bytes it is: the proof is over those bytes, so the call never builds the
    * body from a value, and a retry sends the same array. A wrong length of the nonce or the proof is refused before anything
    * is sent (the server answers 400 and burns no nonce for it, but a request that cannot be right is not worth a trip).
-   * A device client makes no signed call (sensitive operations take the web vault's session only), so with `auth` it is
-   * refused before anything is sent.
+   * A device client makes one signed call only, the upload of the user keys (`DEVICE_SIGNED`): every other sensitive
+   * operation takes the web vault's session, so with `auth` any other signed call is refused before anything is sent.
    * @param {"PUT" | "POST" | "DELETE"} method
    * @param {string} path
    * @param {Uint8Array} bodyBytes
@@ -340,7 +346,9 @@ export function createApi({ base = "", fetchImpl = fetch, timeoutMs = 60_000, au
    * @param {CallOptions} [options]
    */
   async function sendSigned(method, path, bodyBytes, proof, options = {}) {
-    if (auth !== null) throw new TypeError("a device client makes no signed call");
+    if (auth !== null && (method !== DEVICE_SIGNED.method || path !== DEVICE_SIGNED.path)) {
+      throw new TypeError("a device client makes no signed call but the upload of the user keys");
+    }
     if (method !== "PUT" && method !== "POST" && method !== "DELETE") throw new TypeError("a signed call is a PUT, a POST or a DELETE");
     if (!(bodyBytes instanceof Uint8Array)) throw new TypeError("a signed call sends bytes");
     if (proof === null || typeof proof !== "object") throw new TypeError("a signed call has a nonce and a proof");

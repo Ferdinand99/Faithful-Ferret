@@ -168,7 +168,7 @@ export function sharingData({ sync, engine, source = sharedSourceOf(sync) }) {
   return {
     own: () => {
       const now = env();
-      return now === null ? { code: null, error: null } : { code: now.keys.code, error: now.keys.error };
+      return now === null ? { code: null, error: null } : { code: now.keys.code, error: now.keys.error, ...(now.keys.offline === true ? { provisional: true } : {}) };
     },
     contacts: async () => {
       const now = need();

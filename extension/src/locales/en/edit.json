@@ -96,7 +96,7 @@
   "edit.error.not_editable": "This item cannot be edited here.",
   "edit.error.too_long": "A field of this item is longer than the form allows. Edit it in the web vault.",
   "edit.error.shared_read_only": "This item is shared with you. Only the person who shares it can edit it.",
-  "edit.error.sharing_web_vault": "This item may have been shared, so the extension cannot put it back. Restore it from the trash of the web vault.",
+  "edit.error.sharing_keys": "The item may have been shared, so it comes back under a new key, which needs your sharing keys. It comes back as soon as they are open.",
   "edit.error.not_available": "This version of Ferret cannot edit items.",
   "edit.error.vault_locked": "The vault locked before Ferret could confirm the change. Unlock it and look at the item before you try again.",
   "edit.error.not_in_trash": "The item is no longer in the trash, so it could not be put back.",

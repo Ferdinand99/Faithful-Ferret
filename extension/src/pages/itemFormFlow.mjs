@@ -39,7 +39,7 @@ export const EDIT_ERRORS = Object.freeze([
   "vault_locked",
   "not_in_trash",
   "undo_offline",
-  "sharing_web_vault",
+  "sharing_keys",
 ]);
 
 /** The types of a new item the form makes (UK138), in the order of its type choice. */

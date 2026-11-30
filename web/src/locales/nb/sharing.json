@@ -102,6 +102,7 @@
   "sharing.out.unreadable": "Delingene dine kunne ikke leses. Sjekk tilkoblingen og åpne siden igjen.",
   "sharing.own.heading": "Din delingskode",
   "sharing.own.help": "Les denne koden for en person som legger deg til som kontakt. De sammenligner den med koden skjermen deres viser for deg.",
+  "sharing.own.provisional": "Delingsnøklene dine ble åpnet fra kopien på denne enheten: serveren har ikke bekreftet dem ennå. Til den gjør det, venter utskifting av delingsnøklene, vedlikeholdet av elementene du deler og valgene som venter på delingsnøklene.",
   "sharing.own.refused": "Serveren viser eldre eller andre delingsnøkler for deg enn denne enheten kjenner, så delingen venter.",
   "sharing.own.retrying": "Delingsnøklene dine kunne ikke åpnes ennå. Hvelvet prøver igjen av seg selv.",
   "sharing.own.waiting": "Venter på delingsnøklene …",

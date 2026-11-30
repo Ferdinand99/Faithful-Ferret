@@ -450,6 +450,16 @@ export function fakeEngines(behaviour = {}) {
       async syncNow() {
         engine.syncs += 1;
       },
+      // The choices held for the sharing keys (none unless a test holds some), made again once the keys are open.
+      held: /** @type {string[]} */ ([]),
+      retried: 0,
+      heldChoices: () => [...engine.held],
+      async retryHeld() {
+        engine.retried += 1;
+        const done = await (behaviour.retryHeld?.(engine) ?? [...engine.held]);
+        engine.held = engine.held.filter((id) => !done.includes(id));
+        return done;
+      },
       on(/** @type {string} */ event, /** @type {(payload: any) => void} */ fn) {
         if (!listeners.has(event)) listeners.set(event, new Set());
         /** @type {Set<(payload: any) => void>} */ (listeners.get(event)).add(fn);

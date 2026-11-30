@@ -72,7 +72,7 @@
   "sync.item.error.not_found": "Dette elementet venter ikke på et valg lenger. Ingenting ble gjort.",
   "sync.item.error.not_offered": "Denne listen er utdatert. Åpne den igjen.",
   "sync.item.error.not_shown": "Se på begge versjonene igjen før du velger. Ingenting ble gjort.",
-  "sync.item.error.sharing_web_vault": "Elementet kan være delt, og denne utvidelsen kan ikke ennå beholde en versjon av det trygt. Åpne webhvelvet for å beholde denne versjonen.",
+  "sync.item.error.sharing_keys": "Elementet kan være delt, så denne versjonen beholdes under en ny nøkkel, og det trenger delingsnøklene dine. Den beholdes så snart de er åpne.",
   "sync.item.error.sync_not_running": "Synkroniseringen kjører ikke. Lås opp hvelvet først.",
   "sync.item.error.unknown": "Det virket ikke. Ingenting er endret på denne enheten.",
   "sync.item.error.vault_locked": "Hvelvet er låst. Lås det opp og prøv igjen.",

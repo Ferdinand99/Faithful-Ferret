@@ -278,6 +278,7 @@ test("keys_opened_offline_are_read_again_at_the_first_round_that_reaches_the_ser
     { code: "11111 22222 33333 44444 55555 66666", offline: true, keyGeneration: 1 },
     { code: "22222 33333 44444 55555 66666 77777", offline: false, keyGeneration: 2 },
     { code: "33333 44444 55555 66666 77777 88888", offline: false, keyGeneration: 3 },
+    { code: "44444 55555 66666 77777 88888 99999", offline: false, keyGeneration: 4 },
   ];
   /** @type {any[]} */
   const reads = [];
@@ -298,10 +299,51 @@ test("keys_opened_offline_are_read_again_at_the_first_round_that_reaches_the_ser
   feed.options.onNewerKeys(3);
   await until(() => reads.length >= 3, "a fresh read for the newer grant");
   await until(async () => (await codes()).own === answers[2].code, "the newer keys in use");
+  // A read starts in the same turn as the claim (the opening calls the read before its first wait), so a claim that starts
+  // none is seen at once, without waiting for a timer.
   feed.options.onNewerKeys(3);
-  await new Promise((r) => setTimeout(r, 20));
   assert.equal(reads.length, 3, "a generation already read is not read again");
-  assert.ok(feeds.kept.has(SHARE));
+  // Positive control of the check above: a claim above the open generation starts a read in that same turn.
+  feed.options.onNewerKeys(4);
+  assert.equal(reads.length, 4, "a newer claim reads at once");
+  await until(async () => (await codes()).own === answers[3].code, "the read is done");
+  // The server's keys were no newer: a made-up generation is taken as one above the open one, and reads again, never more.
+  feed.options.onNewerKeys(4_294_967_295);
+  assert.equal(reads.length, 5, "a claim far above is read as the next generation");
+  feed.options.onNewerKeys(4_294_967_295);
+  assert.equal(reads.length, 5, "not again while that read runs");
+  await new Promise((r) => setImmediate(r));
+  assert.ok(feeds.kept.has(SHARE), `the share is kept (${feeds.calls.join(" ")}; ${[...feeds.kept.keys()].join(" ")})`);
+  // The share waiting for the fresh read is opened as fresh: the feed refuses a claim the server's keys do not hold.
+  assert.ok(feed.reopens.some((/** @type {any} */ how) => how?.fresh === true), "the waiting shares open as fresh after the read");
+});
+
+test("a_fresh_read_that_fails_is_tried_again_at_the_next_claim", async () => {
+  const feeds = fakeFeeds();
+  /** @type {any[]} */
+  const reads = [];
+  /** The second read (the fresh one) fails for want of the network; the third reaches the server. */
+  const openKeys = async (/** @type {any} */ env) => {
+    reads.push(env);
+    if (reads.length === 2) throw Object.assign(new Error("network"), { code: "network", status: 0 });
+    return { code: reads.length === 1 ? "11111 22222 33333 44444 55555 66666" : "22222 33333 44444 55555 66666 77777", offline: false, keyGeneration: reads.length === 1 ? 1 : 2 };
+  };
+  const sync = await syncWorld({ engines: fakeEngines(), feeds, openKeys });
+  await sync.signIn();
+  await until(() => feeds.calls.includes("refresh"), "the first round");
+  const feed = feeds.made[0];
+  const codes = async () => /** @type {any} */ (await sync.world.coreHost.call("sharing_codes", {}));
+  await until(async () => (await codes()).own !== null, "the keys open");
+  const reopened = feed.reopens.length;
+  feed.options.onNewerKeys(2);
+  assert.equal(reads.length, 2);
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  assert.equal((await codes()).own, "11111 22222 33333 44444 55555 66666", "the open keys stay while the server cannot be reached");
+  assert.equal(feed.reopens.length, reopened, "a failed read opens nothing (a waiting share is not refused for it)");
+  feed.options.onNewerKeys(2);
+  assert.equal(reads.length, 3, "tried again at the next claim");
+  await until(async () => (await codes()).own === "22222 33333 44444 55555 66666 77777", "the newer keys open");
 });
 
 test("opening_items_builds_no_list_of_them", async () => {

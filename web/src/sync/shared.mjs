@@ -57,6 +57,8 @@ const GRANT_STATES = Object.freeze({
  * @property {string | null} rowCode why the newest row was refused (the last good one is shown)
  * @property {number} bookRev the book revision the share was opened under
  * @property {boolean} [floorPending] the floor of the last good row has not reached the book yet (a 409): the next round raises it
+ * @property {{ claim: number, own: number } | null} [staleClaim] a newer generation the grant claimed that the keys read from the
+ *   server at generation `own` did not open: refused at once while the open keys stay at `own`
  *
  * @typedef {{ set(fn: () => void, ms: number): unknown, clear(handle: unknown): void }} Timers
  */
@@ -258,9 +260,13 @@ export function createSharedFeed({
 
   /**
    * Opens the grant of an entry. A refusal closes it and takes it off the store (it waits under Sharing).
-   * @param {Entry} entry @returns {Promise<boolean>}
+   * A grant sealed to a newer generation than the open keys waits for them (and the caller is told, to read the keys again);
+   * once the keys were read from the server (`fresh`) and still do not open it, it is refused like any grant that does not
+   * open (`decrypt`), and the same claim at the same open generation is refused at once from then on: a server cannot hide a
+   * share it tampered with behind a generation it made up.
+   * @param {Entry} entry @param {{ fresh?: boolean }} [how] @returns {Promise<boolean>}
    */
-  async function openGrant(entry) {
+  async function openGrant(entry, { fresh = false } = {}) {
     closeEntry(entry);
     const g = entry.grant;
     try {
@@ -268,12 +274,18 @@ export function createSharedFeed({
       entry.state = "open";
       entry.code = null;
       entry.bookRev = bookRev;
+      entry.staleClaim = null;
       return true;
     } catch (error) {
       if (isFatal(error)) throw error;
       const code = codeOf(error);
       const own = ownGeneration?.() ?? null;
-      const newer = code === "decrypt" && Number.isSafeInteger(own) && Number.isSafeInteger(g.key_generation) && g.key_generation > /** @type {number} */ (own);
+      let newer = code === "decrypt" && Number.isSafeInteger(own) && Number.isSafeInteger(g.key_generation) && g.key_generation > /** @type {number} */ (own);
+      if (newer && (fresh || (entry.staleClaim?.claim === g.key_generation && entry.staleClaim?.own === own))) {
+        // The keys were read from the server since this claim was seen, and are still older than it: the claim is not true.
+        entry.staleClaim = { claim: g.key_generation, own: /** @type {number} */ (own) };
+        newer = false;
+      }
       if (code === "user_keys_missing" || newer) {
         // The own keys are not open yet, or only an older generation is: the share waits for them, kept as it is (in the
         // store, and its row here). For a newer generation the caller is told, and reads the keys again.
@@ -530,8 +542,11 @@ export function createSharedFeed({
     /**
      * Opens the shares that wait for the own user keys (after an unlock, once the keys are open), from what the
      * store kept: no network. A share whose grant still does not open stays out of the list as before.
+     * `fresh`: the keys were just read from the server. A grant that waited for a newer generation and still does not open is
+     * then refused (it shows under Sharing as one that does not open), never kept waiting for keys that do not come.
+     * @param {{ fresh?: boolean }} [how]
      */
-    async reopen() {
+    async reopen({ fresh = false } = {}) {
       if (!running) return;
       // A round that runs opens the entries itself: wait for it, so the two never open the same entry at once.
       if (inflight !== null) await inflight.catch(() => {});
@@ -542,7 +557,7 @@ export function createSharedFeed({
         if (entry.state !== "keys") continue;
         const row = entry.row;
         entry.row = null;
-        if (!(await openGrant(entry))) {
+        if (!(await openGrant(entry, { fresh }))) {
           if (entry.state === "keys") entry.row = row;
           else any = true;
           continue;

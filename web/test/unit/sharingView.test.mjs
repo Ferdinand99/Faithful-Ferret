@@ -419,3 +419,25 @@ test("a_visit_s_state_check_leaves_the_user_s_lookup_and_comparison_alone", asyn
   await t3.data.contactStates(others, null, { stop: () => left-- <= 0 });
   assert.equal(t3.looked.length, 2);
 });
+
+test("provisional_keys_say_why_rotation_upkeep_and_held_choices_wait", async () => {
+  await withDom(async () => {
+    // Keys opened from the device's copy (GET keys/self did not reach the server): the code shows, and the page says what waits.
+    const { root } = await page({ own: () => ({ code: OWN, error: null, provisional: true }) });
+    assert.ok(find(root, "own-code"), "the code from the kept copy is shown");
+    const note = textOf(find(root, "own-provisional"));
+    assert.ok(note.includes("the server has not confirmed them yet"), note);
+    assert.ok(note.includes("replacing your sharing keys"), note);
+    assert.ok(note.includes("choices that wait for the sharing keys"), note);
+  });
+  await withDom(async () => {
+    // Keys the server answered: no such note (the positive control of the check above).
+    const { root } = await page({});
+    assert.equal(find(root, "own-provisional"), null);
+  });
+  // The data layer says so from the sync service's keys.
+  const sync = { sharing: () => ({ keys: { code: OWN, error: null, offline: true } }), sharedFeed: () => null };
+  assert.deepEqual(sharingData({ sync, engine: { list: () => [] } })?.own(), { code: OWN, error: null, provisional: true });
+  const fresh = { sharing: () => ({ keys: { code: OWN, error: null, offline: false } }), sharedFeed: () => null };
+  assert.deepEqual(sharingData({ sync: fresh, engine: { list: () => [] } })?.own(), { code: OWN, error: null });
+});

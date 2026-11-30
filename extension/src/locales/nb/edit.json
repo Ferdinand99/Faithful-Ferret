@@ -96,7 +96,7 @@
   "edit.error.not_editable": "Elementet kan ikke redigeres her.",
   "edit.error.too_long": "Et felt i elementet er lengre enn skjemaet tillater. Rediger det i webhvelvet.",
   "edit.error.shared_read_only": "Elementet er delt med deg. Bare den som deler det, kan redigere det.",
-  "edit.error.sharing_web_vault": "Elementet kan ha vært delt, så utvidelsen kan ikke legge det tilbake. Gjenopprett det fra papirkurven i webhvelvet.",
+  "edit.error.sharing_keys": "Elementet kan ha vært delt, så det kommer tilbake under en ny nøkkel, og det trenger delingsnøklene dine. Det kommer tilbake så snart de er åpne.",
   "edit.error.not_available": "Denne versjonen av Ferret kan ikke redigere elementer.",
   "edit.error.vault_locked": "Hvelvet ble låst før Ferret fikk bekreftet endringen. Lås det opp og se på elementet før du prøver igjen.",
   "edit.error.not_in_trash": "Elementet ligger ikke i papirkurven lenger, så det kunne ikke legges tilbake.",
