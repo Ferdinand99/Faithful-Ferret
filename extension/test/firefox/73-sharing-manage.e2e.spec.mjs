@@ -44,7 +44,8 @@ const shared = new Map();
 async function thirdAccount(channel) {
   const { first } = await theTwoAccounts(/** @type {any} */ (channel));
   if (existsSync(THIRD_FILE)) return { account: JSON.parse(readFileSync(THIRD_FILE, "utf8")), keysSelf: null };
-  const { person, keysSelf } = await makeAccount(first, { file: THIRD_FILE, prefix: "third" });
+  // The joining page may not make the user keys (the web vault would, as soon as its vault runs): the extension is to.
+  const { person, keysSelf } = await makeAccount(first, { file: THIRD_FILE, prefix: "third", noKeys: true });
   return { account: person, keysSelf };
 }
 

@@ -67,11 +67,12 @@ export async function makeSecondAccount(admin) {
 /**
  * The first account invites one more person, who joins in Chromium and is kept in `file`; the vault of the new account is
  * never opened (the sheet is confirmed, "Open the vault" is not pressed). `keysSelf` is the status of `GET
- * /api/sharing/keys/self` with the session the join left (404: the account has no user keys yet).
- * @param {Account} admin @param {{ file: string, prefix: string }} where
+ * /api/sharing/keys/self` with the session the join left (404: the account has no user keys yet). `noKeys`: the joining page
+ * may not upload user keys (its `PUT /api/sharing/keys/self` is refused in the browser), so another client makes the first ones.
+ * @param {Account} admin @param {{ file: string, prefix: string, noKeys?: boolean }} where
  * @returns {Promise<{ person: Account, keysSelf: number }>}
  */
-export async function makeAccount(admin, { file, prefix }) {
+export async function makeAccount(admin, { file, prefix, noKeys = false }) {
   const browser = await chromiumBrowser();
   try {
     const adminContext = await browser.newContext();
@@ -98,6 +99,9 @@ export async function makeAccount(admin, { file, prefix }) {
     const tag = randomBytes(5).toString("hex");
     const person = { email: `${prefix}-${tag}@e2e.example.test`, password: `Second-${tag}-horse-battery`, secretKey: "", qrText: "" };
     const joinContext = await browser.newContext();
+    if (noKeys) {
+      await joinContext.route("**/api/sharing/keys/self", (/** @type {any} */ route) => (route.request().method() === "PUT" ? route.abort() : route.continue()));
+    }
     const page = await joinContext.newPage();
     await page.goto(link);
     await page.locator('[data-role="setup-form"]').waitFor({ timeout: 30_000 });
