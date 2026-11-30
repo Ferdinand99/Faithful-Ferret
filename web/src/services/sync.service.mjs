@@ -109,6 +109,7 @@ export default {
      * @type {{
      *   engine: any, feed: ReturnType<typeof createSharedFeed>, env: any,
      *   keys: { code: string | null, error: string | null }, keysRunning: Promise<void> | null, keysTimer: any, keysWait: number,
+     *   keysRetryAfter: number | null, keysNotBefore: number,
      *   sharedIds: Set<string> | null, lastError: string | null,
      *   off: () => void, offFeed: () => void, timer: any, running: Promise<void> | null,
      * } | null}
@@ -173,6 +174,8 @@ export default {
     /** The first wait before the user keys are tried again, and the longest. */
     const KEYS_FIRST_MS = 5_000;
     const KEYS_LONGEST_MS = 300_000;
+    /** The time on the clock of the timers (a test's fake clock), or the wall clock. */
+    const nowMs = () => (typeof /** @type {any} */ (timers)?.now === "function" ? /** @type {any} */ (timers).now() : Date.now());
 
     /**
      * Makes or opens the user keys (after every unlock), and tries again with a growing wait while that fails for want of
@@ -184,15 +187,19 @@ export default {
     function openKeys(one) {
       if (sharing !== one || one.keys.code !== null || one.keys.error === "user_keys_older") return Promise.resolve();
       if (one.keysRunning !== null) return one.keysRunning;
+      if (nowMs() < one.keysNotBefore) return Promise.resolve(); // the server asked for a wait (429 with Retry-After): the timer tries
       if (one.keysTimer !== null) {
         clock().clearTimeout(one.keysTimer);
         one.keysTimer = null;
       }
       one.keysRunning = (async () => {
+        one.keysRetryAfter = null;
         try {
           one.keys = { code: (await ensureUserKeys(one.env)).code, error: null };
         } catch (error) {
           one.keys = { code: null, error: codeOfError(error) };
+          const after = /** @type {any} */ (error)?.status === 429 ? /** @type {any} */ (error)?.retryAfter : null;
+          one.keysRetryAfter = Number.isSafeInteger(after) && after > 0 ? after : null;
         } finally {
           one.keysRunning = null;
         }
@@ -204,8 +211,11 @@ export default {
           return;
         }
         if (one.keys.error === "user_keys_older") return;
-        const wait = one.keysWait;
-        one.keysWait = Math.min(KEYS_LONGEST_MS, wait * 2);
+        // A wait the server asked for (`Retry-After` of a 429) holds, also against a round of the feed; the longest is ours.
+        const asked = one.keysRetryAfter === null ? 0 : Math.min(KEYS_LONGEST_MS, one.keysRetryAfter * 1000);
+        const wait = Math.max(one.keysWait, asked);
+        one.keysNotBefore = asked > 0 ? nowMs() + asked : 0;
+        one.keysWait = Math.min(KEYS_LONGEST_MS, one.keysWait * 2);
         one.keysTimer = clock().setTimeout(() => {
           one.keysTimer = null;
           void openKeys(one);
@@ -216,25 +226,29 @@ export default {
 
     /**
      * The engine's seam to sharing (`FreshKey` in `sync/engine.mjs`): a kept version of an item the user shares, or shared,
-     * is sealed under a fresh item key. Which items: those the outgoing list or the device's record named; before the list
-     * was read once, every item (the keys must be open in any case, and a fresh key costs an item that was never shared
-     * nothing).
+     * is sealed under a fresh item key. Which items: every resurrection (the outgoing list names no deleted item, and a
+     * deletion ends the shares, so a deleted item that was shared from another device is not in it), and otherwise those the
+     * outgoing list or the device's record named. While that list is not known (not read yet in this session, or its last
+     * read failed) every item counts as shared: the keys must be open in any case, and a fresh key costs an item that was
+     * never shared nothing but an entry in the record.
      * @param {() => any} engineOf the engine this seam belongs to
      */
     function freshKeyFor(engineOf) {
       const mine = () => (sharing !== null && sharing.engine === engineOf() ? sharing : null);
       return {
-        /** @param {string} id */
-        needed: async (id) => {
+        /** @param {string} id @param {{ resurrect?: boolean }} [why] */
+        needed: async (id, why = {}) => {
           const one = mine();
-          return one === null || one.sharedIds === null || one.sharedIds.has(id);
+          return why.resurrect === true || one === null || one.sharedIds === null || one.lastError !== null || one.sharedIds.has(id);
         },
         /** @param {string} id @param {number} rev @param {number} handle */
         seal: async (id, rev, handle) => {
           const one = mine();
           if (one === null || one.keys.code === null) throw new SyncError("sharing_keys");
           const itemId = hex16.decode(id);
-          if (rev < 2) return client.vault.encrypt_item(itemId, rev, {}, handle, Date.now()); // never on the server: nobody holds its key
+          // At revision 1 (an item written again after its tombstone was purged) there is no revision below to re-key from: the
+          // version keeps the key of the queued write, which this seam made fresh when that write brought the item back.
+          if (rev < 2) return client.vault.encrypt_item(itemId, rev, {}, handle, Date.now());
           // The version at the revision below, under its old key, in memory only: the re-key seals it again at `rev`.
           const step = await client.vault.encrypt_item(itemId, rev - 1, {}, handle, Date.now());
           const below = await client.vault.open_item(itemId, rev - 1, step.envelope, step.tag);
@@ -288,6 +302,7 @@ export default {
       /** @type {NonNullable<typeof sharing>} */
       const one = {
         engine: made, feed, env, keys: { code: null, error: null }, keysRunning: null, keysTimer: null, keysWait: KEYS_FIRST_MS,
+        keysRetryAfter: null, keysNotBefore: 0,
         sharedIds: null, lastError: null, off: () => {}, offFeed: () => {}, timer: null, running: null,
       };
       sharing = one;

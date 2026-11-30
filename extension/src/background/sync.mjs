@@ -132,7 +132,7 @@ const SESSION = /^[0-9a-f]{32}$/;
 const ITEM_ID = /^[0-9a-f]{32}$/;
 
 /** The answers of the engine to a choice, a discard or an older state that the page has a text for; any other is an error. */
-const ITEM_REASONS = Object.freeze(["not_found", "conflict_changed", "conflict_unsettled", "busy", "invalid_state"]);
+const ITEM_REASONS = Object.freeze(["not_found", "conflict_changed", "conflict_unsettled", "busy", "invalid_state", "sharing_web_vault"]);
 
 /** The reasons `restore_not_verified` may carry that the page has a sentence for. */
 const NOT_VERIFIED_REASONS = Object.freeze(["no_checkpoint"]);
@@ -191,6 +191,33 @@ const defaultCreateEngine = (options) => /** @type {Engine} */ (/** @type {unkno
 
 /** The states of the live channel (`sync/events.mjs`). */
 const LIVE_STATES = Object.freeze(["connecting", "live", "fallback", "offline", "unauthorized"]);
+
+/**
+ * The engine's seam to sharing (`FreshKey` of the shared engine) in this extension, until it holds the user keys: a kept
+ * version of an item that is, or may have been, shared is never written again under the item key it had, which a former
+ * recipient may hold. This extension cannot make a fresh item key yet, so such a choice is refused with
+ * `sharing_web_vault` and made in the web vault. Which items: every write that brings a deleted item back (the outgoing
+ * list names no deleted item, so nothing tells this extension it was never shared), and an item the outgoing list
+ * names (or every item, when the list cannot be read).
+ * @param {{ get(path: string, options?: { shape?: string }): Promise<any> }} api the session's API client
+ */
+export function webVaultFreshKey(api) {
+  return {
+    /** @param {string} id @param {{ resurrect?: boolean }} [why] */
+    async needed(id, why = {}) {
+      if (why.resurrect === true) return true;
+      try {
+        const out = await api.get("/api/sharing/outgoing", { shape: "outgoing_res" });
+        return out.items.some((/** @type {any} */ i) => i.item_id === id) || out.shares.some((/** @type {any} */ s) => s.item_id === id);
+      } catch {
+        return true;
+      }
+    },
+    async seal() {
+      throw Object.assign(new Error("sharing_web_vault"), { code: "sharing_web_vault" });
+    },
+  };
+}
 
 /** The error of this module: a short code. */
 export class SyncHostError extends Error {
@@ -447,6 +474,7 @@ export function createSyncHost({
       deviceName: () => sessionHost.deviceName(),
       pollMs: FALLBACK_POLL_MS,
       win,
+      freshKey: webVaultFreshKey(api),
     }, defaultCreateEngine);
     // The one module the engine is handed to: the writer of offers, with the same client of this unlock.
     const writer = createOfferWriter({ engine, liveClient: client, fillContext, now: Date.now, language });

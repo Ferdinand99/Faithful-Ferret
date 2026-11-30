@@ -211,7 +211,7 @@ export const blockedKey = (code) => `sync.blocked.${typeof code === "string" && 
 /** The reasons of the item answers that the popup has a text for (`sync.item.error.<reason>`); any other gets `unknown`. */
 export const ITEM_ERRORS = Object.freeze([
   "not_offered", "not_shown", "not_found", "in_conflict", "conflict_changed", "conflict_unsettled", "busy", "invalid_state",
-  "sync_not_running", "vault_locked", "worker_failed",
+  "sync_not_running", "vault_locked", "worker_failed", "sharing_web_vault",
 ]);
 
 /** The i18n key of a refused item answer. @param {unknown} reason */

@@ -23,9 +23,18 @@ function seam(client, { shared = [ID_A] } = {}) {
   const s = {
     ready: true,
     sealed: [],
-    needed: async (id) => shared.includes(id),
+    asked: [],
+    /** A code the seal refuses with (for revision `refuseAt` only, when that is set). */
+    failWith: null,
+    refuseAt: null,
+    // As the web vault's seam: every resurrection, and the items it knows are shared.
+    needed: async (id, why) => {
+      s.asked.push([id, why?.resurrect === true]);
+      return why?.resurrect === true || shared.includes(id);
+    },
     seal: async (id, rev, handle) => {
       if (!s.ready) throw Object.assign(new Error("user_keys_missing"), { code: "user_keys_missing" });
+      if (s.failWith !== null && (s.refuseAt === null || s.refuseAt === rev)) throw Object.assign(new Error(s.failWith), { code: s.failWith });
       s.sealed.push([id, rev]);
       const made = await client.vault.encrypt_item(hex16.decode(id), rev, { fresh: true }, handle);
       return { envelope: made.envelope, tag: made.tag };
@@ -164,4 +173,87 @@ test("an_item_that_is_not_shared_keeps_its_item_key", async () => {
   assert.deepEqual(keys.sealed, [], "the seam was not used");
   assert.equal((await serverBody(d)).fresh, undefined);
   d.engine.stop();
+});
+
+test("every_resurrection_asks_the_seam_as_one_also_for_an_item_no_list_names", async () => {
+  // Restore from the trash and "Keep mine" over a tombstone: the server lists no deleted item as shared, so a list of shared
+  // items cannot say no; the seam is asked as for a resurrection and seals under a fresh item key.
+  const { d, keys } = await conflictWorld({ deletedThere: true, shared: [] });
+  await d.engine.resolve(ID_A, "mine");
+  await until(() => d.model.items.get(ID_A).deleted === false, "back on the server");
+  assert.deepEqual(keys.asked, [[ID_A, true]]);
+  assert.equal((await serverBody(d)).fresh, true);
+  d.engine.stop();
+
+  const model = new Model();
+  const client = createFakeClient();
+  setRow(model, client, ID_A, 2, body("Trashed"));
+  const seam2 = seam(client, { shared: [] });
+  const e = await syncDevice({ model, client, freshKey: seam2 });
+  await e.engine.start();
+  setTomb(model, client, ID_A, 3);
+  await e.engine.syncNow();
+  await e.engine.restoreFromTrash(ID_A);
+  await until(() => e.model.items.get(ID_A).deleted === false, "restored");
+  assert.deepEqual(seam2.asked, [[ID_A, true]]);
+  assert.equal((await serverBody(e)).fresh, true);
+  e.engine.stop();
+
+  // A "Keep mine" on a live row is no resurrection: an item that is not shared keeps its key.
+  const { d: live, keys: liveKeys } = await conflictWorld({ shared: [] });
+  await live.engine.resolve(ID_A, "mine");
+  await until(() => live.model.items.get(ID_A).rev === 3, "revision 3");
+  assert.deepEqual(liveKeys.asked, [[ID_A, false]]);
+  assert.equal((await serverBody(live)).fresh, undefined);
+  live.engine.stop();
+});
+
+test("a_seam_that_cannot_make_a_fresh_key_refuses_the_choice_and_holds_nothing", async () => {
+  for (const code of ["sharing_web_vault", "invalid_state"]) {
+    const { d, keys } = await conflictWorld();
+    keys.failWith = code;
+    const writes = d.model.writes.length;
+    await assert.rejects(d.engine.resolve(ID_A, "mine"), (e) => e.code === code, code);
+    await settle(20);
+    assert.equal(d.model.writes.length, writes, `${code}: nothing is written`);
+    assert.deepEqual(d.engine.heldChoices(), [], `${code}: and nothing is held silently`);
+    assert.equal(itemOf(d).conflict, true);
+    d.engine.stop();
+  }
+});
+
+test("an_item_written_again_after_its_tombstone_was_purged_goes_through_the_seam", async () => {
+  // An item the core will not copy (a passkey) is written again under its own id at revision 1, as a resurrection.
+  const run = async (refuse) => {
+    const model = new Model();
+    const client = createFakeClient();
+    const keys = seam(client, { shared: [] });
+    if (refuse) {
+      keys.failWith = "sharing_web_vault";
+      keys.refuseAt = 1;
+    }
+    const d = await syncDevice({ model, client, freshKey: keys });
+    await d.engine.start();
+    const id = await d.engine.create({ item_type: "login", name: "with a passkey", passkey: { rp: "example.test" } });
+    await until(() => d.model.items.get(id)?.rev === 1);
+    await d.engine.syncNow();
+    await d.engine.remove(id);
+    await until(() => d.model.items.get(id)?.rev === 2);
+    await d.engine.syncNow();
+    d.model.pinCheckpoint();
+    d.model.items.delete(id);
+    d.model.minValidSince = 2;
+    await d.engine.restoreFromTrash(id);
+    return { d, keys, id };
+  };
+  const ok = await run(false);
+  await until(() => ok.d.model.items.get(ok.id)?.rev === 1, "the item is back under its id");
+  assert.deepEqual(ok.keys.sealed.map(([, rev]) => rev), [3, 1], "the restore and the write again, both through the seam");
+  assert.equal((await serverBody(ok.d, ok.id)).fresh, true);
+  ok.d.engine.stop();
+  // A seam that cannot make the write at revision 1: the refusal stands as a conflict, and nothing goes up.
+  const no = await run(true);
+  await until(() => no.d.engine.list().find((i) => i.id === no.id)?.conflict === true, "a conflict");
+  assert.equal(no.d.model.items.has(no.id), false, "nothing was written under the old key");
+  no.d.engine.stop();
 });

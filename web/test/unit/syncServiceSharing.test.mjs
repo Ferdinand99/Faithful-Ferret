@@ -3,10 +3,13 @@
 // once they are open. Keys the server shows that this device's pin refuses are never tried again.
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { ApiError } from "../../src/api.mjs";
+import { b64u, hex16 } from "../../src/b64.mjs";
+import { shared } from "../../src/store/shared.mjs";
 import syncService from "../../src/services/sync.service.mjs";
 import { ACCOUNT, SERVER, VAULT } from "./idbHelpers.mjs";
 import { fakeSharingClient, keysOf, SharingServer, sharingApi } from "./sharingHelpers.mjs";
-import { createFakeApi, createFakeClient, createFakeStore, FakeLocks, Model, settle } from "./syncHelpers.mjs";
+import { createFakeApi, createFakeClient, createFakeStore, FakeLocks, Model, settle, until } from "./syncHelpers.mjs";
 import { fakeClock } from "./vaultHelpers.mjs";
 
 const scope = { accountId: ACCOUNT, vaultId: VAULT, vkEpoch: 1 };
@@ -16,12 +19,21 @@ async function world() {
   const server = new SharingServer();
   server.addAccount("ada@example.test", ACCOUNT);
   const share = sharingApi(server, ACCOUNT);
-  const sync = createFakeApi(new Model());
+  const model = new Model();
+  const sync = createFakeApi(model);
   const sharing = (/** @type {string} */ path) => path.startsWith("/api/sharing") || path === "/api/auth/challenge";
   let keyReads = 0; // every read of the own keys, also those the network refused
+  /** The next reads of the own keys answer 429 with this Retry-After (seconds). */
+  const throttle = { left: 0, seconds: 60 };
   const api = {
-    get: (path, options) => {
-      if (path === "/api/sharing/keys/self") keyReads += 1;
+    get: async (path, options) => {
+      if (path === "/api/sharing/keys/self") {
+        keyReads += 1;
+        if (throttle.left > 0) {
+          throttle.left -= 1;
+          throw new ApiError(429, "throttled", throttle.seconds);
+        }
+      }
       return sharing(path) ? share.get(path, options) : sync.get(path, options);
     },
     post: (path, body, options) => (sharing(path) ? share.post(path, body, options) : sync.post(path, body, options)),
@@ -30,12 +42,21 @@ async function world() {
   };
   const engineClient = createFakeClient();
   const keysClient = fakeSharingClient({ accountId: ACCOUNT });
+  /** The binding's re-key, over the engine's fake core: the row at the next revision, marked `fresh`. */
+  const rekeys = [];
+  const rekey_item = async (handle, remaining, afterRestore) => {
+    rekeys.push({ remaining, afterRestore });
+    const open = engineClient.vault.handles.get(handle);
+    const rev = engineClient.vault.calls.filter((c) => c[0] === "open_item").at(-1)[2] + 1;
+    const made = await engineClient.vault.encrypt_item(hex16.decode(open.id), rev, { fresh: true }, handle);
+    return { item: { rev, envelope: made.envelope, tag: made.tag }, ik_commit: new Uint8Array(32), row_sig: new Uint8Array(64), reseal: [], ended: [] };
+  };
   const clock = fakeClock();
   const store = await createFakeStore();
   const service = syncService.create({
-    api, store, client: { vault: { ...keysClient.vault, ...engineClient.vault } }, serverUrl: SERVER, locks: new FakeLocks(), nav: { userAgent: "" }, timers: clock,
+    api, store, client: { vault: { ...keysClient.vault, ...engineClient.vault, rekey_item } }, serverUrl: SERVER, locks: new FakeLocks(), nav: { userAgent: "" }, timers: clock,
   });
-  return { server, service, clock, keyReads: () => keyReads, keysClient };
+  return { server, service, clock, keyReads: () => keyReads, keysClient, engineClient, model, rekeys, throttle, store };
 }
 
 /** Lets the service's work run: the feed's start, the keys, a round. */
@@ -120,4 +141,52 @@ test("keys_the_pin_refuses_are_never_tried_again", async (t) => {
   assert.equal(w.keyReads(), reads, "no new try, and no keys are made");
   assert.equal(w.server.log.filter(([, method, path]) => method === "PUT" && path === "/api/sharing/keys/self").length, 1);
   w.service.stop();
+});
+
+test("a_429_on_the_user_keys_waits_for_its_retry_after", async (t) => {
+  const w = await world();
+  t.after(() => w.service.stop());
+  w.throttle.left = 1;
+  await w.service.start(scope);
+  await run();
+  assert.equal(w.service.sharing().keys.error, "throttled");
+  const reads = w.keyReads();
+  w.clock.advance(5_000);
+  await run();
+  await w.service.sharedFeed().refresh();
+  await run();
+  assert.equal(w.keyReads(), reads, "neither the five-second try nor a round of the feed goes before the server's wait");
+  w.clock.advance(55_000);
+  await run();
+  assert.equal(w.keyReads(), reads + 1, "after sixty seconds");
+  assert.ok(w.service.sharing().keys.code !== null);
+});
+
+test("keep_mine_of_a_shared_item_goes_through_the_real_seam", async (t) => {
+  const w = await world();
+  t.after(() => w.service.stop());
+  const ID = "11".repeat(16);
+  const content = { item_type: "login", name: "Original", fields: [] };
+  w.model.set(ID, { rev: 1, ...w.engineClient.wireRow(ID, 1, content) });
+  // The outgoing list names the item: it is shared.
+  w.server.sigs.set(`${ACCOUNT}.${ID}`, { rev: 1, ik_commit: b64u.encode(new Uint8Array(32).fill(1)), row_sig: b64u.encode(new Uint8Array(64).fill(2)) });
+  const engine = await w.service.start(scope);
+  await run();
+  assert.ok(w.service.sharing().keys.code !== null);
+  await until(() => engine.list().some((i) => i.id === ID), "the item");
+  w.model.set(ID, { rev: 2, ...w.engineClient.wireRow(ID, 2, { ...content, name: "Server name" }) });
+  await engine.update(ID, { name: "Local name" }, 1);
+  await until(() => engine.list().find((i) => i.id === ID)?.conflict === true, "the conflict");
+  const recordsBefore = w.keysClient.state.sealedRecords;
+  await engine.resolve(ID, "mine");
+  await until(() => w.model.items.get(ID).rev === 3, "revision 3");
+  // The seam sealed the version at revision 2 in memory, opened it and re-keyed it to revision 3, and stored the record.
+  assert.deepEqual(w.rekeys.map((r) => [r.remaining, r.afterRestore]), [[[], false]]);
+  const row = w.model.items.get(ID);
+  const handle = await w.engineClient.vault.open_item(hex16.decode(ID), 3, b64u.decode(row.blob), b64u.decode(row.tag));
+  assert.equal(w.engineClient.vault.handles.get(handle).body.fresh, true, "under a fresh item key");
+  assert.equal(w.engineClient.vault.handles.get(handle).body.name, "Local name");
+  await w.engineClient.vault.close_item(handle);
+  assert.ok(w.keysClient.state.sealedRecords > recordsBefore, "the record was stored after the re-key");
+  assert.ok((await shared.record(await w.store.open(), { serverUrl: SERVER, accountId: ACCOUNT })) !== null);
 });

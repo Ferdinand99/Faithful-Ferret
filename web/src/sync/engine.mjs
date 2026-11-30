@@ -132,10 +132,15 @@ export { SyncError };
  *   "Keep mine" (in a conflict, over a damaged row or a quarantined deletion) and the restore from the trash write a version
  *   this device sealed earlier, under the item key it had then. For an item the user shares, or shared, a former recipient may
  *   hold that key, so such a version goes up under a fresh item key instead, and never under the old one.
- * @property {(id: string) => Promise<boolean>} needed whether the item is (or may be) shared: then the seam seals it
+ * @property {(id: string, why: { resurrect: boolean }) => Promise<boolean>} needed whether the item is (or may be) shared: then the
+ *   seam seals it. `resurrect` is set for a write that brings a deleted item back (over a tombstone, from the trash, after a
+ *   quarantined deletion or a purged tombstone): the server lists no deleted item as shared, so a seam answers yes for those
+ *   unless it knows the account never shared anything
  * @property {(id: string, rev: number, handle: number) => Promise<{ envelope: Uint8Array, tag: Uint8Array }>} seal the version of
- *   `handle` as the row at `rev` under a fresh item key; it rejects with `user_keys_missing` (or `sharing_keys`) while the
- *   user keys are not open, and the choice is then held (`heldChoices`, `retryHeld`)
+ *   `handle` as the row at `rev` under a fresh item key. It rejects with `user_keys_missing` (or `sharing_keys`) while the
+ *   user keys are not open, and the choice is then held (`heldChoices`, `retryHeld`); with `sharing_web_vault` where this
+ *   client cannot make a fresh key at all (the choice is refused: it is made in the web vault); any other refusal is the
+ *   choice's own error
  *
  * @typedef {import("../store/cache.mjs").Scope} Scope
  * @typedef {import("../store/cache.mjs").CachedRow} CachedRow
@@ -1723,14 +1728,15 @@ export function createSyncEngine({
           return;
         }
         // A copy under a new id: the old id stays a deleted item, every device accepts the copy as a new item at revision 1, and nothing has to
-        // be told apart. An item that the core will not copy (a passkey, or a newer schema) is written again under its own id.
+        // be told apart. An item that the core will not copy (a passkey, or a newer schema) is written again under its own id, through the seam
+        // to sharing as any resurrection: a seam that cannot make the write (a client without the sharing keys) leaves the refusal a conflict.
         const copied = await copyUnderNewId(id, last, chain);
         if (copied) return;
         const handle = await client.vault.open_item(hex16.decode(id), last.baseRev + 1, last.body.blob, last.body.tag);
         /** @type {Awaited<ReturnType<typeof seal>>} */
         let made;
         try {
-          made = await seal(id, 1, {}, handle);
+          made = await sealKept(id, 1, handle, null, true);
         } finally {
           await Promise.resolve(client.vault.close_item(handle)).catch(() => {});
         }
@@ -2558,10 +2564,11 @@ export function createSyncEngine({
    * goes through the seam to sharing under a fresh item key; while the user keys are not open that is `sharing_keys`, and
    * nothing is sealed or queued.
    * @param {string} id @param {number} rev @param {number} handle the version, open
-   * @param {() => Promise<void>} again the user's choice, to make again once the keys are open
+   * @param {(() => Promise<void>) | null} again the user's choice, to make again once the keys are open (null: none is held)
+   * @param {boolean} [resurrect] the write brings a deleted item back
    */
-  async function sealKept(id, rev, handle, again) {
-    if (freshKey === undefined || !(await freshKey.needed(id))) return seal(id, rev, {}, handle);
+  async function sealKept(id, rev, handle, again, resurrect = false) {
+    if (freshKey === undefined || !(await freshKey.needed(id, { resurrect }))) return seal(id, rev, {}, handle);
     /** @type {{ envelope: Uint8Array, tag: Uint8Array }} */
     let sealed;
     try {
@@ -2569,10 +2576,11 @@ export function createSyncEngine({
     } catch (error) {
       if (stopped || isFatal(error)) throw error;
       const code = codeOf(error);
-      if (code === "user_keys_missing" || code === "sharing_keys" || code === "invalid_state") {
-        heldKept.set(id, again);
+      if (code === "user_keys_missing" || code === "sharing_keys") {
+        if (again !== null) heldKept.set(id, again);
         throw new SyncError("sharing_keys", "The sharing keys are not open yet: the choice is made once they are.");
       }
+      if (code === "sharing_web_vault") throw new SyncError(code, "This version is kept in the web vault.");
       throw error;
     }
     alive();
@@ -3254,7 +3262,7 @@ export function createSyncEngine({
     } else {
       const handle = await client.vault.open_item(hex16.decode(id), last.baseRev + 1, last.body.blob, last.body.tag);
       try {
-        const made = await sealKept(id, base + 1, handle, () => engine.resolve(id, "mine", seen));
+        const made = await sealKept(id, base + 1, handle, () => engine.resolve(id, "mine", seen), row.deleted);
         body = { blob: made.sealed.envelope, tag: made.sealed.tag };
         summary = made.summary;
       } finally {
@@ -3330,7 +3338,7 @@ export function createSyncEngine({
     if (copy === undefined || copy.deleted) throw new SyncError("quarantined", "There is no local copy of this item to keep.");
     const handle = await client.vault.open_item(hex16.decode(id), copy.rev, /** @type {Uint8Array} */ (copy.envelope), /** @type {Uint8Array} */ (copy.tag));
     try {
-      const { sealed, summary } = await sealKept(id, flagRev + 1, handle, () => engine.keepMine(id));
+      const { sealed, summary } = await sealKept(id, flagRev + 1, handle, () => engine.keepMine(id), true);
       await queue(id, flagRev, { blob: sealed.envelope, tag: sealed.tag }, { rev: flagRev + 1, deleted: false, envelope: sealed.envelope, tag: sealed.tag }, summary, true);
     } finally {
       await Promise.resolve(client.vault.close_item(handle)).catch(() => {});
@@ -4195,7 +4203,7 @@ export function createSyncEngine({
         const handle = await client.vault.open_item(hex16.decode(id), entry.rev, entry.envelope, entry.tag);
         try {
           const rev = row.rev + 1;
-          const { sealed, summary } = await sealKept(id, rev, handle, () => engine.restoreFromTrash(id));
+          const { sealed, summary } = await sealKept(id, rev, handle, () => engine.restoreFromTrash(id), true);
           await queue(id, row.rev, { blob: sealed.envelope, tag: sealed.tag }, { rev, deleted: false, envelope: sealed.envelope, tag: sealed.tag }, summary, true);
         } finally {
           await Promise.resolve(client.vault.close_item(handle)).catch(() => {});

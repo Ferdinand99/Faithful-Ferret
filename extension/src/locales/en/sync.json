@@ -72,6 +72,7 @@
   "sync.item.error.not_found": "This item does not wait for a choice any more. Nothing was done.",
   "sync.item.error.not_offered": "This list is out of date. Open it again.",
   "sync.item.error.not_shown": "Look at both versions again before you choose. Nothing was done.",
+  "sync.item.error.sharing_web_vault": "This item may be shared, and this extension cannot yet keep a version of it safely. Open the web vault to keep this version.",
   "sync.item.error.sync_not_running": "Sync is not running. Unlock the vault first.",
   "sync.item.error.unknown": "That did not work. Nothing was changed on this device.",
   "sync.item.error.vault_locked": "The vault is locked. Unlock it and try again.",

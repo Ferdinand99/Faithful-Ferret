@@ -45,7 +45,7 @@ export const EDIT_TYPES = Object.freeze(["login", "note", "card"]);
 /** The codes of this module's errors. */
 export const ITEM_WRITE_ERRORS = Object.freeze([
   "not_found", "not_editable", "shared_read_only", "item_changed", "name_required", "malformed_otpauth", "too_large",
-  "undo_offline", "not_in_trash", "vault_locked", "invalid_input", "internal",
+  "undo_offline", "not_in_trash", "vault_locked", "invalid_input", "internal", "sharing_web_vault",
 ]);
 
 /** The error of this module: a short code, one of ITEM_WRITE_ERRORS. */
@@ -541,6 +541,8 @@ export function createItemWriter({ engine, liveClient, language, now = Date.now,
             const code = codeOf(error);
             // The entry went, or the server no longer shows the item as deleted (it was brought back elsewhere).
             if (code === "not_found" || code === "invalid_state") throw new ItemWriteError("not_in_trash");
+            // The item may have been shared: this extension cannot put it back under a fresh item key (the web vault can).
+            if (code === "sharing_web_vault") throw new ItemWriteError("sharing_web_vault");
             // A write of the item still waits to be sent: the next change of it is waited for.
             if (code !== "busy") throw mapped(error);
           }
