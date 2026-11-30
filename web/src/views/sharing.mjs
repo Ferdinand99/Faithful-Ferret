@@ -79,6 +79,20 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
   const rotateBox = el("section", { class: "sharing-section", "data-role": "rotate" });
   /** How each contact stands against the keys the server shows now (`contactStates`); a contact not in it is confirmed. @type {Map<string, string>} */
   let states = new Map();
+  /**
+   * What each part of the page was last drawn from. The feed and the sharer's side tell the page about every round, most of
+   * which change nothing here: a part is drawn again only when what it shows changed, so a button under the pointer or the
+   * focus stays the same element, and a screen reader is not told the same note again.
+   * @type {Map<string, string>}
+   */
+  const drawnFrom = new Map();
+  /** Whether the part `key` has to be drawn from `what`; notes it as drawn. @param {string} key @param {unknown} what */
+  const changed = (key, what) => {
+    const shape = JSON.stringify(what, (_k, v) => (v instanceof Map ? [...v] : v));
+    if (drawnFrom.get(key) === shape) return false;
+    drawnFrom.set(key, shape);
+    return true;
+  };
   let gone = false;
   /** The contacts as last read, for the codes and the states. @type {import("../flows/contacts.mjs").Contact[]} */
   let contacts = [];
@@ -95,6 +109,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
   function renderNotes() {
     const health = data.health();
     const own = data.own();
+    if (!changed("notes", [health, own.error])) return;
     /** @type {HTMLElement[]} */
     const out = [];
     /** @param {string} kind @param {string} text */
@@ -125,6 +140,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
   // ------------------------------------------------------------ own code
   function renderOwn() {
     const own = data.own();
+    if (!changed("own", own)) return;
     const body = own.code !== null
       ? [sharingCodeView({ t, code: own.code, label: t("sharing.own.heading"), role: "own-code" }), el("p", { class: "help" }, t("sharing.own.help"))]
       : [el("p", { "data-role": "own-code-waiting" }, t(own.error === null ? "sharing.own.waiting" : own.error === "user_keys_older" ? "sharing.own.refused" : "sharing.own.retrying"))];
@@ -190,6 +206,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
 
   // ------------------------------------------------------------- contacts
   function renderContacts() {
+    if (!changed("contacts", [contacts, states])) return;
     if (contacts.length === 0) {
       mount(contactsList, el("li", { class: "help", "data-role": "contacts-empty" }, t("sharing.contacts.empty")));
       return;
@@ -260,6 +277,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
   // ------------------------------------------------------------- waiting
   function renderWaiting() {
     const waiting = data.waiting();
+    if (!changed("waiting", waiting)) return;
     /** @type {Map<string, { email: string, state: string, count: number }>} */
     const groups = new Map();
     for (const w of waiting) {
@@ -291,6 +309,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
   // ----------------------------------------------------------------- held
   function renderHeld() {
     const held = data.held();
+    if (!changed("held", held)) return;
     heldBox.hidden = held.length === 0;
     mount(heldBox, ...(held.length === 0 ? [] : [
       el("h2", null, t("sharing.held.heading")),

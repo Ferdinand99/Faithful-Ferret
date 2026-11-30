@@ -282,6 +282,6 @@ test("new_keys_show_as_key_changed_and_a_share_the_re_key_ends_is_named", async 
   // B: the item leaves her list.
   await expect(await sharedRow()).toHaveCount(0, { timeout: 30_000 });
   // The note goes once A dismisses it.
-  await note.locator('[data-role="ended-dismiss"]').click();
+  await note.locator('[data-role="ended-dismiss"]').click({ timeout: 20_000 });
   await expect(note).toHaveCount(0);
 });
