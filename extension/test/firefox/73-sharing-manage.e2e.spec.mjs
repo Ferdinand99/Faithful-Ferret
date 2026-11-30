@@ -160,6 +160,14 @@ test("both_confirm_codes_in_the_extension_and_the_first_share_arrives", async ()
 test("not_matching_in_the_extension_adds_no_contact", async () => {
   for (const channel of channels()) {
     const { second } = await theTwoAccounts(channel);
+    // The second account opens its vault once, so it has user keys to be looked up by (a lookup of an account without them
+    // is `no_sharing_keys`).
+    const browser = await chromiumBrowser();
+    try {
+      await codeOn(await vaultOf(await browser.newContext(), second));
+    } finally {
+      await browser.close().catch(() => {});
+    }
     const { w } = await worldOfC(channel);
     try {
       await w.ui.open();
