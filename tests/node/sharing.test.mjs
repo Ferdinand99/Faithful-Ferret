@@ -554,3 +554,18 @@ test("a_confirmation_takes_the_active_shares_and_refuses_a_list_that_is_not_one"
     assert.equal(code(() => bob.vault.contact_confirm(again.pending, NOW, bad)), "invalid_input");
   }
 });
+
+test("a_candidate_of_older_keys_made_before_a_newer_confirmation_cannot_lower_the_book", () => {
+  const { alice, bob } = pair();
+  // Alice opens a comparison of Bob's first keys (the book holds them), and leaves it open.
+  const stale = alice.vault.contact_candidate(bob.pub, "bob@example.test");
+  assert.equal(stale.state, "verified");
+  // Bob rotates and Alice confirms his new keys.
+  const rotated = bob.vault.user_keys_rotate();
+  bob.vault.user_keys_commit();
+  const fresh = alice.vault.contact_candidate(publicOf(bob.vault, rotated), "bob@example.test");
+  alice.vault.contacts_commit(alice.vault.contact_confirm(fresh.pending, NOW).rev);
+  // The comparison of the first keys, answered "match" now, never takes the book back to them.
+  assert.equal(code(() => alice.vault.contact_confirm(stale.pending, NOW)), "contact_key_older");
+  assert.deepEqual(alice.vault.contacts_list().map((c) => c.key_generation), [2]);
+});

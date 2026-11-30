@@ -21,6 +21,9 @@
 // the largest answer, so a list the page reads again never ends a reference that a dialog, a stop or a comparison holds. The
 // core's candidates of a comparison (16 at most) are made only on the user's own step: a look-up, "Confirm" on a waiting person,
 // and the check of the one person a share is made with; never by a list the page reads by itself or by the preview of a stop.
+// Each of those steps asks the core afresh: a state or a candidate is never kept from an earlier answer of the server (keys the
+// server rolls back to are then refused as `contact_key_older`, never shown as confirmed), and a confirmation ends every other
+// comparison of that person.
 //
 // The engine is never handed here: the flows of sharing (`flows/{contacts,share}.mjs`, shared with the web vault) get the
 // sync's `sharing()` env, whose guard says whether an item has a change waiting, opens it for reading and asks for a sync. A
@@ -69,7 +72,7 @@ export const SHARE_REASONS = Object.freeze({
   sharing_lookup: ["not_found", "no_sharing_keys", "throttled", "offline", "user_keys_missing", "contact_key_older", "invalid_input", "internal", "sync_not_running"],
   sharing_waiting: ["offline", "user_keys_missing", "throttled", "internal", "sync_not_running"],
   sharing_compare: ["sender_gone", "contact_key_older", "offline", "user_keys_missing", "throttled", "internal", "sync_not_running"],
-  sharing_confirm: ["candidate_gone", "contacts_full", "contacts_changed", "offline", "throttled", "internal", "sync_not_running"],
+  sharing_confirm: ["candidate_gone", "contact_key_older", "contacts_full", "contacts_changed", "offline", "throttled", "internal", "sync_not_running"],
   share_open: ["shared_read_only", "not_shareable", "not_found", "offline", "user_keys_missing", "throttled", "internal", "sync_not_running"],
   share_create: [
     "contact_unverified", "contact_key_changed", "no_sharing_keys", "not_found", "key_changed", "quota_exceeded", "conflict", "item_changed",
@@ -119,7 +122,7 @@ export class ShareFlowError extends Error {
  *   maintain(): Promise<unknown>,
  *   outgoing(): import("../shared/flows/share.mjs").OutgoingShare[] | null,
  * }} SharingEnv
- * @typedef {{ kind: "candidate", pending: any, accountId: string, key: string }
+ * @typedef {{ kind: "candidate", pending: any, accountId: string }
  *   | { kind: "sender", sharerId: string, email: string, keys: Record<string, any> }
  *   | { kind: "contact", accountId: string, email: string }
  *   | { kind: "dialog", itemId: string }
@@ -158,15 +161,9 @@ export function createShareFlow({
    * The references of sharing, by page session: each with the unlock it was made in and the call that handed it out last, and an
    * index from (kind, what it names) to the reference, so the same target gets the same reference while it lives.
    * @typedef {{ value: RefValue, expires: number, epoch: number, call: number, key: string | null }} RefEntry
-   * @type {Map<string, { refs: Map<string, RefEntry>, byKey: Map<string, string> }>}
+   * @type {Map<string, { refs: Map<string, RefEntry>, byKey: Map<string, string>, counts: Map<string, number> }>}
    */
   const sessions = new Map();
-  /**
-   * The candidates the core holds, by the account and the exact keys they are of: a look-up or "Confirm" of the same keys takes the
-   * one there is instead of making another. Emptied when the core drops them (at the 17th), at a confirmation and at a lock.
-   * @type {Map<string, { pending: any, code: string, state: string }>}
-   */
-  const live = new Map();
   /** Counts the calls: a reference handed out in the call under way is never dropped to make room. */
   let calls = 0;
   /** The accounts whose key this unlock found changed (a look-up, a waiting share): `changed` until confirmed again. @type {Set<string>} */
@@ -193,7 +190,7 @@ export function createShareFlow({
   function issue(session, value, key, ttl = REF_TTL_MS) {
     let own = sessions.get(session);
     if (!own) {
-      own = { refs: new Map(), byKey: new Map() };
+      own = { refs: new Map(), byKey: new Map(), counts: new Map() };
       sessions.set(session, own);
       while (sessions.size > MAX_SESSIONS) sessions.delete(/** @type {string} */ (sessions.keys().next().value));
     }
@@ -209,9 +206,7 @@ export function createShareFlow({
       dropRef(own, known);
     }
     const cap = REF_CAPS[value.kind];
-    let held = 0;
-    for (const entry of own.refs.values()) if (entry.value.kind === value.kind) held += 1;
-    if (held >= cap) {
+    if ((own.counts.get(value.kind) ?? 0) >= cap) {
       for (const [ref, entry] of own.refs) {
         if (entry.value.kind === value.kind && entry.call !== calls) {
           dropRef(own, ref);
@@ -221,14 +216,17 @@ export function createShareFlow({
     }
     const ref = hex(random(new Uint8Array(16)));
     own.refs.set(ref, { value, expires: now() + ttl, epoch, call: calls, key: indexKey });
+    own.counts.set(value.kind, (own.counts.get(value.kind) ?? 0) + 1);
     if (indexKey !== null) own.byKey.set(indexKey, ref);
     return ref;
   }
 
-  /** @param {{ refs: Map<string, RefEntry>, byKey: Map<string, string> }} own @param {string} ref */
+  /** @param {{ refs: Map<string, RefEntry>, byKey: Map<string, string>, counts: Map<string, number> }} own @param {string} ref */
   function dropRef(own, ref) {
     const entry = own.refs.get(ref);
+    if (entry === undefined) return;
     own.refs.delete(ref);
+    own.counts.set(entry.value.kind, Math.max(0, (own.counts.get(entry.value.kind) ?? 1) - 1));
     if (entry?.key && own.byKey.get(entry.key) === ref) own.byKey.delete(entry.key);
   }
 
@@ -261,7 +259,6 @@ export function createShareFlow({
   function noteCandidate() {
     if (candidates >= CORE_CANDIDATES) {
       candidates = 0;
-      live.clear();
       for (const own of sessions.values()) for (const [ref, entry] of [...own.refs]) if (entry.value.kind === "candidate") dropRef(own, ref);
     }
     candidates += 1;
@@ -408,21 +405,23 @@ export function createShareFlow({
   // ------------------------------------------------------------------- confirming a contact
 
   /**
-   * A candidate for a comparison of exactly these keys, made by this extension's core from public keys the background read itself:
-   * the one the core holds for them already, or a new one. Called only on the user's own step.
+   * A candidate for a comparison of exactly these keys, made by this extension's core from public keys the background read itself,
+   * on the user's own step. Never one kept from an earlier answer: the core judges these keys against the book and the pins now.
    * @param {SharingEnv} env @param {string} accountId @param {Record<string, any>} keys @param {string} email
    */
   async function candidateOf(env, accountId, keys, email) {
-    const key = keysKey(accountId, keys);
-    const known = live.get(key);
-    if (known !== undefined && known.pending.email === email) return { ...known, key };
     noteCandidate();
     const made = await env.client.vault.contact_candidate(publicOf(accountId, keys), email);
     const code = made?.code;
     if (typeof code !== "string" || !SHARING_CODE.test(code)) throw new ShareFlowError("internal");
-    const found = { code, state: made.state, pending: { number: made.pending, code, email, accountId, keys } };
-    live.set(key, found);
-    return { ...found, key };
+    return { code, state: made.state, pending: { number: made.pending, code, email, accountId, keys } };
+  }
+
+  /** A confirmation of `accountId`: every other comparison of that person ends (in every page session). @param {string} accountId */
+  function endComparisonsOf(accountId) {
+    for (const own of sessions.values()) {
+      for (const [ref, entry] of [...own.refs]) if (entry.value.kind === "candidate" && entry.value.accountId === accountId) dropRef(own, ref);
+    }
   }
 
   /**
@@ -446,7 +445,7 @@ export function createShareFlow({
     const contact = book.find((c) => c.accountId === who.accountId);
     return {
       ok: true,
-      candidate_id: issue(session, { kind: "candidate", pending: made.pending, accountId: who.accountId, key: made.key }, made.key),
+      candidate_id: issue(session, { kind: "candidate", pending: made.pending, accountId: who.accountId }, null),
       email: who.email,
       sharing_code: made.code,
       state: made.state,
@@ -489,12 +488,17 @@ export function createShareFlow({
       /** @type {Map<string, any>} */
       const grants = new Map();
       for (const g of inbox?.shares ?? []) if (bySharer.has(g.sharer_id) && !grants.has(g.sharer_id)) grants.set(g.sharer_id, g);
+      // A person the user confirmed since the feed's last round (the book holds her at the generation her shares are signed
+      // with, and nothing says her key changed) waits for nothing: the feed's next round opens her shares.
+      const book = await bookOf(env);
       /** @type {any[]} */
       const senders = [];
       for (const [sharerId, at] of bySharer) {
         if (senders.length >= MAX_SENDERS) break;
         const g = grants.get(sharerId);
         if (!g || !emailOk(g.sharer_email) || !g.sharer_keys) continue;
+        const contact = book.find((c) => c.accountId === sharerId);
+        if (at.state !== "changed" && contact !== undefined && !contact.refused && contact.keyGeneration === g.sharer_keys.key_generation && stateOf(contact, env) !== "changed") continue;
         if (at.state === "changed") changed.add(sharerId);
         senders.push({
           sender_ref: issue(session, { kind: "sender", sharerId, email: g.sharer_email, keys: g.sharer_keys }, keysKey(sharerId, g.sharer_keys)),
@@ -533,12 +537,10 @@ export function createShareFlow({
     forget(session, args?.candidate_id);
     // "They don't match": nothing is stored, nothing is sent.
     if (verdict === "no_match") return { ok: true, added: false };
-    // The core takes the candidate at a confirmation, whatever its answer: a later comparison of these keys makes a new one.
-    live.delete(candidate.key);
     return run("sharing_confirm", { keys: false }, async (env) => {
       await confirmIt({ ...env, active: env.active(), now }, candidate.pending);
-      // The core took the candidate (a confirmed one is removed there): another comparison of these keys makes a new one.
-      live.delete(candidate.key);
+      // Confirmed: any other comparison of that person (of keys the book no longer holds, or the same ones) ends with it.
+      endComparisonsOf(candidate.accountId);
       changed.delete(candidate.accountId);
       // The person's waiting shares open at once.
       await env.refresh().catch(() => {});
@@ -603,8 +605,6 @@ export function createShareFlow({
       // The keys the server shows for the person now: exactly the confirmed ones, for exactly that account, or no share.
       const shown = await lookupKeys(env, contact.email);
       if (shown.accountId !== contact.accountId) return { ok: false, reason: "contact_unverified" };
-      // The state against the book as it is now: a candidate of its own, never one kept from an earlier comparison.
-      live.delete(keysKey(shown.accountId, shown.keys));
       const found = await candidateOf(env, shown.accountId, shown.keys, shown.email);
       if (found.state === "changed") {
         changed.add(contact.accountId);
@@ -701,9 +701,10 @@ export function createShareFlow({
     const session = sessionOf(args?.session);
     const stop = lookup(session, args?.stop_id, "stop");
     if (stop === null) return { ok: false, reason: "stop_gone" };
-    // A stop is made once: its reference goes now, whatever the answer.
-    forget(session, args?.stop_id);
     return run("share_stop", { write: true }, async (env) => {
+      // A stop is made once: its reference goes as soon as it is sent (a refusal that only means "wait", offline or keys from
+      // the device's copy, leaves it for the next click).
+      forget(session, args?.stop_id);
       /** @type {string[]} */
       let ended = [];
       for (let tries = 0; ; tries += 1) {
@@ -794,7 +795,6 @@ export function createShareFlow({
         epoch += 1;
         sessions.clear();
         changed.clear();
-        live.clear();
         candidates = 0;
       });
     },

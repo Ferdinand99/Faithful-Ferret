@@ -448,12 +448,59 @@ test("repeated_waiting_and_outgoing_reads_make_no_candidate_and_reuse_their_refe
   const againOut = await w.call("share_outgoing", { automatic: true });
   assert.deepEqual(again.senders.map((/** @type {any} */ s) => s.sender_ref), first.senders.map((/** @type {any} */ s) => s.sender_ref), "the same reference for the same person");
   assert.deepEqual(againOut.shares.map((/** @type {any} */ s) => s.share_ref), firstOut.shares.map((/** @type {any} */ s) => s.share_ref), "the same reference for the same share");
-  // A repeated look-up of the same keys reuses its candidate (no new one in the core).
+  // A look-up is the user's own step: each one asks the core afresh (its state is never kept from an earlier answer).
   const a = await w.call("sharing_lookup", { email: "ola@example.test" });
   const made = candidatesMade(w);
   const b = await w.call("sharing_lookup", { email: "ola@example.test" });
-  assert.equal(b.candidate_id, a.candidate_id);
-  assert.equal(candidatesMade(w), made);
+  assert.notEqual(b.candidate_id, a.candidate_id);
+  assert.equal(candidatesMade(w), made + 1);
+});
+
+test("keys_the_server_rolls_back_to_are_refused_and_offer_no_comparison", async () => {
+  const w = await shareWorld();
+  // Kari is confirmed here with her first keys; the look-up says so.
+  const first = await w.call("sharing_lookup", { email: "kari@example.test" });
+  assert.deepEqual([first.ok, first.state], [true, "verified"]);
+  // She rotates; the user compares and confirms her new keys.
+  w.server.accounts.get("kari@example.test").keys = keysOf(KARI, 2);
+  const rotated = await w.call("sharing_lookup", { email: "kari@example.test" });
+  assert.equal(rotated.state, "changed");
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: rotated.candidate_id, verdict: "match" }), { ok: true, added: true });
+  // The server shows her first keys again: an attack. The answer warns, and offers no comparison to confirm.
+  w.server.accounts.get("kari@example.test").keys = keysOf(KARI, 1);
+  const back = await w.call("sharing_lookup", { email: "kari@example.test" });
+  assert.deepEqual(back, { ok: false, reason: "contact_key_older" });
+  // The comparison opened before the rotation can no longer be confirmed either.
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: first.candidate_id, verdict: "match" }), { ok: false, reason: "candidate_gone" });
+});
+
+test("a_refusal_that_means_wait_keeps_the_stop", async () => {
+  const w = await shareWorld();
+  await sharedWithTwo(w);
+  const out = await w.call("share_outgoing", {});
+  const preview = await w.call("share_stop_preview", { share_refs: [out.shares[0].share_ref] });
+  // Offline, then keys from the device's copy: the stop waits, and its reference stays good.
+  w.state.online = false;
+  assert.deepEqual(await w.call("share_stop", { stop_id: preview.stop_id }), { ok: false, reason: "offline" });
+  w.state.online = true;
+  w.state.keys = { code: OWN_CODE, offline: true, error: null };
+  assert.deepEqual(await w.call("share_stop", { stop_id: preview.stop_id }), { ok: false, reason: "keys_provisional" });
+  w.state.keys = { code: OWN_CODE, offline: false, error: null };
+  assert.equal((await w.call("share_stop", { stop_id: preview.stop_id })).ok, true);
+  // Made once.
+  assert.deepEqual(await w.call("share_stop", { stop_id: preview.stop_id }), { ok: false, reason: "stop_gone" });
+});
+
+test("a_person_confirmed_at_those_keys_is_not_listed_as_waiting", async () => {
+  const w = await shareWorld();
+  twoWaiting(w);
+  const before = await w.call("sharing_waiting", {});
+  assert.deepEqual(before.senders.map((/** @type {any} */ s) => s.email).sort(), ["lea@example.test", "ola@example.test"]);
+  // Ola is confirmed now (the feed has not run its next round yet, so it still names her share as unverified).
+  const compare = await w.call("sharing_compare", { sender_ref: before.senders.find((/** @type {any} */ s) => s.email === "ola@example.test").sender_ref });
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: compare.candidate_id, verdict: "match" }), { ok: true, added: true });
+  const after = await w.call("sharing_waiting", {});
+  assert.deepEqual(after.senders.map((/** @type {any} */ s) => s.email), ["lea@example.test"]);
 });
 
 test("an_open_comparison_survives_refreshes_and_stops_and_still_confirms", async () => {

@@ -232,6 +232,9 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
     confirmed.push({ env: given, pending: pendingContact });
     const next = server.fail.get("confirm")?.shift();
     if (next) throw next[0] === "core" ? Object.assign(new Error(next[1]), { code: next[1] }) : new ApiError(next[0], next[1]);
+    // The core's rule: the book never takes a lower generation over the one it holds.
+    const held = core.book.get(pendingContact.accountId);
+    if (held && pendingContact.keys.key_generation < held.keys.key_generation) throw Object.assign(new Error("contact_key_older"), { code: "contact_key_older" });
     core.book.set(pendingContact.accountId, { email: pendingContact.email, keys: pendingContact.keys, here: true });
     return [];
   };

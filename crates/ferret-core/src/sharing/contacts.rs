@@ -338,9 +338,13 @@ impl ContactBook {
 
     /// Confirms a contact after the user compared all 30 digits: the keys
     /// must verify, the e-mail has 1 to 254 bytes. An entry of the same
-    /// account is replaced (also by a lower generation: a new comparison
-    /// decides). A 101st contact, or a book that would not fit any more, is
-    /// `contacts_full`, and the book is left as it was.
+    /// account is replaced by keys of the same or a higher generation; a
+    /// lower generation than the entry's is `contact_key_older` (as
+    /// [`ContactBook::state_of`] says of such keys), so a comparison made
+    /// before the book moved on can never take it back. After a legitimate
+    /// restore the contact is removed first, and a new comparison confirms
+    /// the keys the account has now. A 101st contact, or a book that would
+    /// not fit any more, is `contacts_full`, and the book is left as it was.
     ///
     /// Spec: Fase 1 § 4.5 ("States") and Appendix B.
     pub fn confirm(
@@ -351,6 +355,12 @@ impl ContactBook {
     ) -> Result<(), Error> {
         check_email(email)?;
         verify_user_keys_public(&public)?;
+        if self
+            .get(&public.account_id)
+            .is_some_and(|c| public.key_generation < c.keys.key_generation)
+        {
+            return Err(Error::ContactKeyOlder);
+        }
         let entry = Contact {
             keys: public.pinned(),
             email: email.to_owned(),

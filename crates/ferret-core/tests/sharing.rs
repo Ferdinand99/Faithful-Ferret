@@ -719,8 +719,15 @@ fn a_new_comparison_replaces_the_pin_also_downward() {
             .err(),
         Some(Error::ContactKeyOlder)
     );
-    // After a legitimate restore her account is back at generation 1, and a
-    // new comparison of all 30 digits confirms it.
+    // After a legitimate restore her account is back at generation 1. The book
+    // never takes a lower generation over the one it holds (a stale comparison
+    // must not lower it): the user removes the contact, and a new comparison
+    // of all 30 digits confirms the keys she has now.
+    assert_eq!(
+        book.confirm("anna@example.test", anna1.clone(), 9).err(),
+        Some(Error::ContactKeyOlder)
+    );
+    assert!(book.remove(&anna1.account_id));
     book.confirm("anna@example.test", anna1.clone(), 9).unwrap();
     record.confirm_contact(anna1.pinned());
     assert_eq!(
@@ -1740,4 +1747,35 @@ fn the_internal_vectors_reproduce() {
     let report = vector::run_all(&file, run_sharing_case);
     assert!(report.failures.is_empty(), "{:?}", report.failures);
     assert_eq!(report.passed, file.cases.len());
+}
+
+#[test]
+fn confirm_never_lowers_a_contacts_generation() {
+    let anna1 = other_keys(0x31, 1, "anna 1");
+    let anna2 = other_keys(0x31, 2, "anna 2");
+    let anna2b = other_keys(0x31, 2, "anna 2 other");
+    let mut book = ContactBook::empty();
+    book.confirm("anna@example.test", anna2.clone(), 5).unwrap();
+    // A lower generation is refused and the book stays as it was.
+    assert_eq!(
+        book.confirm("anna@example.test", anna1.clone(), 6).err(),
+        Some(Error::ContactKeyOlder)
+    );
+    assert_eq!(book.state_of(&anna2, None).unwrap(), ContactState::Verified);
+    // The same path with room making.
+    assert_eq!(
+        book.confirm_making_room("anna@example.test", anna1, 6, |_, _| false)
+            .err(),
+        Some(Error::ContactKeyOlder)
+    );
+    // The same generation with other keys, and a higher one, are a new comparison's to decide.
+    book.confirm("anna@example.test", anna2b.clone(), 7)
+        .unwrap();
+    assert_eq!(
+        book.state_of(&anna2b, None).unwrap(),
+        ContactState::Verified
+    );
+    let anna3 = other_keys(0x31, 3, "anna 3");
+    book.confirm("anna@example.test", anna3.clone(), 8).unwrap();
+    assert_eq!(book.state_of(&anna3, None).unwrap(), ContactState::Verified);
 }
