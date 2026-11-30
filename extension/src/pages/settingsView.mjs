@@ -1,8 +1,8 @@
 // The settings view (design document, sections 7.2 and 10.9): a main screen of groups, each row an icon, a title, what is true now
 // and a chevron, and a sub-page for each row with a back button at its top. The groups are "Filling and saving" (in a build with
 // saving passwords on: the offers and the never list), "Unlocking" (in a build with unlock on: the PIN and the passkeys), "Passkeys on
-// websites" (in a build with the passkeys feature on: the switch, and the sites that use the browser), "Sharing" (the sharing codes,
-// read only: sharingView.mjs), "Security" (the lock) and "About" (the credits). A group with no row is not built, so a flag that is off leaves no trace. One module builds
+// websites" (in a build with the passkeys feature on: the switch, and the sites that use the browser), "Sharing" (the codes, the contacts
+// and the shares: sharingView.mjs), "Security" (the lock) and "About" (the credits). A group with no row is not built, so a flag that is off leaves no trace. One module builds
 // the view for both places that show it, so there is one source of the logic and of the texts: the settings page (the add-on's
 // options page, pages/settings.html) and the "Settings" part of the open popup (popupTabs.mjs). It talks to the background through
 // the flow it is given (settingsFlow.mjs) and never sees a key or a captured value.
@@ -22,10 +22,14 @@ import { createUnlockSection } from "./unlockSettings.mjs";
 /**
  * Builds the view and starts reading what is true. The nodes are returned for the caller to put in its own container; the
  * values are filled in as the background answers, and `ready` settles when the first read is done.
- * @param {{ texts: import("./page.mjs").Texts, flow: ReturnType<typeof import("./settingsFlow.mjs").createSettingsFlow> }} deps
+ * @param {{
+ *   texts: import("./page.mjs").Texts,
+ *   flow: ReturnType<typeof import("./settingsFlow.mjs").createSettingsFlow>,
+ *   sharing?: import("./sharingView.mjs").SharingOptions,
+ * }} deps `sharing`: what the Sharing page needs of the place it is shown in (the edit form, the web vault, its own look)
  * @returns {{ nodes: HTMLElement[], ready: Promise<void>, refresh: () => Promise<void>, wipe: () => void, open: (id: string | null) => void, current: () => string | null }}
  */
-export function createSettingsView({ texts, flow }) {
+export function createSettingsView({ texts, flow, sharing: sharingOptions = {} }) {
   const t = (/** @type {string} */ key) => texts.t(key);
 
   // ---- Security: the lock.
@@ -87,8 +91,8 @@ export function createSettingsView({ texts, flow }) {
   // Only a build with the passkeys feature on has these pages (the module asks the build flag).
   const provider = createProviderSection(flow, texts);
 
-  // The sharing codes (read only): a page of its own, read again each time it is opened.
-  const sharing = createSharingSection(flow, texts);
+  // Sharing: a page of its own, read again each time it is opened.
+  const sharing = createSharingSection(flow, texts, sharingOptions);
 
   /** @type {Array<{ id: string, title: string, pages: Page[] }>} */
   const groups = [
@@ -165,5 +169,10 @@ export function createSettingsView({ texts, flow }) {
     if (provider !== null) await provider.refresh();
     await sharing.refresh().catch(() => {});
   };
-  return { nodes: [root], ready: refresh(), refresh, wipe: () => unlock?.wipe(), open, current: () => current };
+  /** The lock (or the popup closing): what is typed and shown in the pages of unlocking and sharing goes. */
+  const wipe = () => {
+    unlock?.wipe();
+    sharing.wipe();
+  };
+  return { nodes: [root], ready: refresh(), refresh, wipe, open, current: () => current };
 }

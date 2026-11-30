@@ -80,13 +80,14 @@ test("the_sharing_view_shows_the_codes_the_background_reads_from_its_core", asyn
   const [{ createSharingSection }, { createSettingsFlow }] = await Promise.all([load("pages/sharingView.mjs"), load("pages/settingsFlow.mjs")]);
   /** @type {any} */
   let answerNow = reply;
+  // The page's other reads (its actions: sharingManage.test.mjs) answer nothing here: the contacts come from the codes alone.
   const flow = createSettingsFlow(async (/** @type {string} */ type) => {
-    assert.equal(type, "sharing_codes");
+    if (type !== "sharing_codes") return { ok: false, reason: "internal" };
     if (answerNow instanceof Error) throw answerNow;
     return answerNow;
   });
   const section = createSharingSection(flow, texts);
-  assert.deepEqual(section.pages.map((p) => [p.id, p.title, p.icon]), [["sharing", "Sharing codes", "share"]]);
+  assert.deepEqual(section.pages.map((p) => [p.id, p.title, p.icon]), [["sharing", "Contacts and shares", "share"]]);
   const root = /** @type {any} */ (section.pages[0].node);
   await section.refresh();
   const own = /** @type {any} */ (one(root, "sharing-own-code"));
@@ -98,8 +99,9 @@ test("the_sharing_view_shows_the_codes_the_background_reads_from_its_core", asyn
   assert.deepEqual(byRole(root, "sharing-contact-code").map((n) => n.getAttribute("data-code")), [ADA_CODE, BEA_CODE]);
   assert.deepEqual(byRole(root, "sharing-contact-state").map((n) => n.textContent), ["Confirmed on another device", "Key refused: this device does not trust the keys it was shown"]);
   assert.equal(section.pages[0].summary.textContent, "Contacts: 2");
-  // Read only: the page has no button of its own (confirming and sharing come with the next part).
-  assert.deepEqual(byRole(root, "sharing-confirm"), []);
+  // Without the references of the overview the contacts have no button (removing needs one), and the page never points to
+  // the web vault for a confirmation (the extension confirms itself).
+  assert.deepEqual(byRole(root, "contact-remove"), []);
   assert.equal(JSON.stringify(catalog).includes("Confirm in the web vault"), false);
   // No own code: the reason is said.
   answerNow = empty;

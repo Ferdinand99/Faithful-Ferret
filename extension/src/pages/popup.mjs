@@ -52,6 +52,7 @@ import { createVaultList, webVaultUrl } from "./popupList.mjs";
 import { createPopupTabs } from "./popupTabs.mjs";
 import { createSettingsFlow } from "./settingsFlow.mjs";
 import { createSettingsView } from "./settingsView.mjs";
+import { createSharingFlow } from "./sharingFlow.mjs";
 import { UiError, connectUi, initialsOf, reasonKey } from "./ui.mjs";
 
 /** @typedef {import("./page.mjs").Texts} Texts */
@@ -512,6 +513,14 @@ async function main() {
   function unlocked(view, note = null) {
     const syncSlot = el("div", { class: "ff-sync-slot", "data-role": "sync-slot" });
     mount(syncSlot, syncPart(view, note, syncSlot));
+    /** Opens the web vault in a tab (after a stop without the edit form; the replacement of the sharing keys). */
+    const openWebVault = () => {
+      const url = webVaultUrl(view.server);
+      if (url === null) return;
+      void browser.tabs.create({ url }).then(() => {
+        if (!poppedOut) window.close();
+      });
+    };
     const vault = createVaultList({
       texts,
       list: listFlow,
@@ -536,15 +545,11 @@ async function main() {
               ui,
               options: generatorStore,
               serverHost: view.host,
-              openWebVault: () => {
-                const url = webVaultUrl(view.server);
-                if (url === null) return;
-                void browser.tabs.create({ url }).then(() => {
-                  if (!poppedOut) window.close();
-                });
-              },
+              openWebVault,
             }
           : null,
+      // "Share" in an own item's view (sharing has no build flag).
+      share: { flow: createSharingFlow(ui.request), openWebVault },
     });
     // The offers to save or update a password that wait for this page, above the vault (a build with saving on). An
     // answered offer may have made a new item: the list is read again.
@@ -587,7 +592,20 @@ async function main() {
       vault: vault.root,
       // "Settings" shows the settings view in the popup itself (in every build); no tab is opened.
       makeSettings: () => {
-        settingsView = createSettingsView({ texts, flow: settingsFlow });
+        settingsView = createSettingsView({
+          texts,
+          flow: settingsFlow,
+          // "Change password now" after a stop on the Sharing page opens the vault's edit form, in this popup's session.
+          sharing: {
+            changePassword: FEATURES.edit && typeof createItemForm === "function" && generatorStore !== null
+              ? (editRef) => {
+                  tabs.select("vault");
+                  vault.changePassword(editRef);
+                }
+              : null,
+            openWebVault,
+          },
+        });
         return el("div", { class: "ff-settings", "data-role": "settings-view" }, ...settingsView.nodes);
       },
       makeGenerator: () =>

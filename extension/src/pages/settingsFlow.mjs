@@ -6,6 +6,7 @@
 
 import { CAPTURE_ORIGINS } from "../shared/captureConfig.mjs";
 import { LOCK_CHOICES } from "../shared/protocol.mjs";
+import { createSharingFlow } from "./sharingFlow.mjs";
 import { createUnlockFlow } from "./unlockFlow.mjs";
 
 export { LOCK_CHOICES };
@@ -156,8 +157,10 @@ export function createSettingsFlow(request, { requestPermission = null, openTab 
   return {
     /** Reads the setting. */
     load: () => ask({}),
-    /** The sharing codes of the Sharing page (read only): the own code and the contacts' codes, made by this extension's core. */
+    /** The Sharing page: the own code and the contacts' codes, made by this extension's core (`load`), and the page's steps. */
     sharing: Object.freeze({
+      // The steps of the Sharing page (confirming, removing, stopping, continuing): sharingFlow.mjs.
+      ...createSharingFlow(request),
       /** @returns {Promise<SharingCodes>} */
       async load() {
         try {

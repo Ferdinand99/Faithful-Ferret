@@ -66,13 +66,16 @@ const icon = (name) => el("span", { class: `ff-ico ff-ico-${name}`, "aria-hidden
  *   onDeleted: (result: { undoId: string, pending: boolean, hasPasskey: boolean, name: string }) => void,
  *   onReopen?: (() => void) | null,
  *   serverHost?: string,
+ *   generate?: boolean,
  *   timers?: { setTimeout(fn: () => void, ms: number): unknown, clearTimeout(id: any): void },
  * }} deps `start`: the answer of `item_edit_open` (edit) or of `item_new_prefill` (new); `options`: the generator's
  *   options (generatorView.mjs `createOptionsStore`); `onReopen`: "Open again" after the item changed elsewhere;
- *   `serverHost`: the host of the signed-in server, for the warning about a code of the Ferret account itself
+ *   `serverHost`: the host of the signed-in server, for the warning about a code of the Ferret account itself;
+ *   `generate`: an edited login gets a new generated password in its (empty) password field as the form opens ("Change
+ *   password now" after a share was stopped); the stored password is never sent here
  * @returns {{ root: HTMLElement, wipe(): void, dirty(): boolean, focus(): void }}
  */
-export function createItemForm({ texts, ui, mode, start, options, onSaved, onCancel, onDeleted, onReopen = null, serverHost = "", timers = globalThis }) {
+export function createItemForm({ texts, ui, mode, start, options, onSaved, onCancel, onDeleted, onReopen = null, serverHost = "", generate: generateAtOpen = false, timers = globalThis }) {
   if (!FEATURES.edit) throw new TypeError("itemForm: the edit feature is off");
   const t = texts.t;
   forms += 1;
@@ -653,8 +656,9 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
     showError(errorKey(reply?.reason));
   });
 
-  // A new login gets its password at once, as the sketch shows it (UK138).
-  if (isNew && type === "login") void generatePassword();
+  // A new login gets its password at once, as the sketch shows it (UK138); so does an edited login whose share was just
+  // stopped ("Change password now", FE8): a new password, never the stored one.
+  if (type === "login" && (isNew || generateAtOpen)) void generatePassword();
 
   return {
     root,

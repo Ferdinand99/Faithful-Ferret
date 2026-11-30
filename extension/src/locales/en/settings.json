@@ -100,7 +100,7 @@
   "settings.unlock.warning.body": "Your PIN is kept on this computer, encrypted, so it works after a restart and without a network. It is weaker than your master password: it has far fewer combinations. Anyone who gets a copy of your browser profile (a stolen laptop without disk encryption, malware, a backup or a synced profile folder) can try PINs on their own computer – the five-attempt limit does not apply there. Choose a long PIN, ideally with letters, and use a PIN only on a computer you fully trust that has an encrypted disk. A device that has been revoked can still be opened with its PIN for up to 7 days while it stays offline. A PIN you remove may remain in your browser profile's files on disk. Turn on “Require master password after browser restart” to keep the PIN in memory only.",
   "settings.unlock.warning.title": "Read this before you set a PIN",
   "settings.group.sharing": "Sharing",
-  "settings.sharing.title": "Sharing codes",
+  "settings.sharing.title": "Contacts and shares",
   "settings.sharing.own": "Your sharing code",
   "settings.sharing.own_hint": "Someone who shares with you compares this code with the one their vault shows for you. All 30 digits must match.",
   "settings.sharing.own_state.waiting": "Waiting for your sharing keys…",

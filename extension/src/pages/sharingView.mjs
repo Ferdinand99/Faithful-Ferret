@@ -1,99 +1,486 @@
-// The Sharing page of the settings (spec Fase 1 § 2.4 and § 4.5, read only): the user's own sharing code and the codes of
-// the contacts, as the core of this extension computes them from the user keys and the contact book (`sharing_codes`).
-// Each code is shown as six groups of five digits; a screen reader hears the digits one by one, group by group, from a
-// visually hidden text (the visible groups are hidden from it). A contact says whether its keys were confirmed on this
-// device, on another device, or are refused by the device's pin. Nothing here changes anything: confirming a code,
-// sharing an item and stopping a share come with the next part of sharing in the extension.
+// The Sharing page of the settings (spec Fase 1 § 2.4, § 4.5 and § 8.9 "The Sharing page, in both clients"; L2 tasks 10 and
+// EXT-b), in the popup's "Settings" and on the add-on's options page:
 //
-// The page reads the codes when it is shown (`refresh`); a locked vault gets a line that says to unlock. No key and no
-// value of an item ever reaches it: the answer holds codes, e-mails and states.
+//   - notes: a share a re-key ended (a rotation, an accepted restore: its recipient could no longer be sealed to), named until
+//     dismissed;
+//   - "Your sharing code": the own code, six groups, for the people who add the user;
+//   - "Contacts": each with the code of the keys confirmed for them and how they stand on this device (confirmed here, on
+//     another device, key changed, key refused), "Compare codes again" and "Remove". A refused or older key says what helps
+//     when the person restored their account from a backup: remove the contact, then compare all 30 digits again;
+//   - "Add contact": an e-mail, the look-up, the comparison of all 30 digits;
+//   - "Waiting for you": the people whose shares wait for a comparison, with "Confirm";
+//   - "Waiting for the sharing keys": the "Keep mine" and restore choices the vault holds until the keys open;
+//   - "You share": per item and person, "Stop sharing", and "Continue sharing" for a share a restore paused;
+//   - "Replace my sharing keys": done in the web vault, with the way there.
+//
+// Every code is computed by this extension's own core (the trusted display, § 2.4); the page gets finished strings, e-mails,
+// states, item names and references, and never computes or holds anything else. The lock wipes the page (`wipe`), and any
+// answer that says the vault is locked does too. The codes themselves are drawn by shareDialog.mjs (`codeView`, the
+// comparison), shared with the popup's share dialog.
 
 import { el, mount } from "../shared/dom.mjs";
-import { createMore, createSummary, note } from "./settingsParts.mjs";
+import { STATE_MARKS, askFirst, closeDialogsIn, codeView, compareStep, stopShare } from "./shareDialog.mjs";
 import { codeGroups } from "./settingsFlow.mjs";
+import { createMore, createSummary, note } from "./settingsParts.mjs";
+import { errorKey, looksLikeEmail, spokenOf } from "./sharingFlow.mjs";
 
 /** What a screen reader hears for a code: each digit alone, the groups apart. @param {string[]} groups */
-export const spokenCode = (groups) => groups.map((group) => [...group].join(" ")).join(", ");
+export const spokenCode = spokenOf;
+
+/** How often the open page looks (without moving the lock's deadline) whether the vault is still open and what waits. */
+const POLL_MS = 15_000;
 
 /**
- * A code as six groups, with the spoken form for a screen reader.
- * @param {string[]} groups @param {string} role
+ * @typedef {{
+ *   changePassword?: ((editRef: string) => void) | null,
+ *   openWebVault?: (() => void) | null,
+ *   poll?: boolean,
+ *   timers?: { setInterval(fn: () => void, ms: number): unknown, clearInterval(id: any): void },
+ * }} SharingOptions `changePassword`: the popup's edit form for the reference a stop gave (none on the options page: the web
+ *   vault instead); `openWebVault`: opens the web vault; `poll`: the page looks every 15 seconds by itself (the options page,
+ *   which no lock rebuilds)
  */
-function codeView(groups, role) {
-  return el(
-    "p",
-    { class: "ff-sharing-code", "data-role": role, "data-code": groups.join(" ") },
-    el("span", { class: "ff-sharing-groups", "aria-hidden": "true" }, ...groups.map((g) => el("span", { class: "ff-sharing-group" }, g))),
-    el("span", { class: "ff-visually-hidden" }, spokenCode(groups)),
-  );
+
+/** The first element below `root` whose `data-role` is `role`. @param {any} root @param {string} role @returns {any} */
+function findRole(root, role) {
+  for (const child of Array.from(root?.childNodes ?? [])) {
+    const node = /** @type {any} */ (child);
+    if (node.nodeType !== 1) continue;
+    if (node.getAttribute?.("data-role") === role) return node;
+    const inner = findRole(node, role);
+    if (inner) return inner;
+  }
+  return null;
 }
 
 /**
- * The Sharing part of the settings: one page, read only.
- * @param {{ sharing: { load(): Promise<import("./settingsFlow.mjs").SharingCodes> } }} flow
+ * The Sharing part of the settings: one page.
+ * @param {{ sharing: { load(): Promise<import("./settingsFlow.mjs").SharingCodes> } & Partial<import("./sharingFlow.mjs").SharingFlow> }} flow
  * @param {import("./page.mjs").Texts} texts
- * @returns {{ pages: Array<{ id: string, title: string, icon: string, attrs: Record<string, string>, node: HTMLElement, summary: HTMLElement }>, refresh: () => Promise<void> }}
+ * @param {SharingOptions} [options]
+ * @returns {{ pages: Array<{ id: string, title: string, icon: string, attrs: Record<string, string>, node: HTMLElement, summary: HTMLElement }>, refresh: () => Promise<void>, wipe: () => void }}
  */
-export function createSharingSection(flow, texts) {
+export function createSharingSection(flow, texts, options = {}) {
   const t = texts.t;
+  const { changePassword = null, openWebVault = null, poll = false, timers = globalThis } = options;
+  const actions = typeof flow.sharing.overview === "function" ? /** @type {import("./sharingFlow.mjs").SharingFlow} */ (/** @type {any} */ (flow.sharing)) : null;
   const summary = createSummary("sharing-summary");
+  const status = el("p", { class: "ff-hint", "data-role": "sharing-status", role: "status" });
+  const message = el("p", { class: "ff-status ff-sharing-message", "data-role": "sharing-message", role: "status" });
+  const error = el("p", { class: "ff-error", "data-role": "sharing-error", role: "alert", hidden: true });
+  const notes = el("div", { class: "ff-sharing-notes", "data-role": "sharing-notes" });
   const own = el("div", { class: "ff-sharing-own", "data-role": "sharing-own" });
   const contacts = el("div", { class: "ff-sharing-contacts", "data-role": "sharing-contacts" });
-  const status = el("p", { class: "ff-hint", "data-role": "sharing-status", role: "status" });
+  const add = el("div", { class: "ff-sharing-add", "data-role": "sharing-add" });
+  const waiting = el("div", { class: "ff-sharing-waiting", "data-role": "sharing-waiting" });
+  const held = el("div", { class: "ff-sharing-held", "data-role": "sharing-held", hidden: true });
+  const outgoing = el("div", { class: "ff-sharing-outgoing", "data-role": "sharing-outgoing" });
+  const rotate = el("div", { class: "ff-sharing-rotate", "data-role": "sharing-rotate" });
+  const host = el("div", { class: "ff-sharing-host", "data-role": "sharing-dialog-host" });
+  const heading = (/** @type {string} */ key) => el("h3", { class: "ff-sharing-heading" }, t(key));
 
   const node = el(
     "div",
-    { class: "ff-spage-body", "data-role": "sharing-section" },
+    { class: "ff-spage-body ff-sharing-page", "data-role": "sharing-section" },
     status,
-    el("h3", { class: "ff-sharing-heading" }, t("settings.sharing.own")),
+    notes,
+    message,
+    error,
+    heading("settings.sharing.own"),
     own,
-    el("h3", { class: "ff-sharing-heading" }, t("settings.sharing.contacts")),
+    heading("settings.sharing.contacts"),
     contacts,
+    ...(actions === null
+      ? []
+      : [heading("sharing.add.heading"), add, heading("sharing.waiting.heading"), waiting, held, heading("sharing.out.heading"), outgoing, heading("sharing.rotate.heading"), rotate]),
     createMore(texts, [note(t("settings.sharing.hint"), "sharing-hint"), note(t("settings.sharing.read_only"), "sharing-read-only")]),
+    host,
   );
 
-  /** @param {import("./settingsFlow.mjs").SharingCodes} read */
-  function render(read) {
-    if (!read.ok) {
-      status.textContent = t(read.reason === "vault_locked" ? "settings.sharing.locked" : "settings.sharing.error");
-      summary.textContent = read.reason === "vault_locked" ? t("settings.sharing.summary_locked") : "";
+  /** The own code as last read (the comparison shows it). @type {string | null} */
+  let ownCode = null;
+  /** A comparison is open on the page: the lists it sits in are not drawn again under it. */
+  let comparing = false;
+  /** The page was wiped (a lock): an answer that comes after it draws nothing. */
+  let wiped = false;
+  /** Counts the reads: an answer to an older one is dropped. */
+  let reads = 0;
+  /** @type {unknown} */
+  let poller = null;
+
+  /** @param {string} text */
+  const say = (text) => mount(message, ...(text === "" ? [] : [document.createTextNode(text)]));
+  /** @param {string} text */
+  const fail = (text) => {
+    mount(error, ...(text === "" ? [] : [document.createTextNode(text)]));
+    error.hidden = text === "";
+  };
+  /** The heading of the page (the settings view's), which takes the focus when the control that had it goes. */
+  const pageTitle = () => findRole(/** @type {any} */ (node).parentNode, "settings-page-title");
+  /** The page says the vault is locked, and shows nothing else. */
+  const lockedNow = () => {
+    wipe();
+    status.textContent = t("settings.sharing.locked");
+    summary.textContent = t("settings.sharing.summary_locked");
+  };
+  /** A refusal that says the vault locked meanwhile wipes the page; any other is said. @param {string} reason @param {string} text */
+  const refused = (reason, text) => {
+    if (reason === "vault_locked") lockedNow();
+    else fail(text);
+  };
+
+  // ------------------------------------------------------------------------------------------ comparing
+
+  /**
+   * Opens the comparison in `slot` for what `open` answers (a look-up of an e-mail, or "Confirm" on a waiting person); on a match
+   * the person is confirmed and the page read again.
+   * @param {() => Promise<any>} open @param {HTMLElement} slot @param {any} opener @param {string} email what the user named
+   */
+  async function compareIn(open, slot, opener, email) {
+    if (actions === null) return;
+    say(t("sharing.dialog.looking"));
+    fail("");
+    const found = await open();
+    say("");
+    if (wiped) return;
+    if (!found.ok) {
+      const why = t(errorKey(found.reason), { email });
+      refused(found.reason, found.reason === "contact_key_older" ? `${why} ${t("sharing.contacts.restored_hint", { email })}` : why);
+      return;
+    }
+    const close = () => {
+      comparing = false;
+      mount(slot);
+      opener?.focus?.();
+    };
+    const step = compareStep({
+      t, email: found.email, theirs: found.sharing_code, own: ownCode, changed: found.state === "changed",
+      onMatch: async () => {
+        step.busy(true);
+        const reply = await actions.confirm(found.candidate_id, "match");
+        step.busy(false);
+        if (wiped) return;
+        if (!reply.ok) {
+          refused(reply.reason, t(errorKey(reply.reason, { confirm: true }), { email: found.email }));
+          return;
+        }
+        comparing = false;
+        mount(slot);
+        say(t("sharing.compare.confirmed", { email: found.email }));
+        await refresh();
+        pageTitle()?.focus?.();
+      },
+      onNoMatch: async () => {
+        await actions.confirm(found.candidate_id, "no_match");
+        close();
+        say(t("sharing.compare.not_confirmed"));
+      },
+    });
+    const cancel = el("button", { type: "button", class: "ff-button ff-plain", "data-role": "compare-cancel" }, t("sharing.dialog.cancel"));
+    cancel.addEventListener("click", close);
+    comparing = true;
+    const already = found.state === "verified" && found.here === true ? el("p", { class: "ff-hint", "data-role": "compare-verified" }, t("sharing.add.verified_already", { email: found.email })) : null;
+    mount(slot, ...(already === null ? [] : [already]), step.root, cancel);
+    step.focus();
+  }
+
+  // ------------------------------------------------------------------------------------------ drawing
+
+  /** @param {string | null} code @param {string} ownState */
+  function drawOwn(code, ownState) {
+    const groups = codeGroups(code);
+    ownCode = groups === null ? null : /** @type {string} */ (code);
+    if (groups !== null) mount(own, codeView({ t, code, label: t("settings.sharing.own"), role: "sharing-own-code" }), note(t("settings.sharing.own_hint"), "sharing-own-hint"));
+    else mount(own, el("p", { class: "ff-hint", "data-role": "sharing-own-state", "data-state": ownState }, t(`settings.sharing.own_state.${ownState}`)));
+  }
+
+  /**
+   * The contacts: with references (the overview) they get "Compare codes again" and "Remove"; from the codes alone (a moment
+   * without the overview) they are shown without actions.
+   * @param {Array<{ email: string, code: string, state: string, contactId?: string }>} list
+   */
+  function drawContacts(list) {
+    if (list.length === 0) {
+      mount(contacts, note(t("settings.sharing.no_contacts"), "sharing-no-contacts"));
+      return;
+    }
+    mount(contacts, el("ul", { class: "ff-sharing-list" }, ...list.map((c) => {
+      const slot = el("div", { "data-role": "contact-compare" });
+      /** @type {HTMLElement[]} */
+      const buttons = [];
+      if (actions !== null && typeof c.contactId === "string") {
+        const again = el("button", { type: "button", class: "ff-button ff-small", "aria-label": t("sharing.contacts.compare_label", { email: c.email }), "data-role": "contact-compare-again" }, t("sharing.contacts.compare_again"));
+        again.addEventListener("click", () => void compareIn(() => actions.lookup(c.email), slot, again, c.email));
+        const remove = el("button", { type: "button", class: "ff-button ff-small", "aria-label": t("sharing.contacts.remove_label", { email: c.email }), "data-role": "contact-remove" }, t("sharing.contacts.remove_action"));
+        const contactId = c.contactId;
+        remove.addEventListener("click", () => void removeContact(c.email, contactId, remove));
+        buttons.push(again, remove);
+      }
+      return el(
+        "li",
+        { class: "ff-sharing-contact", "data-role": "sharing-contact", "data-state": c.state },
+        el("span", { class: "ff-sharing-email", dir: "ltr", "data-role": "sharing-contact-email" }, c.email),
+        codeView({ t, code: c.code, label: t("sharing.contacts.code_label", { email: c.email }), role: "sharing-contact-code" }),
+        el("span", { class: `ff-sharing-state ff-sharing-state-${c.state}`, "data-role": "sharing-contact-state" }, t(`settings.sharing.state.${c.state}`)),
+        c.state === "refused"
+          ? el("p", { class: "ff-sharing-warn", "data-role": "contact-refused" }, `${t("sharing.contacts.refused", { email: c.email })} ${t("sharing.contacts.restored_hint", { email: c.email })}`)
+          : null,
+        c.state === "changed" ? el("p", { class: "ff-sharing-warn", "data-role": "contact-changed" }, t("sharing.contacts.changed", { email: c.email })) : null,
+        buttons.length === 0 ? null : el("div", { class: "ff-sharing-actions" }, ...buttons),
+        slot,
+      );
+    })));
+  }
+
+  /** "Remove" on a contact, asked first. @param {string} email @param {string} contactId @param {HTMLElement} button */
+  async function removeContact(email, contactId, button) {
+    if (actions === null) return;
+    const yes = await askFirst({
+      t, host, opener: button, fallback: pageTitle, title: t("sharing.contacts.remove_title", { email }),
+      body: [t("sharing.contacts.remove_body"), t("sharing.contacts.remove_restored", { email })], yes: t("sharing.contacts.remove_confirm"),
+    });
+    if (!yes || wiped) return;
+    fail("");
+    const reply = await actions.removeContact(contactId);
+    if (wiped) return;
+    if (!reply.ok) {
+      refused(reply.reason, t(errorKey(reply.reason), { email }));
+      return;
+    }
+    say(t("sharing.contacts.removed", { email }));
+    await refresh();
+    pageTitle()?.focus?.();
+  }
+
+  function drawAdd() {
+    if (actions === null) return;
+    const input = /** @type {HTMLInputElement} */ (el("input", {
+      id: "ff-sharing-add-email", class: "ff-input", type: "email", autocomplete: "off", dir: "ltr", maxlength: 254, "aria-describedby": "ff-sharing-add-help", "data-role": "add-email",
+    }));
+    const lookup = el("button", { type: "submit", class: "ff-button", "data-role": "add-lookup" }, t("sharing.add.lookup"));
+    const slot = el("div", { "data-role": "add-compare" });
+    const form = el(
+      "form",
+      { class: "ff-sharing-form", "data-role": "add-form" },
+      el("label", { for: "ff-sharing-add-email", class: "ff-label" }, t("sharing.add.email")),
+      el("div", { class: "ff-sharing-add-row" }, input, lookup),
+      el("p", { class: "ff-hint", id: "ff-sharing-add-help" }, t("sharing.add.help")),
+    );
+    form.addEventListener("submit", (/** @type {any} */ event) => {
+      event?.preventDefault?.();
+      const email = input.value.trim();
+      if (!looksLikeEmail(email)) {
+        fail(t("sharing.error.invalid_email"));
+        return;
+      }
+      void compareIn(() => actions.lookup(email), slot, input, email).then(() => {
+        input.value = "";
+      });
+    });
+    mount(add, form, slot);
+  }
+
+  /** @param {any} reply */
+  function drawWaiting(reply) {
+    if (actions === null) return;
+    if (!reply.ok) {
+      mount(waiting, el("p", { class: "ff-hint", "data-role": "waiting-state" }, t(errorKey(reply.reason))));
+      return;
+    }
+    const senders = reply.senders ?? [];
+    if (senders.length === 0) {
+      mount(waiting, el("p", { class: "ff-hint", "data-role": "waiting-empty" }, t("sharing.waiting.empty")));
+      return;
+    }
+    mount(waiting, el("ul", { class: "ff-sharing-list" }, ...senders.map((/** @type {any} */ s) => {
+      const slot = el("div", { "data-role": "waiting-compare" });
+      const confirm = el("button", { type: "button", class: "ff-button ff-small ff-primary", "aria-label": t("sharing.waiting.confirm_label", { email: s.email }), "data-role": "waiting-confirm" }, t("sharing.waiting.confirm"));
+      confirm.addEventListener("click", () => void compareIn(() => actions.compare(s.sender_ref), slot, confirm, s.email));
+      const text = s.state === "changed"
+        ? t("sharing.waiting.key_changed", { email: s.email })
+        : t(s.items === 1 ? "sharing.waiting.unverified_one" : "sharing.waiting.unverified_many", { email: s.email, count: s.items });
+      return el("li", { class: "ff-sharing-row", "data-role": "waiting-share", "data-state": s.state }, el("p", null, text), el("div", { class: "ff-sharing-actions" }, confirm), slot);
+    })));
+  }
+
+  /** @param {string[]} names */
+  function drawHeld(names) {
+    held.hidden = names.length === 0;
+    mount(held, ...(names.length === 0 ? [] : [
+      heading("sharing.held.heading"),
+      el("p", { class: "ff-hint", role: "status", "data-role": "held-body" }, t("sharing.held.body")),
+      el("ul", { class: "ff-sharing-list", "data-role": "held-list" }, ...names.map((name) => el("li", { class: "ff-sharing-row", "data-role": "held-choice" }, name === "" ? t("sharing.held.unnamed") : name))),
+    ]));
+  }
+
+  /** @param {Array<{ ended_ref: string, item_name: string, email: string }>} ended */
+  function drawNotes(ended) {
+    mount(notes, ...ended.map((e) => {
+      const name = e.item_name === "" ? t("sharing.out.unnamed_item") : e.item_name;
+      const dismiss = el("button", { type: "button", class: "ff-button ff-small", "aria-label": t("sharing.health.ended_dismiss_label", { name, email: e.email }), "data-role": "ended-dismiss" }, t("sharing.health.dismiss"));
+      dismiss.addEventListener("click", async () => {
+        if (actions === null) return;
+        const reply = await actions.dismiss(e.ended_ref);
+        if (!reply.ok && reply.reason === "vault_locked") {
+          lockedNow();
+          return;
+        }
+        await refresh();
+        // The focus goes to the next note's Dismiss, or to the page's heading.
+        (findRole(notes, "ended-dismiss") ?? pageTitle())?.focus?.();
+      });
+      return el(
+        "div",
+        { class: "ff-sharing-note", role: "status", "data-role": "sharing-note", "data-note": "ended" },
+        el("p", null, t("sharing.health.ended", { name, email: e.email })),
+        el("div", { class: "ff-sharing-actions" }, dismiss),
+      );
+    }));
+  }
+
+  /** @param {any} reply */
+  function drawOutgoing(reply) {
+    if (actions === null) return;
+    if (!reply.ok) {
+      mount(outgoing, el("p", { class: "ff-hint", "data-role": "outgoing-state" }, t(reply.reason === "offline" ? "sharing.out.offline" : "sharing.out.unreadable")));
+      return;
+    }
+    const shares = reply.shares ?? [];
+    if (shares.length === 0) {
+      mount(outgoing, el("p", { class: "ff-hint", "data-role": "outgoing-empty" }, t("sharing.out.empty")));
+      return;
+    }
+    mount(outgoing, el("ul", { class: "ff-sharing-list", "data-role": "outgoing-list" }, ...shares.map((/** @type {any} */ s) => {
+      const name = s.item_name === "" ? t("sharing.out.unnamed_item") : s.item_name;
+      const stop = el("button", { type: "button", class: "ff-button ff-small", "aria-label": t("sharing.out.stop_label", { name, email: s.email }), "data-role": "outgoing-stop" }, t("sharing.out.stop"));
+      stop.addEventListener("click", () => void stopOne(s, name, stop));
+      /** @type {HTMLElement | null} */
+      let resume = null;
+      if (s.paused) {
+        const button = el("button", { type: "button", class: "ff-button ff-small ff-primary", "aria-label": t("sharing.out.resume_label", { name, email: s.email }), "data-role": "outgoing-resume" }, t("sharing.out.resume"));
+        button.addEventListener("click", () => void resumeOne(s, name));
+        resume = button;
+      }
+      const warn = s.state === "changed" || s.state === "refused";
+      return el(
+        "li",
+        { class: "ff-sharing-row", "data-role": "outgoing-share", "data-state": s.state, "data-paused": s.paused ? "true" : "false" },
+        el("span", { class: "ff-sharing-item" }, name),
+        el("span", { class: "ff-sharing-email", dir: "ltr" }, s.email),
+        s.paused ? el("span", { class: "ff-sharing-mark", "data-role": "outgoing-paused" }, t("sharing.out.paused")) : null,
+        warn && STATE_MARKS.includes(s.state)
+          ? el("p", { class: "ff-sharing-warn", "data-role": "outgoing-warning" }, t(s.state === "changed" ? "sharing.out.key_changed" : "sharing.out.key_refused", { email: s.email }))
+          : null,
+        el("div", { class: "ff-sharing-actions" }, resume, stop),
+      );
+    })));
+  }
+
+  /** @param {any} share @param {string} name @param {HTMLElement} button */
+  async function stopOne(share, name, button) {
+    if (actions === null) return;
+    fail("");
+    const outcome = await stopShare({
+      t, host, flow: actions, shareRefs: [share.share_ref], name, opener: button, fallback: pageTitle, changePassword, openWebVault,
+      onStopped: () => void refresh(),
+    });
+    if (!outcome.ok) refused(outcome.reason, t(errorKey(outcome.reason), { email: share.email }));
+  }
+
+  /** @param {any} share @param {string} name */
+  async function resumeOne(share, name) {
+    if (actions === null) return;
+    fail("");
+    say(t("sharing.out.resuming"));
+    const reply = await actions.resume(share.share_ref);
+    say("");
+    if (wiped) return;
+    if (!reply.ok) {
+      refused(reply.reason, t(errorKey(reply.reason), { email: share.email }));
+      return;
+    }
+    say(t("sharing.out.resumed", { name, email: share.email }));
+    await refresh();
+    pageTitle()?.focus?.();
+  }
+
+  function drawRotate() {
+    if (actions === null) return;
+    /** @type {HTMLElement | null} */
+    let open = null;
+    if (typeof openWebVault === "function") {
+      open = el("button", { type: "button", class: "ff-button", "data-role": "rotate-web-vault" }, t("sharing.rotate.open"));
+      open.addEventListener("click", () => openWebVault());
+    }
+    mount(rotate, el("p", { class: "ff-hint", "data-role": "rotate-body" }, t("sharing.rotate.body")), ...(open === null ? [] : [el("div", { class: "ff-sharing-actions" }, open)]));
+  }
+
+  // ------------------------------------------------------------------------------------------ reading
+
+  /** Reads everything the page shows and draws it. A read the page makes by itself does not move the lock's deadline. @param {{ automatic?: boolean }} [o] */
+  async function refresh({ automatic = false } = {}) {
+    const mine = (reads += 1);
+    const [codes, overview, wait, out] = await Promise.all([
+      // `sharing_codes` has no `automatic`: a read the page makes by itself leaves it out.
+      automatic ? null : flow.sharing.load(),
+      actions === null ? null : actions.overview({ automatic }),
+      actions === null ? null : actions.waiting({ automatic }),
+      actions === null ? null : actions.outgoing({ automatic }),
+    ]);
+    if (mine !== reads) return;
+    if ((codes !== null && !codes.ok && codes.reason === "vault_locked") || (overview !== null && !overview.ok && overview.reason === "vault_locked")) {
+      lockedNow();
+      return;
+    }
+    if (codes !== null && !codes.ok) {
+      status.textContent = t("settings.sharing.error");
+      summary.textContent = "";
       mount(own);
       mount(contacts);
       return;
     }
+    if (automatic && wiped) return;
+    wiped = false;
     status.textContent = "";
-    const groups = codeGroups(read.own);
-    if (groups !== null) {
-      mount(own, codeView(groups, "sharing-own-code"), note(t("settings.sharing.own_hint"), "sharing-own-hint"));
-    } else {
-      mount(own, el("p", { class: "ff-hint", "data-role": "sharing-own-state", "data-state": read.ownState }, t(`settings.sharing.own_state.${read.ownState}`)));
+    if (codes !== null && codes.ok) drawOwn(codes.own, codes.ownState);
+    if (!comparing) {
+      if (overview !== null && overview.ok) {
+        drawContacts((overview.contacts ?? []).map((/** @type {any} */ c) => ({ email: c.email, code: c.sharing_code, state: c.state, contactId: c.contact_id })));
+      } else if (codes !== null && codes.ok) {
+        drawContacts(codes.contacts);
+      }
+      if (wait !== null) drawWaiting(wait);
+      if (add.childNodes.length === 0) drawAdd();
     }
-    if (read.contacts.length === 0) {
-      mount(contacts, note(t("settings.sharing.no_contacts"), "sharing-no-contacts"));
-    } else {
-      mount(
-        contacts,
-        el(
-          "ul",
-          { class: "ff-sharing-list" },
-          ...read.contacts.map((c) =>
-            el(
-              "li",
-              { class: "ff-sharing-contact", "data-role": "sharing-contact", "data-state": c.state },
-              el("span", { class: "ff-sharing-email", dir: "ltr", "data-role": "sharing-contact-email" }, c.email),
-              codeView(/** @type {string[]} */ (codeGroups(c.code)), "sharing-contact-code"),
-              el("span", { class: `ff-sharing-state ff-sharing-state-${c.state}`, "data-role": "sharing-contact-state" }, t(`settings.sharing.state.${c.state}`)),
-            ),
-          ),
-        ),
-      );
+    if (overview !== null && overview.ok) {
+      drawNotes(overview.ended ?? []);
+      drawHeld(overview.held ?? []);
     }
-    summary.textContent = t("settings.sharing.summary", { count: read.contacts.length });
+    if (out !== null) drawOutgoing(out);
+    if (rotate.childNodes.length === 0) drawRotate();
+    const count = overview !== null && overview.ok ? (overview.contacts ?? []).length : codes !== null && codes.ok ? codes.contacts.length : null;
+    if (count !== null) summary.textContent = t("settings.sharing.summary", { count });
+    if (poll && poller === null) poller = timers.setInterval(() => void refresh({ automatic: true }).catch(() => {}), POLL_MS);
   }
 
-  const refresh = async () => render(await flow.sharing.load());
+  /** The lock: every e-mail, code, name and reference on the page goes, and every dialog closes. */
+  function wipe() {
+    wiped = true;
+    comparing = false;
+    reads += 1;
+    if (poller !== null) timers.clearInterval(/** @type {any} */ (poller));
+    poller = null;
+    ownCode = null;
+    closeDialogsIn(host);
+    for (const part of [notes, own, contacts, add, waiting, held, outgoing, rotate, host, message]) mount(part);
+    fail("");
+    held.hidden = true;
+    status.textContent = "";
+  }
+
   return {
     pages: [{ id: "sharing", title: t("settings.sharing.title"), icon: "share", attrs: {}, node, summary }],
-    refresh,
+    refresh: () => refresh(),
+    wipe,
   };
 }
