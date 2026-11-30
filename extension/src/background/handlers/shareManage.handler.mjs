@@ -17,7 +17,7 @@ import { isTopLevelExtensionPage } from "../../shared/origin.mjs";
 
 /** The types of this handler. */
 export const SHARE_TYPES = Object.freeze([
-  "sharing_lookup", "sharing_waiting", "sharing_confirm", "share_open", "share_create", "share_outgoing", "share_stop_preview", "share_stop",
+  "sharing_lookup", "sharing_waiting", "sharing_compare", "sharing_confirm", "share_open", "share_create", "share_outgoing", "share_stop_preview", "share_stop",
   "share_resume",
 ]);
 
@@ -25,6 +25,7 @@ export const SHARE_TYPES = Object.freeze([
 const REQUEST_KEYS = Object.freeze({
   sharing_lookup: Object.freeze(["email"]),
   sharing_waiting: Object.freeze([]),
+  sharing_compare: Object.freeze(["sender_ref"]),
   sharing_confirm: Object.freeze(["candidate_id", "verdict"]),
   share_open: Object.freeze(["ref"]),
   share_create: Object.freeze(["dialog_id", "contact_id"]),

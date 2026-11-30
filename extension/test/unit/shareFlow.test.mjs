@@ -118,10 +118,14 @@ test("confirming_a_waiting_sender_opens_their_shares_at_once", async () => {
   w.server.inbox = w.state.waiting.map((x) => ({ share_id: x.shareId, sharer_id: OLA, sharer_email: "ola@example.test", sharer_keys: keysOf(OLA, 1) }));
   const waiting = await w.call("sharing_waiting", {});
   assert.equal(waiting.ok, true);
-  assert.deepEqual(waiting.senders.map((/** @type {any} */ s) => [s.email, s.sharing_code, s.state, s.items]), [["ola@example.test", codeOf(OLA, keysOf(OLA, 1)), "unknown", 2]]);
-  // The code is of the keys the shares are signed with (the inbox's), made in this core.
+  assert.deepEqual(waiting.senders.map((/** @type {any} */ s) => [s.email, s.state, s.items]), [["ola@example.test", "unknown", 2]]);
+  assert.equal(w.core.calls.length, 0, "listing who waits makes no candidate");
+  // "Confirm": the comparison opens, with the code of the keys the shares are signed with (the inbox's), made in this core.
+  const compare = await w.call("sharing_compare", { sender_ref: waiting.senders[0].sender_ref });
+  assert.equal(compare.ok, true, JSON.stringify(compare));
+  assert.deepEqual([compare.email, compare.sharing_code, compare.state], ["ola@example.test", codeOf(OLA, keysOf(OLA, 1)), "unknown"]);
   assert.deepEqual(w.core.calls.at(-1), ["contact_candidate", OLA]);
-  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: waiting.senders[0].candidate_id, verdict: "match" }), { ok: true, added: true });
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: compare.candidate_id, verdict: "match" }), { ok: true, added: true });
   assert.deepEqual(w.confirmed[0].pending.keys, keysOf(OLA, 1));
   assert.equal(w.state.refreshes, 1, "the feed reads the inbox again: the waiting shares open");
   // Nothing waits: no inbox read, no candidate.
@@ -284,7 +288,7 @@ test("share_stop_and_resume_are_online_only", async () => {
   const paused = (await w.call("share_outgoing", {})).shares.find((/** @type {any} */ s) => s.paused);
   w.state.online = false;
   const sent = w.server.log.length;
-  for (const [type, body] of [["share_stop", { stop_id: preview.stop_id }], ["share_resume", { share_ref: paused.share_ref }], ["share_outgoing", {}], ["share_open", { ref: "h1" }], ["sharing_waiting", {}]]) {
+  for (const [type, body] of [["share_stop", { stop_id: preview.stop_id }], ["share_resume", { share_ref: paused.share_ref }], ["share_outgoing", {}], ["share_open", { ref: "h1" }], ["sharing_waiting", {}], ["sharing_compare", { sender_ref: "00".repeat(16) }]]) {
     assert.deepEqual(await w.call(/** @type {string} */ (type), body), { ok: false, reason: "offline" }, String(type));
   }
   assert.equal(w.server.log.length, sent, "nothing is sent");
@@ -362,7 +366,11 @@ test("the_core_s_candidate_limit_drops_the_references_with_it", async () => {
   // to a candidate of other keys.
   const w = await shareWorld();
   const first = await w.call("sharing_lookup", { email: "per@example.test" });
-  for (let n = 0; n < 15; n += 1) await w.call("sharing_lookup", { email: "kari@example.test" });
+  // 15 more comparisons of other keys (Kari's keys as the server shows them, changed each time).
+  for (let n = 0; n < 15; n += 1) {
+    w.server.accounts.get("kari@example.test").keys = keysOf(KARI, 1, `other-${n}`);
+    await w.call("sharing_lookup", { email: "kari@example.test" });
+  }
   const last = await w.call("sharing_lookup", { email: "ola@example.test" });
   assert.deepEqual(await w.call("sharing_confirm", { candidate_id: first.candidate_id, verdict: "match" }), { ok: false, reason: "candidate_gone" });
   assert.deepEqual(await w.call("sharing_confirm", { candidate_id: last.candidate_id, verdict: "match" }), { ok: true, added: true });
@@ -381,7 +389,8 @@ test("sharing_replies_carry_no_key_material_and_no_stored_secret", async () => {
   w.state.waiting = [{ shareId: "e1".repeat(16), sharerId: OLA, sharerEmail: "ola@example.test", state: "key_changed", code: "share_key_changed" }];
   w.server.inbox = [{ share_id: "e1".repeat(16), sharer_id: OLA, sharer_email: "ola@example.test", sharer_keys: keysOf(OLA, 1), ik_seal: "SEAL", grant_sig: "SIG" }];
   const found = await keep("sharing_lookup", { email: "per@example.test" });
-  await keep("sharing_waiting", {});
+  const waiting = await keep("sharing_waiting", {});
+  await keep("sharing_compare", { sender_ref: waiting.senders[0].sender_ref });
   await keep("sharing_confirm", { candidate_id: found.candidate_id, verdict: "match" });
   const open = await keep("share_open", { ref: "h1" });
   for (const c of open.contacts) await keep("share_create", { dialog_id: open.dialog_id, contact_id: c.contact_id });
@@ -402,5 +411,115 @@ test("sharing_replies_carry_no_key_material_and_no_stored_secret", async () => {
   for (const canary of canaries) assert.equal(text.includes(canary), false, `a reply carries ${canary}`);
   // Positive control: the check finds a canary where one is planted.
   assert.ok(JSON.stringify([...replies, { leaked: keysOf(PER, 1).sign_public }]).includes(keysOf(PER, 1).sign_public));
-  assert.ok(replies.length >= 9 && replies.every((r) => r.ok === true), JSON.stringify(replies.map((r) => r.reason)));
+  assert.ok(replies.length >= 10 && replies.every((r) => r.ok === true), JSON.stringify(replies.map((r) => r.reason)));
+});
+
+// ------------------------------------------------------------------------------------------------ fix round 1: references
+
+const LEA = "a4".repeat(16);
+
+/** Ola and Lea share items the user has not confirmed: the feed lists them as waiting, the inbox has their keys. @param {any} w */
+function twoWaiting(w) {
+  w.state.waiting = [
+    { shareId: "e1".repeat(16), sharerId: OLA, sharerEmail: "ola@example.test", state: "unverified", code: "share_unverified" },
+    { shareId: "e2".repeat(16), sharerId: LEA, sharerEmail: "lea@example.test", state: "key_changed", code: "share_key_changed" },
+  ];
+  w.server.inbox = [
+    { share_id: "e1".repeat(16), sharer_id: OLA, sharer_email: "ola@example.test", sharer_keys: keysOf(OLA, 1) },
+    { share_id: "e2".repeat(16), sharer_id: LEA, sharer_email: "lea@example.test", sharer_keys: keysOf(LEA, 1) },
+  ];
+}
+
+const candidatesMade = (/** @type {any} */ w) => w.core.calls.filter((/** @type {any} */ c) => c[0] === "contact_candidate").length;
+
+test("repeated_waiting_and_outgoing_reads_make_no_candidate_and_reuse_their_references", async () => {
+  const w = await shareWorld();
+  twoWaiting(w);
+  await sharedWithTwo(w);
+  const before = candidatesMade(w);
+  const first = await w.call("sharing_waiting", { automatic: true });
+  const firstOut = await w.call("share_outgoing", { automatic: true });
+  for (let n = 0; n < 30; n += 1) {
+    await w.call("sharing_waiting", { automatic: true });
+    await w.call("share_outgoing", { automatic: true });
+  }
+  assert.equal(candidatesMade(w), before, "reads the page makes by itself make no candidate of the core");
+  const again = await w.call("sharing_waiting", { automatic: true });
+  const againOut = await w.call("share_outgoing", { automatic: true });
+  assert.deepEqual(again.senders.map((/** @type {any} */ s) => s.sender_ref), first.senders.map((/** @type {any} */ s) => s.sender_ref), "the same reference for the same person");
+  assert.deepEqual(againOut.shares.map((/** @type {any} */ s) => s.share_ref), firstOut.shares.map((/** @type {any} */ s) => s.share_ref), "the same reference for the same share");
+  // A repeated look-up of the same keys reuses its candidate (no new one in the core).
+  const a = await w.call("sharing_lookup", { email: "ola@example.test" });
+  const made = candidatesMade(w);
+  const b = await w.call("sharing_lookup", { email: "ola@example.test" });
+  assert.equal(b.candidate_id, a.candidate_id);
+  assert.equal(candidatesMade(w), made);
+});
+
+test("an_open_comparison_survives_refreshes_and_stops_and_still_confirms", async () => {
+  const w = await shareWorld();
+  twoWaiting(w);
+  await sharedWithTwo(w);
+  // The user opens a comparison of Ola's code, and the page keeps refreshing its lists meanwhile.
+  const waiting = await w.call("sharing_waiting", {});
+  const ola = waiting.senders.find((/** @type {any} */ s) => s.email === "ola@example.test");
+  const compare = await w.call("sharing_compare", { sender_ref: ola.sender_ref });
+  const dialog = await w.call("share_open", { ref: "h1" });
+  for (let n = 0; n < 20; n += 1) {
+    await w.call("sharing_waiting", { automatic: true });
+    const out = await w.call("share_outgoing", { automatic: true });
+    // Stop previews of every share (the user looks, and says no): never a candidate either.
+    for (const share of out.shares) assert.equal((await w.call("share_stop_preview", { share_refs: [share.share_ref] })).ok, true);
+  }
+  // The comparison and the dialog are still good.
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: compare.candidate_id, verdict: "match" }), { ok: true, added: true });
+  assert.deepEqual(w.confirmed.at(-1).pending.keys, keysOf(OLA, 1));
+  const olaContact = (await w.call("share_open", { ref: "h1" })).contacts.find((/** @type {any} */ c) => c.email === "ola@example.test");
+  assert.equal((await w.call("share_create", { dialog_id: dialog.dialog_id, contact_id: olaContact.contact_id })).ok, true, "the dialog opened before the refreshes still shares");
+});
+
+test("a_reply_of_more_than_512_shares_carries_live_references", async () => {
+  const w = await shareWorld();
+  // 600 shares, of 600 items (at most 10 people an item), to 600 people.
+  for (let n = 0; n < 600; n += 1) {
+    const hexN = n.toString(16).padStart(4, "0");
+    const item = `${"7".repeat(28)}${hexN}`;
+    const person = `${"8".repeat(28)}${hexN}`;
+    w.server.accounts.set(`p${n}@example.test`, { id: person, keys: keysOf(person, 1) });
+    w.server.shares.push({ share_id: `${"9".repeat(28)}${hexN}`, item_id: item, recipient_id: person, recipient_email: `p${n}@example.test`, key_generation: 1, paused: false, created_at: 1 });
+  }
+  const dialog = await w.call("share_open", { ref: "h1" });
+  const out = await w.call("share_outgoing", {});
+  assert.equal(out.shares.length, 600);
+  assert.equal(new Set(out.shares.map((/** @type {any} */ s) => s.share_ref)).size, 600);
+  // Every reference of the reply is alive: the first and the last name their share.
+  for (const share of [out.shares[0], out.shares[299], out.shares[599]]) {
+    const preview = await w.call("share_stop_preview", { share_refs: [share.share_ref] });
+    assert.equal(preview.ok, true, JSON.stringify(preview));
+    assert.deepEqual(preview.stopping, [share.email]);
+  }
+  // Reading it again gives the same references, and evicts no other kind: the dialog opened before still holds.
+  const again = await w.call("share_outgoing", { automatic: true });
+  assert.deepEqual(again.shares.map((/** @type {any} */ s) => s.share_ref), out.shares.map((/** @type {any} */ s) => s.share_ref));
+  const kari = dialog.contacts.find((/** @type {any} */ c) => c.email === "kari@example.test");
+  assert.equal((await w.call("share_create", { dialog_id: dialog.dialog_id, contact_id: kari.contact_id })).ok, true);
+});
+
+test("writes_wait_while_the_keys_come_from_the_device_s_copy", async () => {
+  const w = await shareWorld();
+  const [toKari] = await sharedWithTwo(w);
+  const out = await w.call("share_outgoing", {});
+  const preview = await w.call("share_stop_preview", { share_refs: [out.shares.find((/** @type {any} */ s) => s.email === "kari@example.test").share_ref] });
+  const open = await w.call("share_open", { ref: "h1" });
+  // The keys were opened from this device's copy and not yet confirmed by the server: nothing is sealed, signed or re-keyed.
+  w.state.keys = { code: OWN_CODE, offline: true, error: null };
+  const sent = w.server.log.length;
+  assert.deepEqual(await w.call("share_stop", { stop_id: preview.stop_id }), { ok: false, reason: "keys_provisional" });
+  assert.deepEqual(await w.call("share_create", { dialog_id: open.dialog_id, contact_id: "00".repeat(16) }), { ok: false, reason: "dialog_gone" });
+  w.server.shares[0].paused = true;
+  assert.deepEqual(await w.call("share_resume", { share_ref: out.shares[0].share_ref }), { ok: false, reason: "keys_provisional" });
+  assert.equal(w.server.log.length, sent, "no request");
+  assert.ok(w.server.shares.some((/** @type {any} */ s) => s.share_id === toKari));
+  // Reads still answer.
+  assert.equal((await w.call("share_outgoing", {})).ok, true);
 });

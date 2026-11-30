@@ -82,7 +82,7 @@ test("the_extensions_engine_is_made_with_the_real_seam", async () => {
   assert.deepEqual(core.calls, [["encrypt_item", SHARED, 1, 13]]);
 });
 
-test("keep_mine_and_undo_wait_for_the_sharing_keys_and_are_made_once_they_open", async () => {
+test("a_held_keep_mine_is_made_once_the_sharing_keys_open", async () => {
   const { sync, engine, seam, gate, reads, feeds, core } = await seamWorld({ keys: false });
   // Without the keys the seam refuses, and nothing is sealed.
   await assert.rejects(seam.seal(SHARED, 3, 1), (/** @type {any} */ e) => e.code === "sharing_keys");
@@ -179,4 +179,18 @@ test("the_extension_makes_its_user_keys_with_its_device_token", async () => {
   const { load } = await pkg();
   const api = await load("shared/api.mjs");
   assert.deepEqual(api.DEVICE_SIGNED, { method: "PUT", path: "/api/sharing/keys/self" });
+});
+
+test("both_clients_run_one_sharer_side_module", async () => {
+  // The seam of kept versions, the sharer's upkeep and the reading of newer keys live once (`flows/sharerSide.mjs`, shared with
+  // the web vault): neither client keeps a copy of its own, where a fix to one could miss the other.
+  const { dir } = await pkg();
+  const strip = (/** @type {string} */ text) => text.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:])\/\/[^\n]*/g, "$1");
+  const ext = strip(await readFile(join(dir, "background", "sync.mjs"), "utf8"));
+  const web = strip(await readFile(new URL("../../../web/src/services/sync.service.mjs", import.meta.url), "utf8"));
+  for (const [name, text] of [["extension", ext], ["web vault", web]]) {
+    assert.match(text, /from "\.\.\/(?:shared\/)?flows\/sharerSide\.mjs"/, `${name} imports the shared module`);
+    for (const own of [/function\s+freshKeyFor\b/, /function\s+newerKeys\b/, /\bmaintainShares\s*\(/, /\brekey_item\s*\(/]) assert.doesNotMatch(text, own, `${name}: ${own}`);
+  }
+  assert.ok(JSON.parse(await readFile(new URL("../../shared.json", import.meta.url), "utf8")).includes("flows/sharerSide.mjs"));
 });

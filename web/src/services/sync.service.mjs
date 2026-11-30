@@ -25,20 +25,19 @@
 // standby, another account's session). `items()` lists the own items and the shared ones together (`mergedItems`);
 // `sharing()` gives the flows of sharing what they take: the bound API client, the crypto client, the store, the
 // account, a guard over the engine (never the engine) and the device's sharing record. After each change of the vault
-// the sharer's side is kept up (`maintainShares`: sign a newer row, or re-key).
+// the sharer's side is kept up (`flows/sharerSide.mjs`, the extension's too: sign a newer row, or re-key).
 //
 // The engine's requests are bound to the account it runs for (`flows/sessionBound.mjs`): when the session of the
 // browser profile turns out to be another account's (another tab signed in as it), the engine is stopped at once,
 // with its outbox kept, and `onSessionOther` tells the page, which locks the tab.
 import { sessionBoundApi } from "../flows/sessionBound.mjs";
 import { deviceNameFor } from "../sync/deviceName.mjs";
-import { hex16 } from "../b64.mjs";
 import { serverKey } from "../store/idb.mjs";
 import { createSyncEngine, SyncError } from "../sync/engine.mjs";
 import { memoryStore, unavailableMemory } from "../sync/memory.mjs";
 import { createOwner, ownerName } from "../sync/owner.mjs";
 import { ensureUserKeys, rotateUserKeys } from "../flows/userKeys.mjs";
-import { afterRestoreDone, afterRestoreItems, maintainShares } from "../flows/share.mjs";
+import { createSharerSide, freshKeySeam } from "../flows/sharerSide.mjs";
 import { createSharedFeed, mergedItems } from "../sync/shared.mjs";
 
 /** How long after a change of the vault the sharer's side is looked at (changes that come together share one look). */
@@ -105,28 +104,18 @@ export default {
     // ---- the feed of shared items, beside the engine
     /**
      * What runs beside the engine for sharing, or null. `keys` is the own code once the user keys are open (or the code of
-     * why they are not); `keysTimer` the next try to open them, `keysWait` how long the one after it waits; `sharedIds` the
-     * items the outgoing list named the last time it was read (null before that); `lastError` the code of the last failure
-     * of the sharer's side.
+     * why they are not); `keysTimer` the next try to open them, `keysWait` how long the one after it waits; `keysRead` whether
+     * the last read of them reached the server; `side` the sharer's side (`flows/sharerSide.mjs`).
      * @type {{
      *   engine: any, feed: ReturnType<typeof createSharedFeed>, env: any,
      *   keys: { code: string | null, error: string | null, offline?: boolean, generation?: number | null }, keysRunning: Promise<void> | null, keysTimer: any, keysWait: number,
-     *   freshFor: number, keysRead: boolean,
-     *   keysRetryAfter: number | null, keysNotBefore: number,
-     *   sharedIds: Set<string> | null, lastError: string | null,
-     *   outgoing: import("../flows/share.mjs").OutgoingShare[] | null, rekeyAll: boolean, again: boolean,
-     *   ended: EndedShare[],
-     *   off: () => void, offFeed: () => void, timer: any, running: Promise<EndedShare[]> | null,
+     *   keysRetryAfter: number | null, keysNotBefore: number, keysRead: boolean,
+     *   side: ReturnType<typeof createSharerSide>,
+     *   off: () => void, offFeed: () => void, timer: any,
      * } | null}
      */
     let sharing = null;
-    /**
-     * A share that a re-key of the sharer's side ended because its recipient could no longer be sealed to (her key changed,
-     * or she is no longer confirmed): the Sharing page names it until the user dismisses it.
-     * @typedef {{ shareId: string, itemId: string, email: string }} EndedShare
-     */
-    /** At most this many ended shares are kept to be named. */
-    const MAX_ENDED = 100;
+    /** @typedef {import("../flows/sharerSide.mjs").EndedShare} EndedShare */
     /** Who is told when the outgoing list, the own keys or the sharer's side changed (the pages of sharing, the pause banner). @type {Set<() => void>} */
     const sharingListeners = new Set();
     const announceSharing = () => {
@@ -169,62 +158,12 @@ export default {
     const codeOfError = (error) => /** @type {any} */ (error)?.code ?? "internal";
 
     /**
-     * The sharer's side after a change: sign a newer row, or re-key (see `flows/share.mjs`). A call while a run is going makes
-     * one more run after it (the running one may have read the outgoing list before the change that asked for it); the promise
-     * of the running one covers that run too. Answers the shares that the runs ended (their recipient could no longer be sealed
-     * to), which are also kept on `one.ended` for the Sharing page.
+     * The sharer's side after a change: sign a newer row, or re-key (`flows/sharerSide.mjs`). Nothing is signed or re-keyed with
+     * keys from the device's copy. Answers the shares the runs ended.
      * @param {NonNullable<typeof sharing>} one
      * @returns {Promise<EndedShare[]>}
      */
-    async function maintain(one) {
-      // Keys opened from the device's copy were never checked with the server: nothing is signed or re-keyed with them.
-      if (sharing !== one || one.keys.code === null || one.keys.offline === true) return [];
-      if (one.running !== null) {
-        one.again = true;
-        return one.running;
-      }
-      one.running = (async () => {
-        /** @type {EndedShare[]} */
-        const endedNow = [];
-        try {
-          do {
-            one.again = false;
-            try {
-              const info = one.feed.recordInfo();
-              const restoreItems = await afterRestoreItems(one.env, info);
-              if (sharing !== one) return endedNow;
-              const rekeyAll = one.rekeyAll;
-              const done = await maintainShares({ ...one.env, own: { list: () => one.engine.list() }, afterRestore: restoreItems, rekeyAll });
-              one.sharedIds = new Set([...done.items, ...info.items.map((i) => hex16.encode(i.item_id))]);
-              // The list was read before the re-keys: a share they ended is gone, and named.
-              const gone = new Set(done.ended);
-              for (const share of done.shares) {
-                if (!gone.has(share.shareId)) continue;
-                endedNow.push({ shareId: share.shareId, itemId: share.itemId, email: share.recipient.email });
-              }
-              one.outgoing = done.shares.filter((share) => !gone.has(share.shareId));
-              if (endedNow.length > 0) {
-                const known = new Set(one.ended.map((e) => e.shareId));
-                one.ended = [...one.ended, ...endedNow.filter((e) => !known.has(e.shareId))].slice(-MAX_ENDED);
-              }
-              // After a rotation every shared item is re-keyed under the new keys; one with a change waiting is done at a later run.
-              if (rekeyAll && done.skipped.length === 0) one.rekeyAll = false;
-              if (restoreItems.length > 0 && !done.skipped.some((id) => restoreItems.includes(id))) await afterRestoreDone(one.env, info.restoreEpoch);
-              one.lastError = null;
-            } catch (error) {
-              // Offline, or the server refused: the next change or round tries again. The code is kept for the Sharing page.
-              one.lastError = codeOfError(error);
-            }
-          } while (one.again && sharing === one);
-          return endedNow;
-        } finally {
-          one.running = null;
-          one.again = false;
-          if (sharing === one) announceSharing();
-        }
-      })();
-      return one.running;
-    }
+    const maintain = (one) => (sharing === one ? one.side.maintain() : Promise.resolve([]));
 
     /** The first wait before the user keys are tried again, and the longest. */
     const KEYS_FIRST_MS = 5_000;
@@ -297,29 +236,6 @@ export default {
     }
 
     /**
-     * A grant sealed to a newer generation of the own keys than the open one: the keys are read again from the server, and the
-     * waiting share opens with them (or, when the server's keys are no newer, is refused as a grant that does not open). The
-     * generation a server claims is taken at most one above the open one, so a made-up generation cannot use up the read for a
-     * real rotation later; a read that fails is tried again at the next grant that asks.
-     * @param {NonNullable<typeof sharing>} one @param {number} generation
-     */
-    function newerKeys(one, generation) {
-      if (sharing !== one || !Number.isSafeInteger(generation) || one.keys.code === null) return;
-      const open = one.keys.generation ?? 0;
-      const wanted = Math.min(generation, open + 1);
-      if (wanted <= open || wanted <= one.freshFor) return;
-      one.freshFor = wanted;
-      void openKeys(one, { fresh: true })
-        .then(() => {
-          if (sharing !== one) return undefined;
-          // Read: the next newer claim asks again only above what the server showed; not read: the next one tries again.
-          one.freshFor = one.keysRead ? (one.keys.generation ?? 0) : 0;
-          return one.keys.code !== null ? one.feed.refresh() : undefined;
-        })
-        .catch(() => {});
-    }
-
-    /**
      * "Replace my sharing keys": new keys at the next generation, then every item the user shares is re-keyed under them
      * (the sharer's side with `rekeyAll`, again at later runs until none was left out). Answers the new own code.
      * @param {NonNullable<typeof sharing>} one
@@ -327,54 +243,23 @@ export default {
      */
     async function rotate(one) {
       if (sharing !== one || one.keys.code === null || one.keys.offline === true) throw new SyncError("sharing_keys");
-      if (one.running !== null) await one.running.catch(() => {});
+      await one.side.running()?.catch(() => {});
       const { code, keyGeneration } = await rotateUserKeys(one.env);
       if (sharing !== one) return { code, ended: [] };
       one.keys = { code, error: null, offline: false, generation: Number.isSafeInteger(keyGeneration) ? keyGeneration : null };
-      one.rekeyAll = true;
+      one.keysRead = true;
+      one.side.setRekeyAll();
       announceSharing();
       const ended = await maintain(one);
       return { code, ended };
     }
 
     /**
-     * The engine's seam to sharing (`FreshKey` in `sync/engine.mjs`): a kept version of an item the user shares, or shared,
-     * is sealed under a fresh item key. Which items: every resurrection (the outgoing list names no deleted item, and a
-     * deletion ends the shares, so a deleted item that was shared from another device is not in it), and otherwise those the
-     * outgoing list or the device's record named. While that list is not known (not read yet in this session, or its last
-     * read failed) every item counts as shared: the keys must be open in any case, and a fresh key costs an item that was
-     * never shared nothing but an entry in the record.
+     * The engine's seam to sharing (`FreshKey` in `sync/engine.mjs`, `freshKeySeam` of `flows/sharerSide.mjs`): the sharer's side
+     * of the feed that runs beside this engine, when there is one.
      * @param {() => any} engineOf the engine this seam belongs to
      */
-    function freshKeyFor(engineOf) {
-      const mine = () => (sharing !== null && sharing.engine === engineOf() ? sharing : null);
-      return {
-        /** @param {string} id @param {{ resurrect?: boolean }} [why] */
-        needed: async (id, why = {}) => {
-          const one = mine();
-          return why.resurrect === true || one === null || one.sharedIds === null || one.lastError !== null || one.sharedIds.has(id);
-        },
-        /** @param {string} id @param {number} rev @param {number} handle */
-        seal: async (id, rev, handle) => {
-          const one = mine();
-          if (one === null || one.keys.code === null || one.keys.offline === true) throw new SyncError("sharing_keys");
-          const itemId = hex16.decode(id);
-          // At revision 1 (an item written again after its tombstone was purged) there is no revision below to re-key from: the
-          // version keeps the key of the queued write, which this seam made fresh when that write brought the item back.
-          if (rev < 2) return client.vault.encrypt_item(itemId, rev, {}, handle, Date.now());
-          // The version at the revision below, under its old key, in memory only: the re-key seals it again at `rev`.
-          const step = await client.vault.encrypt_item(itemId, rev - 1, {}, handle, Date.now());
-          const below = await client.vault.open_item(itemId, rev - 1, step.envelope, step.tag);
-          try {
-            const made = await client.vault.rekey_item(below, [], false);
-            await one.feed.saveRecord();
-            return { envelope: made.item.envelope, tag: made.item.tag };
-          } finally {
-            await Promise.resolve(client.vault.close_item(below)).catch(() => {});
-          }
-        },
-      };
-    }
+    const freshKeyFor = (engineOf) => freshKeySeam(() => (sharing !== null && sharing.engine === engineOf() ? sharing.side : null));
 
     /**
      * Starts the feed of shared items for an engine that has just started, then makes or opens the user keys.
@@ -406,7 +291,7 @@ export default {
         // keys are read again (never a false "does not verify" row after another device rotated them).
         ownGeneration: () => made0.one?.keys.generation ?? null,
         onNewerKeys: (/** @type {number} */ generation) => {
-          if (made0.one !== null) newerKeys(made0.one, generation);
+          if (made0.one !== null && sharing === made0.one) made0.one.side.newerKeys(generation);
         },
       });
       const guard = {
@@ -422,10 +307,19 @@ export default {
       const env = { api: boundApi, client, store, scope: where, guard, record: { save: feed.saveRecord, reload: feed.reloadRecord } };
       /** @type {NonNullable<typeof sharing>} */
       const one = {
-        engine: made, feed, env, keys: { code: null, error: null }, keysRunning: null, keysTimer: null, keysWait: KEYS_FIRST_MS, freshFor: 0, keysRead: false,
+        engine: made, feed, env, keys: { code: null, error: null }, keysRunning: null, keysTimer: null, keysWait: KEYS_FIRST_MS, keysRead: false,
         keysRetryAfter: null, keysNotBefore: 0,
-        sharedIds: null, lastError: null, outgoing: null, rekeyAll: false, again: false, ended: [], off: () => {}, offFeed: () => {}, timer: null, running: null,
+        side: /** @type {any} */ (null), off: () => {}, offFeed: () => {}, timer: null,
       };
+      one.side = createSharerSide({
+        alive: () => sharing === one,
+        keys: () => ({ code: one.keys.code, offline: one.keys.offline === true, generation: one.keys.generation ?? null, read: one.keysRead }),
+        openKeys: (how) => openKeys(one, how),
+        feed,
+        env: () => one.env,
+        own: () => made.list(),
+        onSettled: () => announceSharing(),
+      });
       sharing = one;
       made0.one = one;
       if (typeof made.on === "function") {
@@ -934,16 +828,14 @@ export default {
         const one = sharing;
         if (one === null) return null;
         return {
-          ...one.env, active: one.feed.activeShares(), keys: { ...one.keys }, lastError: one.lastError, maintain: () => maintain(one),
+          ...one.env, active: one.feed.activeShares(), keys: { ...one.keys }, lastError: one.side.lastError(), maintain: () => maintain(one),
           rotate: () => rotate(one),
           held: () => (typeof one.engine.heldChoices === "function" ? one.engine.heldChoices() : []),
           // The shares a re-key of the sharer's side ended (a rotation, an accepted restore, `rekey_due`): named until dismissed.
-          ended: one.ended.map((e) => ({ ...e })),
+          ended: one.side.ended(),
           /** @param {string} shareId */
           dismissEnded: (shareId) => {
-            const before = one.ended.length;
-            one.ended = one.ended.filter((e) => e.shareId !== shareId);
-            if (one.ended.length !== before) announceSharing();
+            if (one.side.dismissEnded(shareId)) announceSharing();
           },
         };
       },
@@ -953,7 +845,7 @@ export default {
        * @returns {import("../flows/share.mjs").OutgoingShare[] | null}
        */
       outgoing() {
-        return sharing?.outgoing ?? null;
+        return sharing?.side.outgoing() ?? null;
       },
       /**
        * Calls `listener` when the outgoing list, the own keys or the state of the sharer's side may have changed. Returns the

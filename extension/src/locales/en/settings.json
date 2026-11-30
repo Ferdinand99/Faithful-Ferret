@@ -104,7 +104,7 @@
   "settings.sharing.own": "Your sharing code",
   "settings.sharing.own_hint": "Someone who shares with you compares this code with the one their vault shows for you. All 30 digits must match.",
   "settings.sharing.own_state.waiting": "Waiting for your sharing keys…",
-  "settings.sharing.own_state.no_sharing_keys": "Your account has no sharing keys yet. They are made the first time you open the web vault.",
+  "settings.sharing.own_state.no_sharing_keys": "Your account has no sharing keys yet. Ferret makes them as soon as it can reach the server.",
   "settings.sharing.own_state.user_keys_older": "The server shows older sharing keys than this device saw before, so Ferret does not use them. This can mean that someone changed them.",
   "settings.sharing.own_state.none": "Sharing is not available in this version.",
   "settings.sharing.contacts": "Contacts",

@@ -80,8 +80,8 @@
 // with the server follows (also on the stream's `shared` event and every five minutes).
 //
 // The sharer's side runs here too, as in the web vault: after a change of the vault and once the keys are open, the
-// outgoing list is read and a newer row of a shared item is signed or the item re-keyed (`maintainShares`). The engine's
-// seam to sharing (`freshKeyFor`) puts a kept version of a shared item ("Keep mine", a restore from the trash, Undo of a
+// outgoing list is read and a newer row of a shared item is signed or the item re-keyed; the engine's seam to sharing puts a
+// kept version of a shared item ("Keep mine", a restore from the trash, Undo of a
 // deletion) under a fresh item key, never the old one; while the keys are not open the engine holds that choice and makes
 // it once they are. The sharing flows of the extension's pages (shareFlow.mjs) get what they need through `sharing()`:
 // the API client, the client of the unlock, the feed, the store and a guard over the engine (whether an item has a change
@@ -117,7 +117,7 @@
 import { deleteDeviceKey, loadDeviceKey } from "../shared/auth/deviceKey.mjs";
 import { hex16 } from "../shared/b64.mjs";
 import { forgetServer } from "../shared/flows/forgetServer.mjs";
-import { afterRestoreDone, afterRestoreItems, maintainShares } from "../shared/flows/share.mjs";
+import { createSharerSide, freshKeySeam } from "../shared/flows/sharerSide.mjs";
 import { ensureUserKeys } from "../shared/flows/userKeys.mjs";
 import { createSyncEngine, SyncError } from "../shared/sync/engine.mjs";
 import { createLiveChannel } from "../shared/sync/events.mjs";
@@ -233,8 +233,6 @@ const LIVE_STATES = Object.freeze(["connecting", "live", "fallback", "offline", 
 /** How long after a change of the vault the sharer's side is looked at (changes that come together share one look). */
 export const MAINTAIN_DELAY_MS = 1_500;
 
-/** At most this many shares a re-key of the sharer's side ended are kept, to be named on the Sharing page. */
-const MAX_ENDED = 100;
 
 /** The error of this module: a short code. */
 export class SyncHostError extends Error {
@@ -284,12 +282,7 @@ export class SyncHostError extends Error {
  *   saveRecord(): Promise<void>,
  *   activeShares?(): any[] | null, recordInfo?(): { items: Array<{ item_id: Uint8Array }>, restoreEpoch: number }, reloadRecord?(): Promise<void>,
  * }} Feed the part of the shared feed (`sync/shared.mjs`) this module uses
- * @typedef {{
- *   sharedIds: Set<string> | null, lastError: string | null, outgoing: any[] | null, rekeyAll: boolean, again: boolean,
- *   running: Promise<EndedShare[]> | null, timer: any, ended: EndedShare[], off: () => void,
- * }} Sharer the sharer's side of a run: the items the outgoing list named the last time it was read (null before that), the
- *   code of its last failure, the outgoing list as it read it, and the shares its re-keys ended (named on the Sharing page)
- * @typedef {{ shareId: string, itemId: string, email: string }} EndedShare
+ * @typedef {ReturnType<typeof createSharerSide>} SharerSide the sharer's side of a run (`flows/sharerSide.mjs`, the web vault's too)
  * @typedef {{ list(): any[], open(id: string): Promise<any> }} SharedReader what the writers and `items()` get of the feed
  * @typedef {{
  *   engine: Engine,
@@ -297,9 +290,9 @@ export class SyncHostError extends Error {
  *   shared: SharedReader,
  *   keys: {
  *     code: string | null, error: string | null, running: Promise<void> | null, offline: boolean, generation: number | null,
- *     freshFor: number, triedAt: number | null, read: boolean,
+ *     triedAt: number | null, read: boolean,
  *   },
- *   sharer: Sharer,
+ *   side: SharerSide | null, sharerTimer: any, sharerOff: () => void,
  *   guard: { pending(id: string): boolean, open(id: string): Promise<any>, syncNow(): Promise<void> },
  *   writer: ReturnType<typeof createOfferWriter>,
  *   passkeys: any,
@@ -404,10 +397,10 @@ export function createSyncHost({
       // A channel that cannot stop has nothing left to do.
     }
     old.channel = null;
-    if (old.sharer.timer !== null) clearTimeout(old.sharer.timer);
-    old.sharer.timer = null;
+    if (old.sharerTimer !== null) clearTimeout(old.sharerTimer);
+    old.sharerTimer = null;
     try {
-      old.sharer.off();
+      old.sharerOff();
     } catch {
       // The listener of an engine that stops hears nothing more.
     }
@@ -495,92 +488,12 @@ export function createSyncHost({
       await feed.reopen({ fresh: run.keys.read });
       if (run.ended || run.keys.offline === true) return;
       // The sharer's side and the held choices follow; the opening does not wait for them (the feed's round does not either).
-      void maintain(run)
+      void (run.side?.maintain() ?? Promise.resolve())
         .then(() => (run.ended ? undefined : run.engine.retryHeld()))
         .catch(() => {});
     })();
     run.keys.running = opening;
     return opening;
-  }
-
-  /**
-   * A grant sealed to a newer generation of the own keys than the open one (another device rotated): the keys are read again
-   * from the server, and the waiting share opens with them. It is never dropped meanwhile; when the server's keys are no newer,
-   * the share is refused as one that does not open (the feed). The generation a server claims is taken at most one above the
-   * open one, so a made-up generation cannot use up the read for a real rotation later, and a read that fails is tried again
-   * at the next grant that asks.
-   * @param {Running} run @param {number} generation
-   */
-  function newerKeys(run, generation) {
-    if (run.ended || !Number.isSafeInteger(generation) || run.keys.code === null) return;
-    const open = run.keys.generation ?? 0;
-    const wanted = Math.min(generation, open + 1);
-    if (wanted <= open || wanted <= run.keys.freshFor) return;
-    run.keys.freshFor = wanted;
-    void openKeys(run, { fresh: true })
-      .then(() => {
-        if (run.ended) return undefined;
-        // Read: a later claim asks again only above what the server showed. Not read: the next claim tries again.
-        run.keys.freshFor = run.keys.read ? (run.keys.generation ?? 0) : 0;
-        return run.keys.code !== null ? run.feed?.refresh() : undefined;
-      })
-      .catch(() => {});
-  }
-
-  /**
-   * The sharer's side after a change of the vault, as in the web vault (`flows/share.mjs` `maintainShares`): sign a newer row
-   * of a shared item, or re-key it. A call while a run goes makes one more run after it; the promise of the running one
-   * covers that run too. Answers the shares the runs ended (their recipient could no longer be sealed to), which are also
-   * kept on the run for the Sharing page. Nothing is signed or re-keyed with keys the server has not answered (the copy).
-   * @param {Running} run
-   * @returns {Promise<EndedShare[]>}
-   */
-  function maintain(run) {
-    const one = run.sharer;
-    const feed = run.feed;
-    if (run.ended || feed === null || run.keys.code === null || run.keys.offline === true) return Promise.resolve([]);
-    if (one.running !== null) {
-      one.again = true;
-      return one.running;
-    }
-    one.running = (async () => {
-      /** @type {EndedShare[]} */
-      const endedNow = [];
-      try {
-        do {
-          one.again = false;
-          try {
-            const info = feed.recordInfo?.() ?? { items: [], restoreEpoch: 0 };
-            const env = sharingEnv(run);
-            const restoreItems = await afterRestoreItems(env, info);
-            if (run.ended) return endedNow;
-            const rekeyAll = one.rekeyAll;
-            const done = await maintainShares({ ...env, own: { list: () => /** @type {any[]} */ (listOf(run)) }, afterRestore: restoreItems, rekeyAll });
-            one.sharedIds = new Set([...done.items, ...info.items.map((i) => hex(i.item_id))]);
-            const gone = new Set(done.ended);
-            for (const share of done.shares) {
-              if (gone.has(share.shareId)) endedNow.push({ shareId: share.shareId, itemId: share.itemId, email: share.recipient.email });
-            }
-            one.outgoing = done.shares.filter((share) => !gone.has(share.shareId));
-            if (endedNow.length > 0) {
-              const known = new Set(one.ended.map((e) => e.shareId));
-              one.ended = [...one.ended, ...endedNow.filter((e) => !known.has(e.shareId))].slice(-MAX_ENDED);
-            }
-            if (rekeyAll && done.skipped.length === 0) one.rekeyAll = false;
-            if (restoreItems.length > 0 && !done.skipped.some((id) => restoreItems.includes(id))) await afterRestoreDone(env, info.restoreEpoch);
-            one.lastError = null;
-          } catch (error) {
-            // Offline, or the server refused: the next change or round tries again.
-            one.lastError = codeOfError(error);
-          }
-        } while (one.again && !run.ended);
-        return endedNow;
-      } finally {
-        one.running = null;
-        one.again = false;
-      }
-    })();
-    return one.running;
   }
 
   /**
@@ -599,47 +512,6 @@ export function createSyncHost({
       scope: run.scope,
       guard: run.guard,
       record: { save: () => feed.saveRecord(), ...(typeof reload === "function" ? { reload: () => reload() } : {}) },
-    };
-  }
-
-  /**
-   * The engine's seam to sharing (`FreshKey` of the shared engine), as the web vault's: a kept version of an item the user
-   * shares, or shared, is sealed under a fresh item key, never the one it had (a former recipient may hold that). Which items:
-   * every write that brings a deleted item back (the outgoing list names no deleted item), and otherwise those the outgoing
-   * list or the device's record named; while that list is not known (not read yet in this run, or its last read failed)
-   * every item. While the user keys are not open (or come from the device's copy) the seal refuses with `sharing_keys`, and
-   * the engine holds the choice until they are.
-   * @param {{ run: Running | null }} holder the run, once it is made (the engine is made before it)
-   */
-  function freshKeyFor(holder) {
-    return {
-      /** @param {string} id @param {{ resurrect?: boolean }} [why] */
-      needed: async (id, why = {}) => {
-        const one = holder.run?.sharer ?? null;
-        return why.resurrect === true || one === null || one.sharedIds === null || one.lastError !== null || one.sharedIds.has(id);
-      },
-      /** @param {string} id @param {number} rev @param {number} handle */
-      seal: async (id, rev, handle) => {
-        const run = holder.run;
-        if (run === null || run.ended || run.feed === null || run.keys.code === null || run.keys.offline === true) {
-          throw Object.assign(new Error("sharing_keys"), { code: "sharing_keys" });
-        }
-        const vault = run.client.vault;
-        const itemId = hex16.decode(id);
-        // At revision 1 (an item written again after its tombstone was purged) there is no revision below to re-key from: the
-        // version keeps the key of the queued write, which this seam made fresh when that write brought the item back.
-        if (rev < 2) return vault.encrypt_item(itemId, rev, {}, handle, Date.now());
-        // The version at the revision below, under its old key, in memory only: the re-key seals it again at `rev`.
-        const step = await vault.encrypt_item(itemId, rev - 1, {}, handle, Date.now());
-        const below = await vault.open_item(itemId, rev - 1, step.envelope, step.tag);
-        try {
-          const made = await vault.rekey_item(below, [], false);
-          await run.feed.saveRecord();
-          return { envelope: made.item.envelope, tag: made.item.tag };
-        } finally {
-          await Promise.resolve(vault.close_item(below)).catch(() => {});
-        }
-      },
     };
   }
 
@@ -665,11 +537,11 @@ export function createSyncHost({
         .catch(() => {});
     });
     // After each change of the vault the sharer's side is looked at, once the changes have settled.
-    run.sharer.off = run.engine.on("changed", () => {
-      if (run.ended || run.sharer.timer !== null) return;
-      run.sharer.timer = setTimeout(() => {
-        run.sharer.timer = null;
-        void maintain(run);
+    run.sharerOff = run.engine.on("changed", () => {
+      if (run.ended || run.sharerTimer !== null) return;
+      run.sharerTimer = setTimeout(() => {
+        run.sharerTimer = null;
+        void run.side?.maintain();
       }, maintainDelayMs);
     });
     try {
@@ -799,8 +671,9 @@ export function createSyncHost({
       deviceName: () => sessionHost.deviceName(),
       pollMs: FALLBACK_POLL_MS,
       win,
-      // A kept version of a shared item goes up under a fresh item key, made with the user keys of this run.
-      freshKey: freshKeyFor(made0),
+      // A kept version of a shared item goes up under a fresh item key, made with the user keys of this run (the sharer's side,
+      // `flows/sharerSide.mjs`); without one every such choice waits for the sharing keys.
+      freshKey: freshKeySeam(() => (made0.run !== null && !made0.run.ended ? made0.run.side : null)),
     }, defaultCreateEngine);
     // The feed of the items other accounts share with this one, with the same client of this unlock and the same API client.
     /** @type {Feed | null} */
@@ -811,7 +684,7 @@ export function createSyncHost({
           api, client, store, scope: { serverUrl: server, accountId: scope.accountId, vaultId: scope.vaultId, vkEpoch: scope.vkEpoch }, win,
           ownGeneration: () => made0.run?.keys.generation ?? null,
           onNewerKeys: (/** @type {number} */ generation) => {
-            if (made0.run !== null) newerKeys(made0.run, generation);
+            if (made0.run !== null && !made0.run.ended) made0.run.side?.newerKeys(generation);
           },
         });
       } catch {
@@ -857,8 +730,8 @@ export function createSyncHost({
     /** @type {Running} */
     const run = {
       engine, writer, feed, shared,
-      keys: { code: null, error: null, running: null, offline: false, generation: null, freshFor: 0, triedAt: null, read: false },
-      sharer: { sharedIds: null, lastError: null, outgoing: null, rekeyAll: false, again: false, running: null, timer: null, ended: [], off: () => {} },
+      keys: { code: null, error: null, running: null, offline: false, generation: null, triedAt: null, read: false },
+      side: null, sharerTimer: null, sharerOff: () => {},
       guard: /** @type {any} */ (null), passkeys, itemWriter, api, client,
       scope: { serverUrl: server, accountId: scope.accountId }, server, session, channel: null, live: "offline", seen: new Set(), ended: false, watch,
     };
@@ -872,6 +745,18 @@ export function createSyncHost({
       open: (/** @type {string} */ id) => run.engine.open(id),
       syncNow: () => run.engine.syncNow(),
     });
+    // The sharer's side of this run, the web vault's own module (with the feed; none without one).
+    if (feed !== null) {
+      const sideFeed = feed;
+      run.side = createSharerSide({
+        alive: () => !run.ended,
+        keys: () => ({ code: run.keys.code, offline: run.keys.offline, generation: run.keys.generation, read: run.keys.read }),
+        openKeys: (how) => openKeys(run, how),
+        feed: sideFeed,
+        env: () => sharingEnv(run),
+        own: () => /** @type {any[]} */ (listOf(run)),
+      });
+    }
     running = run;
     made0.run = run;
     engine.on("state", (payload) => onEngineState(run, payload));
@@ -1590,8 +1475,8 @@ export function createSyncHost({
         received: () => feed.list(),
         own: () => listOf(run),
         refresh: () => feed.refresh(),
-        maintain: () => maintain(run),
-        outgoing: () => run.sharer.outgoing,
+        maintain: () => run.side?.maintain() ?? Promise.resolve([]),
+        outgoing: () => run.side?.outgoing() ?? null,
       });
     },
 

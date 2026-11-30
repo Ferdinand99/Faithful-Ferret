@@ -370,7 +370,8 @@ test("every UI request and reply round-trips with a sample body", () => {
     sync_retry: [{}, { ok: false, reason: "sync_still_halted" }],
     sharing_codes: [{}, { ok: true, own: "11111 22222 33333 44444 55555 66666", own_state: "open", contacts: [{ email: "ada@example.test", sharing_code: "12345 67890 12345 67890 12345 67890", state: "here" }] }],
     sharing_lookup: [{ email: "kari@example.test" }, { ok: true, candidate_id: "ab".repeat(16), email: "kari@example.test", sharing_code: "12345 67890 12345 67890 12345 67890", state: "changed", here: false }],
-    sharing_waiting: [{ automatic: true }, { ok: true, senders: [{ candidate_id: "ab".repeat(16), email: "per@example.test", sharing_code: "12345 67890 12345 67890 12345 67890", state: "unknown", items: 2 }] }],
+    sharing_waiting: [{ automatic: true }, { ok: true, senders: [{ sender_ref: "ab".repeat(16), email: "per@example.test", state: "unknown", items: 2 }] }],
+    sharing_compare: [{ sender_ref: "ab".repeat(16) }, { ok: true, candidate_id: "cd".repeat(16), email: "per@example.test", sharing_code: "12345 67890 12345 67890 12345 67890", state: "unknown", here: false }],
     sharing_confirm: [{ candidate_id: "ab".repeat(16), verdict: "no_match" }, { ok: true, added: false }],
     share_open: [
       { ref: "h1" },

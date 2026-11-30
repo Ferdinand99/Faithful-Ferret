@@ -52,6 +52,7 @@ const EXPECTED_LIST = [
   "flows/prfUnlock.mjs",
   "flows/setupQr.mjs",
   "flows/share.mjs",
+  "flows/sharerSide.mjs",
   "flows/signin.mjs",
   "flows/userKeys.mjs",
   "i18n.mjs",

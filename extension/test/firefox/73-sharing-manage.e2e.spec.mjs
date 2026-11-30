@@ -237,7 +237,6 @@ test("stop_from_the_extension_removes_the_item_at_the_recipient_and_offers_a_new
 
 test("sharing_offline_in_the_extension_says_so", async () => {
   for (const channel of channels()) {
-    const { first } = await theTwoAccounts(channel);
     const { w } = await worldOfC(channel);
     try {
       await setOffline(w.session, true);
@@ -248,7 +247,6 @@ test("sharing_offline_in_the_extension_says_so", async () => {
       }, SLOW, "a refusal");
       assert.equal(reply.reason, "offline", channel);
       assert.deepEqual(await ask(w, "share_outgoing", {}), { ok: false, reason: "offline" });
-      assert.equal(first.email.length > 0, true);
     } finally {
       await w.ui.close().catch(() => {});
       await setOffline(w.session, false).catch(() => {});

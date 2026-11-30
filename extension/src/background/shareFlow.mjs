@@ -3,7 +3,8 @@
 // The core host's operations of the types of shareManage.handler.mjs:
 //
 //   sharing_lookup      "Add contact": the account of an e-mail and the code of the keys the server shows for it
-//   sharing_waiting     "Waiting for you": the people whose shares wait for a confirmation, with their codes
+//   sharing_waiting     "Waiting for you": the people whose shares wait for a confirmation (no code yet: no candidate)
+//   sharing_compare     "Confirm" on one of them: the comparison opens, with the code of the keys their shares are signed with
 //   sharing_confirm     the comparison's answer: "match" confirms and uploads the book, "no_match" stores nothing
 //   share_open          "Share" on an own item: the dialog's people and contacts
 //   share_create        "Share" with one confirmed contact
@@ -15,7 +16,11 @@
 // The trusted display (§ 2.4): every code a page shows is computed here, in this extension's own core, from the public keys
 // the background read itself (`contact_candidate`); a page gets finished strings, never a key or a fingerprint. Nothing here
 // trusts a page: it names a candidate, a contact, a dialog, a share or a stop only by a reference this module gave its page
-// session (16 random bytes as hex, 15 minutes, a stop's 5), and every reference dies with a lock and with the session.
+// session (16 random bytes as hex, 15 minutes, a stop's 5), and every reference dies with a lock and with the session. The same
+// person, share, contact or item gets the same reference in a session while it lives, each kind is kept apart and sized above
+// the largest answer, so a list the page reads again never ends a reference that a dialog, a stop or a comparison holds. The
+// core's candidates of a comparison (16 at most) are made only on the user's own step: a look-up, "Confirm" on a waiting person,
+// and the check of the one person a share is made with; never by a list the page reads by itself or by the preview of a stop.
 //
 // The engine is never handed here: the flows of sharing (`flows/{contacts,share}.mjs`, shared with the web vault) get the
 // sync's `sharing()` env, whose guard says whether an item has a change waiting, opens it for reading and asks for a sync. A
@@ -23,23 +28,30 @@
 // changed, or who is not confirmed, ends too, and is named), and it is refused with `sync_pending` while the item has a
 // change waiting, a refused change or a conflict on this device. Every one of them is online only.
 import { ApiError } from "../shared/api.mjs";
-import { confirmContact, contactsOf, lookupContact, publicOf } from "../shared/flows/contacts.mjs";
+import { confirmContact, contactsOf, LOOKUP_PATH, publicOf } from "../shared/flows/contacts.mjs";
 import { outgoingShares, resumeShare, shareItem, stopSharing } from "../shared/flows/share.mjs";
 import { INBOX_PATH } from "../shared/sync/shared.mjs";
 import { CONTACT_STATES, EDIT_REASONS } from "../shared/protocol.mjs";
+import { encodeWire } from "../shared/wire.mjs";
 
 /** How long a reference of sharing is good for, and a stop's. */
 export const REF_TTL_MS = 15 * 60_000;
 export const STOP_TTL_MS = 5 * 60_000;
 
-/** The most page sessions that hold references (the oldest goes first), and the most references one may hold. */
+/** The most page sessions that hold references (the oldest goes first). */
 const MAX_SESSIONS = 8;
-const MAX_SESSION_REFS = 512;
+
+/**
+ * The most references of each kind one page session holds. Each is above the largest answer that hands them out (1 000 shares
+ * of `share_outgoing` and the 10 of a dialog; 100 contacts; 100 waiting people), and one answer never ends a reference it hands
+ * out itself: a kind that is full drops its oldest reference that the call under way did not hand out.
+ */
+export const REF_CAPS = Object.freeze({ candidate: 64, sender: 128, contact: 128, dialog: 64, share: 1100, stop: 32 });
 
 /** The core keeps at most 16 candidates of a comparison and drops them all at the 17th (the binding's `contact_candidate`). */
 export const CORE_CANDIDATES = 16;
-/** The most candidates one answer of "Waiting for you" makes (it leaves room for a comparison the page has open). */
-export const MAX_WAITING_CANDIDATES = 8;
+/** The most people "Waiting for you" lists. */
+const MAX_SENDERS = 100;
 
 /** The most people an item is shared with (the server's limit), contacts in the book, and shares listed. */
 const MAX_RECIPIENTS = 10;
@@ -56,23 +68,24 @@ const NAME_MAX = 256;
 export const SHARE_REASONS = Object.freeze({
   sharing_lookup: ["not_found", "no_sharing_keys", "throttled", "offline", "user_keys_missing", "contact_key_older", "invalid_input", "internal", "sync_not_running"],
   sharing_waiting: ["offline", "user_keys_missing", "throttled", "internal", "sync_not_running"],
+  sharing_compare: ["sender_gone", "contact_key_older", "offline", "user_keys_missing", "throttled", "internal", "sync_not_running"],
   sharing_confirm: ["candidate_gone", "contacts_full", "contacts_changed", "offline", "throttled", "internal", "sync_not_running"],
   share_open: ["shared_read_only", "not_shareable", "not_found", "offline", "user_keys_missing", "throttled", "internal", "sync_not_running"],
   share_create: [
     "contact_unverified", "contact_key_changed", "no_sharing_keys", "not_found", "key_changed", "quota_exceeded", "conflict", "item_changed",
-    "dialog_gone", "offline", "throttled", "sync_pending", "record_full", "user_keys_missing", "internal", "sync_not_running",
+    "dialog_gone", "offline", "throttled", "sync_pending", "record_full", "user_keys_missing", "keys_provisional", "internal", "sync_not_running",
   ],
   share_outgoing: ["offline", "user_keys_missing", "throttled", "internal", "sync_not_running"],
   share_stop_preview: ["shares_changed", "offline", "user_keys_missing", "throttled", "internal", "sync_not_running"],
-  share_stop: ["sync_pending", "shares_changed", "item_changed", "stop_gone", "offline", "user_keys_missing", "throttled", "internal", "sync_not_running"],
-  share_resume: ["not_found", "key_changed", "sync_pending", "shares_changed", "offline", "user_keys_missing", "throttled", "internal", "sync_not_running"],
+  share_stop: ["sync_pending", "shares_changed", "item_changed", "stop_gone", "offline", "user_keys_missing", "keys_provisional", "throttled", "internal", "sync_not_running"],
+  share_resume: ["not_found", "key_changed", "sync_pending", "shares_changed", "offline", "user_keys_missing", "keys_provisional", "throttled", "internal", "sync_not_running"],
 });
 
 /**
  * The flows of sharing this module calls, shared with the web vault (`flows/contacts.mjs`, `flows/share.mjs`). A test may
  * give its own (the contact book's upload needs the browser's IndexedDB, which the unit tests do not have).
  */
-export const SHARING_FLOWS = Object.freeze({ confirmContact, contactsOf, lookupContact, outgoingShares, resumeShare, shareItem, stopSharing });
+export const SHARING_FLOWS = Object.freeze({ confirmContact, contactsOf, outgoingShares, resumeShare, shareItem, stopSharing });
 
 /** The operations of this module, by name. */
 export const SHARE_OPS = Object.freeze(Object.keys(SHARE_REASONS));
@@ -106,7 +119,8 @@ export class ShareFlowError extends Error {
  *   maintain(): Promise<unknown>,
  *   outgoing(): import("../shared/flows/share.mjs").OutgoingShare[] | null,
  * }} SharingEnv
- * @typedef {{ kind: "candidate", pending: any, accountId: string }
+ * @typedef {{ kind: "candidate", pending: any, accountId: string, key: string }
+ *   | { kind: "sender", sharerId: string, email: string, keys: Record<string, any> }
  *   | { kind: "contact", accountId: string, email: string }
  *   | { kind: "dialog", itemId: string }
  *   | { kind: "share", shareId: string, itemId: string }
@@ -139,9 +153,22 @@ export function createShareFlow({
   },
   flows = SHARING_FLOWS,
 }) {
-  const { confirmContact: confirmIt, contactsOf: bookFlow, lookupContact: lookIt, outgoingShares: outgoingOf, resumeShare: resumeIt, shareItem: shareIt, stopSharing: stopIt } = flows;
-  /** The references of sharing, by page session, each with the unlock it was made in. @type {Map<string, Map<string, { value: RefValue, expires: number, epoch: number }>>} */
+  const { confirmContact: confirmIt, contactsOf: bookFlow, outgoingShares: outgoingOf, resumeShare: resumeIt, shareItem: shareIt, stopSharing: stopIt } = flows;
+  /**
+   * The references of sharing, by page session: each with the unlock it was made in and the call that handed it out last, and an
+   * index from (kind, what it names) to the reference, so the same target gets the same reference while it lives.
+   * @typedef {{ value: RefValue, expires: number, epoch: number, call: number, key: string | null }} RefEntry
+   * @type {Map<string, { refs: Map<string, RefEntry>, byKey: Map<string, string> }>}
+   */
   const sessions = new Map();
+  /**
+   * The candidates the core holds, by the account and the exact keys they are of: a look-up or "Confirm" of the same keys takes the
+   * one there is instead of making another. Emptied when the core drops them (at the 17th), at a confirmation and at a lock.
+   * @type {Map<string, { pending: any, code: string, state: string }>}
+   */
+  const live = new Map();
+  /** Counts the calls: a reference handed out in the call under way is never dropped to make room. */
+  let calls = 0;
   /** The accounts whose key this unlock found changed (a look-up, a waiting share): `changed` until confirmed again. @type {Set<string>} */
   const changed = new Set();
   /** The candidates the core holds now, as far as this module made them: at the 17th it drops them all. */
@@ -159,20 +186,50 @@ export function createShareFlow({
   };
 
   /**
-   * A new reference for `session`.
-   * @param {string} session @param {RefValue} value @param {number} [ttl]
+   * A reference for `session`: the one it holds for the same target (`key`, the kind and what it names) while that lives, with its
+   * time renewed, or a new one. A kind that is full drops its oldest reference that this call did not hand out.
+   * @param {string} session @param {RefValue} value @param {string | null} key @param {number} [ttl]
    */
-  function issue(session, value, ttl = REF_TTL_MS) {
+  function issue(session, value, key, ttl = REF_TTL_MS) {
     let own = sessions.get(session);
     if (!own) {
-      own = new Map();
+      own = { refs: new Map(), byKey: new Map() };
       sessions.set(session, own);
       while (sessions.size > MAX_SESSIONS) sessions.delete(/** @type {string} */ (sessions.keys().next().value));
     }
-    if (own.size >= MAX_SESSION_REFS) own.delete(/** @type {string} */ (own.keys().next().value));
+    const indexKey = key === null ? null : `${value.kind} ${key}`;
+    const known = indexKey === null ? undefined : own.byKey.get(indexKey);
+    if (known !== undefined) {
+      const entry = own.refs.get(known);
+      if (entry && entry.expires > now() && entry.epoch === epoch) {
+        own.refs.delete(known);
+        own.refs.set(known, { ...entry, value, expires: now() + ttl, call: calls });
+        return known;
+      }
+      dropRef(own, known);
+    }
+    const cap = REF_CAPS[value.kind];
+    let held = 0;
+    for (const entry of own.refs.values()) if (entry.value.kind === value.kind) held += 1;
+    if (held >= cap) {
+      for (const [ref, entry] of own.refs) {
+        if (entry.value.kind === value.kind && entry.call !== calls) {
+          dropRef(own, ref);
+          break;
+        }
+      }
+    }
     const ref = hex(random(new Uint8Array(16)));
-    own.set(ref, { value, expires: now() + ttl, epoch });
+    own.refs.set(ref, { value, expires: now() + ttl, epoch, call: calls, key: indexKey });
+    if (indexKey !== null) own.byKey.set(indexKey, ref);
     return ref;
+  }
+
+  /** @param {{ refs: Map<string, RefEntry>, byKey: Map<string, string> }} own @param {string} ref */
+  function dropRef(own, ref) {
+    const entry = own.refs.get(ref);
+    own.refs.delete(ref);
+    if (entry?.key && own.byKey.get(entry.key) === ref) own.byKey.delete(entry.key);
   }
 
   /**
@@ -184,11 +241,11 @@ export function createShareFlow({
   function lookup(session, ref, kind) {
     if (typeof ref !== "string" || !HEX32.test(ref)) return null;
     const own = sessions.get(session);
-    const entry = own?.get(ref);
+    const entry = own?.refs.get(ref);
     if (!own || !entry) return null;
     // Expired, or made before a lock (a call that ran across a lock gives nothing out, and what it made is void too).
     if (entry.expires <= now() || entry.epoch !== epoch) {
-      own.delete(ref);
+      dropRef(own, ref);
       return null;
     }
     return entry.value.kind === kind ? /** @type {any} */ (entry.value) : null;
@@ -196,17 +253,22 @@ export function createShareFlow({
 
   /** @param {string} session @param {unknown} ref */
   const forget = (session, ref) => {
-    if (typeof ref === "string") sessions.get(session)?.delete(ref);
+    const own = sessions.get(session);
+    if (own && typeof ref === "string") dropRef(own, ref);
   };
 
   /** The core is about to make a candidate: at the 17th it drops every earlier one, so the references to them go too. */
   function noteCandidate() {
     if (candidates >= CORE_CANDIDATES) {
       candidates = 0;
-      for (const own of sessions.values()) for (const [ref, entry] of own) if (entry.value.kind === "candidate") own.delete(ref);
+      live.clear();
+      for (const own of sessions.values()) for (const [ref, entry] of [...own.refs]) if (entry.value.kind === "candidate") dropRef(own, ref);
     }
     candidates += 1;
   }
+
+  /** What names the exact public keys of an account (its generation and both public keys). @param {string} accountId @param {Record<string, any>} keys */
+  const keysKey = (accountId, keys) => `${accountId} ${keys?.key_generation} ${keys?.sign_public} ${keys?.seal_public}`;
 
   /** The env of the vault that is open. @returns {SharingEnv} */
   const envOf = () => {
@@ -245,10 +307,12 @@ export function createShareFlow({
    * Runs one operation: the env, the keys and the network first where it needs them, then `work`, whose refusals become
    * the type's reasons. Nothing is given out after a lock that came meanwhile.
    * @template T
-   * @param {string} type @param {{ keys?: boolean, online?: boolean }} needs
+   * @param {string} type @param {{ keys?: boolean, online?: boolean, write?: boolean }} needs `write`: the operation seals, signs or
+   *   re-keys, which waits while the keys came from the device's copy (`keys_provisional`), as the sharer's upkeep does
    * @param {(env: SharingEnv) => Promise<T>} work @param {Record<string, string>} [map]
    */
   async function run(type, needs, work, map) {
+    calls += 1;
     const started = epoch;
     /** @type {SharingEnv} */
     let env;
@@ -260,6 +324,7 @@ export function createShareFlow({
     if (needs.keys !== false) {
       const keys = env.keys();
       if (keys.code === null) return { ok: false, reason: "user_keys_missing" };
+      if (needs.write === true && keys.offline === true) return { ok: false, reason: "keys_provisional" };
     }
     if (needs.online !== false && !env.online()) return { ok: false, reason: "offline" };
     try {
@@ -333,7 +398,7 @@ export function createShareFlow({
       .filter((s) => s.itemId === itemId && emailOk(s.recipient.email))
       .slice(0, MAX_RECIPIENTS)
       .map((s) => ({
-        share_ref: issue(session, { kind: "share", shareId: s.shareId, itemId }),
+        share_ref: issue(session, { kind: "share", shareId: s.shareId, itemId }, s.shareId),
         email: s.recipient.email,
         state: stateOf(book.find((c) => c.accountId === s.recipient.accountId), env),
         paused: s.paused === true,
@@ -343,15 +408,50 @@ export function createShareFlow({
   // ------------------------------------------------------------------- confirming a contact
 
   /**
-   * A candidate for a comparison, made by this extension's core from public keys the background read itself.
+   * A candidate for a comparison of exactly these keys, made by this extension's core from public keys the background read itself:
+   * the one the core holds for them already, or a new one. Called only on the user's own step.
    * @param {SharingEnv} env @param {string} accountId @param {Record<string, any>} keys @param {string} email
    */
   async function candidateOf(env, accountId, keys, email) {
+    const key = keysKey(accountId, keys);
+    const known = live.get(key);
+    if (known !== undefined && known.pending.email === email) return { ...known, key };
     noteCandidate();
     const made = await env.client.vault.contact_candidate(publicOf(accountId, keys), email);
     const code = made?.code;
     if (typeof code !== "string" || !SHARING_CODE.test(code)) throw new ShareFlowError("internal");
-    return { code, state: made.state, pending: { number: made.pending, code, email, accountId, keys } };
+    const found = { code, state: made.state, pending: { number: made.pending, code, email, accountId, keys } };
+    live.set(key, found);
+    return { ...found, key };
+  }
+
+  /**
+   * The account of exactly this e-mail and the keys the server shows for it (`POST /api/sharing/lookup`, the e-mail in the body).
+   * @param {SharingEnv} env @param {string} email
+   * @returns {Promise<{ accountId: string, email: string, keys: Record<string, any> }>}
+   */
+  async function lookupKeys(env, email) {
+    const found = await env.api.post(LOOKUP_PATH, encodeWire("lookup_req", { email }), { shape: "lookup_res" });
+    return { accountId: found.account_id, email: found.email, keys: found.keys };
+  }
+
+  /**
+   * The answer of a comparison that opened: its candidate's reference, the e-mail, the code and the state against the book.
+   * @param {string} session @param {SharingEnv} env @param {{ accountId: string, email: string }} who @param {any} made
+   */
+  async function comparisonOf(session, env, who, made) {
+    if (!emailOk(who.email)) throw new ShareFlowError("internal");
+    if (made.state === "changed") changed.add(who.accountId);
+    const book = await bookOf(env);
+    const contact = book.find((c) => c.accountId === who.accountId);
+    return {
+      ok: true,
+      candidate_id: issue(session, { kind: "candidate", pending: made.pending, accountId: who.accountId, key: made.key }, made.key),
+      email: who.email,
+      sharing_code: made.code,
+      state: made.state,
+      here: made.state === "verified" && contact?.here === true,
+    };
   }
 
   /** @param {any} args */
@@ -360,24 +460,17 @@ export function createShareFlow({
     const email = typeof args?.email === "string" ? args.email.trim() : "";
     if (!emailOk(email)) return Promise.resolve({ ok: false, reason: "invalid_input" });
     return run("sharing_lookup", {}, async (env) => {
-      noteCandidate();
-      const found = await lookIt(env, email);
-      if (!SHARING_CODE.test(found.code) || !emailOk(found.email)) throw new ShareFlowError("internal");
-      if (found.state === "changed") changed.add(found.accountId);
-      const book = await bookOf(env);
-      const contact = book.find((c) => c.accountId === found.accountId);
-      return {
-        ok: true,
-        candidate_id: issue(session, { kind: "candidate", pending: found.pending, accountId: found.accountId }),
-        email: found.email,
-        sharing_code: found.code,
-        state: found.state,
-        here: found.state === "verified" && contact?.here === true,
-      };
+      const found = await lookupKeys(env, email);
+      return comparisonOf(session, env, found, await candidateOf(env, found.accountId, found.keys, found.email));
     });
   }
 
-  /** @param {any} args */
+  /**
+   * "Waiting for you": who shares with the user and is not confirmed (or whose key changed), from the feed, with the keys their
+   * shares are signed with as the inbox shows them. No candidate is made: "Confirm" on a person opens the comparison
+   * (`sharing_compare`). A read the page makes again gives the same references.
+   * @param {any} args
+   */
   function sharingWaiting(args) {
     const session = sessionOf(args?.session);
     return run("sharing_waiting", {}, async (env) => {
@@ -392,7 +485,6 @@ export function createShareFlow({
         bySharer.set(w.sharerId, at);
       }
       if (bySharer.size === 0) return { ok: true, senders: [] };
-      // The keys the shares are signed with, as the inbox shows them now: those are what the user compares.
       const inbox = await env.api.get(INBOX_PATH, { shape: "inbox_res" });
       /** @type {Map<string, any>} */
       const grants = new Map();
@@ -400,27 +492,33 @@ export function createShareFlow({
       /** @type {any[]} */
       const senders = [];
       for (const [sharerId, at] of bySharer) {
-        if (senders.length >= MAX_WAITING_CANDIDATES) break;
+        if (senders.length >= MAX_SENDERS) break;
         const g = grants.get(sharerId);
-        if (!g || !emailOk(g.sharer_email)) continue;
-        let made;
-        try {
-          made = await candidateOf(env, sharerId, g.sharer_keys, g.sharer_email);
-        } catch (error) {
-          if (VAULT_GONE.includes(codeOf(error))) throw error;
-          continue; // keys older than the pin (an attack: never offered to confirm), or keys that do not verify
-        }
-        if (made.state === "verified") continue;
-        if (made.state === "changed") changed.add(sharerId);
+        if (!g || !emailOk(g.sharer_email) || !g.sharer_keys) continue;
+        if (at.state === "changed") changed.add(sharerId);
         senders.push({
-          candidate_id: issue(session, { kind: "candidate", pending: made.pending, accountId: sharerId }),
+          sender_ref: issue(session, { kind: "sender", sharerId, email: g.sharer_email, keys: g.sharer_keys }, keysKey(sharerId, g.sharer_keys)),
           email: g.sharer_email,
-          sharing_code: made.code,
-          state: made.state === "changed" || at.state === "changed" ? "changed" : "unknown",
+          state: at.state,
           items: Math.min(at.items, 1_000_000),
         });
       }
       return { ok: true, senders };
+    });
+  }
+
+  /**
+   * "Confirm" on a waiting person: the comparison opens, with the code of the keys their shares are signed with, computed in this
+   * extension's core (the person's candidate).
+   * @param {any} args
+   */
+  function sharingCompare(args) {
+    const session = sessionOf(args?.session);
+    return run("sharing_compare", {}, async (env) => {
+      const sender = lookup(session, args?.sender_ref, "sender");
+      if (sender === null) return { ok: false, reason: "sender_gone" };
+      const who = { accountId: sender.sharerId, email: sender.email };
+      return comparisonOf(session, env, who, await candidateOf(env, sender.sharerId, sender.keys, sender.email));
     });
   }
 
@@ -435,8 +533,12 @@ export function createShareFlow({
     forget(session, args?.candidate_id);
     // "They don't match": nothing is stored, nothing is sent.
     if (verdict === "no_match") return { ok: true, added: false };
+    // The core takes the candidate at a confirmation, whatever its answer: a later comparison of these keys makes a new one.
+    live.delete(candidate.key);
     return run("sharing_confirm", { keys: false }, async (env) => {
       await confirmIt({ ...env, active: env.active(), now }, candidate.pending);
+      // The core took the candidate (a confirmed one is removed there): another comparison of these keys makes a new one.
+      live.delete(candidate.key);
       changed.delete(candidate.accountId);
       // The person's waiting shares open at once.
       await env.refresh().catch(() => {});
@@ -471,13 +573,13 @@ export function createShareFlow({
       const sharedWith = new Set(list.filter((s) => s.itemId === itemId).map((s) => s.recipient.accountId));
       return {
         ok: true,
-        dialog_id: issue(session, { kind: "dialog", itemId }),
+        dialog_id: issue(session, { kind: "dialog", itemId }, itemId),
         name: cut(summary.name, NAME_MAX),
         recipients: recipientsOf(session, env, itemId, list, book),
         contacts: book
           .filter((c) => emailOk(c.email) && !sharedWith.has(c.accountId))
           .slice(0, MAX_CONTACTS)
-          .map((c) => ({ contact_id: issue(session, { kind: "contact", accountId: c.accountId, email: c.email }), email: c.email, state: stateOf(c, env) })),
+          .map((c) => ({ contact_id: issue(session, { kind: "contact", accountId: c.accountId, email: c.email }, `${c.accountId} ${c.email}`), email: c.email, state: stateOf(c, env) })),
       };
     });
   }
@@ -489,7 +591,7 @@ export function createShareFlow({
     if (dialog === null) return { ok: false, reason: "dialog_gone" };
     const contact = lookup(session, args?.contact_id, "contact");
     if (contact === null) return { ok: false, reason: "dialog_gone" };
-    return run("share_create", {}, async (env) => {
+    return run("share_create", { write: true }, async (env) => {
       // Before any request: the book must hold the person confirmed, with no key this device found changed.
       const book = await bookOf(env);
       const inBook = book.find((c) => c.accountId === contact.accountId);
@@ -499,9 +601,11 @@ export function createShareFlow({
       const summary = ownOf(env, dialog.itemId);
       if (summary === undefined || !gate(summary)) return { ok: false, reason: "not_found" };
       // The keys the server shows for the person now: exactly the confirmed ones, for exactly that account, or no share.
-      noteCandidate();
-      const found = await lookIt(env, contact.email);
-      if (found.accountId !== contact.accountId) return { ok: false, reason: "contact_unverified" };
+      const shown = await lookupKeys(env, contact.email);
+      if (shown.accountId !== contact.accountId) return { ok: false, reason: "contact_unverified" };
+      // The state against the book as it is now: a candidate of its own, never one kept from an earlier comparison.
+      live.delete(keysKey(shown.accountId, shown.keys));
+      const found = await candidateOf(env, shown.accountId, shown.keys, shown.email);
       if (found.state === "changed") {
         changed.add(contact.accountId);
         return { ok: false, reason: "contact_key_changed" };
@@ -509,7 +613,7 @@ export function createShareFlow({
       if (found.state !== "verified") return { ok: false, reason: "contact_unverified" };
       const opened = await env.guard.open(dialog.itemId);
       try {
-        await shareIt(env, opened.handle, dialog.itemId, { accountId: found.accountId, keys: found.pending.keys });
+        await shareIt(env, opened.handle, dialog.itemId, { accountId: shown.accountId, keys: found.pending.keys });
       } finally {
         await opened.close().catch(() => {});
       }
@@ -532,7 +636,7 @@ export function createShareFlow({
           .filter((s) => emailOk(s.recipient.email))
           .slice(0, MAX_OUTGOING)
           .map((s) => ({
-            share_ref: issue(session, { kind: "share", shareId: s.shareId, itemId: s.itemId }),
+            share_ref: issue(session, { kind: "share", shareId: s.shareId, itemId: s.itemId }, s.shareId),
             item_name: cut(names.get(s.itemId) ?? "", NAME_MAX),
             email: s.recipient.email,
             state: stateOf(book.find((c) => c.accountId === s.recipient.accountId), env),
@@ -566,32 +670,25 @@ export function createShareFlow({
       const stop = new Set(picked.map((p) => p.shareId));
       /** @type {Map<string, string>} */
       const emails = new Map(ofItem.map((s) => [s.shareId, s.recipient.email]));
-      // The others that stay: one that cannot be sealed to again (her key changed, or she is not confirmed) ends too. The
-      // same check the re-key makes, in this extension's core, from the keys the server shows for her now.
+      // The others that stay: one that cannot be sealed to again (her key changed, or she is not confirmed) ends too. Judged from
+      // the book without making a candidate of the core: not in the book, refused by the pin, a key this unlock found changed, or
+      // another generation than the book's. The stop's own answer (`ended`) is the core's word and names everyone it ended.
+      const book = await bookOf(env);
       /** @type {Array<{ email: string, why: "key_changed" | "unverified" }>} */
       const alsoEnds = [];
       for (const s of ofItem) {
-        if (stop.has(s.shareId) || s.paused) continue;
+        if (stop.has(s.shareId) || s.paused || !emailOk(s.recipient.email)) continue;
+        const contact = book.find((c) => c.accountId === s.recipient.accountId);
         /** @type {"key_changed" | "unverified" | null} */
         let why = null;
-        if (!s.recipient.keys) {
-          why = "unverified";
-        } else {
-          try {
-            const made = await candidateOf(env, s.recipient.accountId, s.recipient.keys, s.recipient.email);
-            why = made.state === "verified" ? null : made.state === "changed" ? "key_changed" : "unverified";
-            if (made.state === "changed") changed.add(s.recipient.accountId);
-          } catch (error) {
-            if (VAULT_GONE.includes(codeOf(error))) throw error;
-            why = "key_changed"; // keys older than the pin, or that do not verify: never sealed to
-          }
-        }
-        if (why !== null && emailOk(s.recipient.email)) alsoEnds.push({ email: s.recipient.email, why });
+        if (contact === undefined || !s.recipient.keys) why = "unverified";
+        else if (stateOf(contact, env) === "changed" || contact.refused || s.recipient.keys.key_generation !== contact.keyGeneration) why = "key_changed";
+        if (why !== null) alsoEnds.push({ email: s.recipient.email, why });
       }
       const summary = ownOf(env, itemId);
       return {
         ok: true,
-        stop_id: issue(session, { kind: "stop", itemId, stop: [...stop], emails }, STOP_TTL_MS),
+        stop_id: issue(session, { kind: "stop", itemId, stop: [...stop], emails }, null, STOP_TTL_MS),
         name: cut(summary?.name ?? "", NAME_MAX),
         stopping: [...stop].map((id) => emails.get(id)).filter(emailOk),
         also_ends: alsoEnds,
@@ -606,7 +703,7 @@ export function createShareFlow({
     if (stop === null) return { ok: false, reason: "stop_gone" };
     // A stop is made once: its reference goes now, whatever the answer.
     forget(session, args?.stop_id);
-    return run("share_stop", {}, async (env) => {
+    return run("share_stop", { write: true }, async (env) => {
       /** @type {string[]} */
       let ended = [];
       for (let tries = 0; ; tries += 1) {
@@ -641,7 +738,7 @@ export function createShareFlow({
     const session = sessionOf(args?.session);
     const share = lookup(session, args?.share_ref, "share");
     if (share === null) return Promise.resolve({ ok: false, reason: "not_found" });
-    return run("share_resume", {}, async (env) => {
+    return run("share_resume", { write: true }, async (env) => {
       await resumeIt(env, share.shareId);
       void env.maintain();
       return { ok: true };
@@ -669,6 +766,7 @@ export function createShareFlow({
   const table = {
     sharing_lookup: sharingLookup,
     sharing_waiting: sharingWaiting,
+    sharing_compare: sharingCompare,
     sharing_confirm: sharingConfirm,
     share_open: shareOpen,
     share_create: shareCreate,
@@ -696,6 +794,7 @@ export function createShareFlow({
         epoch += 1;
         sessions.clear();
         changed.clear();
+        live.clear();
         candidates = 0;
       });
     },

@@ -472,7 +472,7 @@ test("note_text_and_card_details_go_down_only_in_the_reply_of_item_edit_open", (
 
 /** The types of sharing from the extension's pages (spec Fase 1 § 10.1). */
 const SHARING_TYPES = [
-  "sharing_codes", "sharing_lookup", "sharing_waiting", "sharing_confirm", "share_open", "share_create", "share_outgoing", "share_stop_preview",
+  "sharing_codes", "sharing_lookup", "sharing_waiting", "sharing_compare", "sharing_confirm", "share_open", "share_create", "share_outgoing", "share_stop_preview",
   "share_stop", "share_resume",
 ];
 const REF32 = "ab".repeat(16);
@@ -488,6 +488,7 @@ test("sharing_types_are_ui_only_and_refuse_unknown_keys", () => {
   const requests = {
     sharing_lookup: { email: "kari@example.test" },
     sharing_waiting: { automatic: true },
+    sharing_compare: { sender_ref: REF32 },
     sharing_confirm: { candidate_id: REF32, verdict: "match" },
     share_open: { ref: "h1" },
     share_create: { dialog_id: REF32, contact_id: REF32 },
@@ -520,9 +521,12 @@ test("the_new_forbidden_keys_are_in_no_schema", () => {
     }
   }
   assert.deepEqual(holders, []);
-  // The checker finds one where it is planted (positive control), and the codec refuses them in a message.
-  const planted = { share_stop: { request: UI_TYPES.share_stop.request, reply: object({ ok: boolean(), ik_seal: string({ max: 8 }) }) } };
-  assert.ok(Object.values(planted).some((def) => keysOf(def.reply).includes("ik_seal")));
+  // The same loop finds one where it is planted (positive control), and the codec refuses them in a message.
+  /** @param {Record<string, any>} table */
+  const holdersOf = (table) => Object.entries(table).flatMap(([type, def]) => [def.request, def.reply].filter(Boolean).flatMap((schema) => keysOf(schema).filter((key) => NEW.includes(key)).map((key) => `${type}/${key}`)));
+  assert.deepEqual(holdersOf(UI_TYPES), []);
+  const planted = { ...UI_TYPES, share_stop: { request: UI_TYPES.share_stop.request, reply: object({ ok: boolean(), ik_seal: string({ max: 8 }) }) } };
+  assert.deepEqual(holdersOf(planted), ["share_stop/ik_seal"]);
   for (const key of NEW) {
     refuses(() => decode(ui("share_stop", { ok: true, [key]: "AAAA" }), UI_TYPES, { reply: true }), "bad_shape");
     refuses(() => decode(ui("sharing_lookup", { email: "a@example.test", [key]: "AAAA" }), UI_TYPES), "bad_shape");
@@ -537,7 +541,7 @@ test("the_sharing_code_shape_is_six_groups_of_five_digits", () => {
   }
   // The same shape in every answer that carries a code.
   for (const [type, body] of [
-    ["sharing_waiting", { ok: true, senders: [{ candidate_id: REF32, email: "a@example.test", sharing_code: "1", state: "unknown", items: 1 }] }],
+    ["sharing_compare", { ok: true, candidate_id: REF32, email: "a@example.test", sharing_code: "1", state: "unknown" }],
     ["sharing_codes", { ok: true, own: "1", own_state: "open", contacts: [] }],
   ]) refuses(() => decode(ui(/** @type {string} */ (type), body), UI_TYPES, { reply: true }), "bad_shape");
 });

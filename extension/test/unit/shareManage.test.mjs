@@ -12,6 +12,7 @@ import { SESSION, shareWorld } from "./shareWorld.mjs";
 const SAMPLES = /** @type {const} */ ([
   ["sharing_lookup", { email: "per@example.test" }],
   ["sharing_waiting", {}],
+  ["sharing_compare", { sender_ref: "ab".repeat(16) }],
   ["sharing_confirm", { candidate_id: "ab".repeat(16), verdict: "no_match" }],
   ["share_open", { ref: "h1" }],
   ["share_create", { dialog_id: "ab".repeat(16), contact_id: "cd".repeat(16) }],

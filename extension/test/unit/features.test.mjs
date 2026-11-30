@@ -384,7 +384,7 @@ test("every_message_type_is_a_u1_type_or_listed_as_a_type_of_the_save_feature", 
     "open_site", "search", "server_check", "settings", "sign_in", "state", "sync_accept_older", "sync_older_preview", "sync_retry",
     "sync_state", "unlock",
     // Sharing (L2) has no build flag: the Sharing page and the flows of sharing are in every build.
-    "sharing_codes", "sharing_lookup", "sharing_waiting", "sharing_confirm", "share_open", "share_create", "share_outgoing", "share_stop_preview", "share_stop", "share_resume",
+    "sharing_codes", "sharing_lookup", "sharing_waiting", "sharing_compare", "sharing_confirm", "share_open", "share_create", "share_outgoing", "share_stop_preview", "share_stop", "share_resume",
   ]);
   const all = [...Object.keys(UI_TYPES), ...Object.keys(CONTENT_TYPES)];
   const unaccounted = all.filter((type) => !FIRST_RELEASE_TYPES.includes(type) && !SAVE_PATHS.types.includes(type) && !UNLOCK_PATHS.types.includes(type) && !PASSKEY_PATHS.types.includes(type) && !EDIT_PATHS.types.includes(type));

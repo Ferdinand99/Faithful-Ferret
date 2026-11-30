@@ -945,20 +945,26 @@ export const UI_TYPES = defineTypes({
       { optional: ["reason", "candidate_id", "email", "sharing_code", "state", "here"] },
     ),
   },
-  // "Waiting for you": the people whose shares wait because they are not confirmed (or their key changed), each with the
-  // code of the keys their shares are signed with, a candidate to confirm, and how many items wait.
+  // "Waiting for you": the people whose shares wait because they are not confirmed (or their key changed), and how many items
+  // wait. No code yet: listing them makes nothing in the core. `sender_ref` names a person for `sharing_compare`.
   sharing_waiting: {
     request: object({ automatic: boolean() }, { optional: ["automatic"] }),
     reply: object(
       {
         ok: boolean(),
         reason,
-        senders: array(
-          object({ candidate_id: sharingRef, email, sharing_code: sharingCode, state: string({ max: 16, oneOf: ["unknown", "changed"] }), items: count }),
-          { max: 100 },
-        ),
+        senders: array(object({ sender_ref: sharingRef, email, state: string({ max: 16, oneOf: ["unknown", "changed"] }), items: count }), { max: 100 }),
       },
       { optional: ["reason", "senders"] },
+    ),
+  },
+  // "Confirm" on a waiting person: the comparison opens, with the code of the keys their shares are signed with (as
+  // `sharing_lookup` answers for an e-mail).
+  sharing_compare: {
+    request: object({ sender_ref: sharingRef }),
+    reply: object(
+      { ok: boolean(), reason, candidate_id: sharingRef, email, sharing_code: sharingCode, state: lookupState, here: boolean() },
+      { optional: ["reason", "candidate_id", "email", "sharing_code", "state", "here"] },
     ),
   },
   // The comparison's answer: "All 30 digits match" (`match`: confirmed and uploaded) or "They don't match" (`no_match`:
