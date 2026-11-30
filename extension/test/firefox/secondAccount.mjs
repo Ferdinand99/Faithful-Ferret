@@ -61,6 +61,17 @@ export async function vaultOf(context, account) {
  * @returns {Promise<Account>}
  */
 export async function makeSecondAccount(admin) {
+  return (await makeAccount(admin, { file: SECOND_FILE, prefix: "second" })).person;
+}
+
+/**
+ * The first account invites one more person, who joins in Chromium and is kept in `file`; the vault of the new account is
+ * never opened (the sheet is confirmed, "Open the vault" is not pressed). `keysSelf` is the status of `GET
+ * /api/sharing/keys/self` with the session the join left (404: the account has no user keys yet).
+ * @param {Account} admin @param {{ file: string, prefix: string }} where
+ * @returns {Promise<{ person: Account, keysSelf: number }>}
+ */
+export async function makeAccount(admin, { file, prefix }) {
   const browser = await chromiumBrowser();
   try {
     const adminContext = await browser.newContext();
@@ -85,7 +96,7 @@ export async function makeSecondAccount(admin) {
     await adminContext.close();
 
     const tag = randomBytes(5).toString("hex");
-    const person = { email: `second-${tag}@e2e.example.test`, password: `Second-${tag}-horse-battery`, secretKey: "", qrText: "" };
+    const person = { email: `${prefix}-${tag}@e2e.example.test`, password: `Second-${tag}-horse-battery`, secretKey: "", qrText: "" };
     const joinContext = await browser.newContext();
     const page = await joinContext.newPage();
     await page.goto(link);
@@ -104,9 +115,10 @@ export async function makeSecondAccount(admin) {
     await page.locator('[data-role="sk-typed"]').fill(person.secretKey);
     await page.locator('[data-role="confirm"]').click();
     await page.locator('[data-role="open-vault"]').waitFor({ timeout: SLOW });
+    const keysSelf = (await apiGet(page, "/api/sharing/keys/self")).status;
     await joinContext.close();
-    writeFileSync(SECOND_FILE, JSON.stringify(person));
-    return person;
+    writeFileSync(file, JSON.stringify(person));
+    return { person, keysSelf };
   } finally {
     await browser.close().catch(() => {});
   }

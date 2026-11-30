@@ -43,7 +43,7 @@ const CODE = /^[0-9]{5}( [0-9]{5}){5}$/;
 const OWN_STATES = Object.freeze(["waiting", "no_sharing_keys", "user_keys_older", "none"]);
 
 /** The states of a contact (`settings.sharing.state.<state>`). */
-const CONTACT_STATES = Object.freeze(["here", "elsewhere", "refused"]);
+const CONTACT_STATES = Object.freeze(["here", "elsewhere", "changed", "refused"]);
 
 /**
  * The groups of a sharing code, or null for anything else.

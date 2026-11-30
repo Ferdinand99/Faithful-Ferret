@@ -111,6 +111,7 @@
   "settings.sharing.no_contacts": "No contacts yet.",
   "settings.sharing.state.here": "Confirmed on this device",
   "settings.sharing.state.elsewhere": "Confirmed on another device",
+  "settings.sharing.state.changed": "Key changed: compare all 30 digits again",
   "settings.sharing.state.refused": "Key refused: this device does not trust the keys it was shown",
   "settings.sharing.locked": "Unlock the vault to see the sharing codes.",
   "settings.sharing.error": "The sharing codes could not be read. Try again in a moment.",

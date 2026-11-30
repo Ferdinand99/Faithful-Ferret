@@ -111,6 +111,7 @@
   "settings.sharing.no_contacts": "Ingen kontakter ennå.",
   "settings.sharing.state.here": "Bekreftet på denne enheten",
   "settings.sharing.state.elsewhere": "Bekreftet på en annen enhet",
+  "settings.sharing.state.changed": "Nøkkelen er endret: sammenlign alle 30 sifrene på nytt",
   "settings.sharing.state.refused": "Nøkkel avvist: denne enheten stoler ikke på nøklene den ble vist",
   "settings.sharing.locked": "Lås opp hvelvet for å se delingskodene.",
   "settings.sharing.error": "Delingskodene kunne ikke leses. Prøv igjen om litt.",

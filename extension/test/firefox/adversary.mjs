@@ -133,15 +133,18 @@ export async function documentsHolding(session, value) {
  * `account`: whose the browser and the extension are (the run's first account when not given). `prefs`: more preferences of
  * the profile.
  * @param {"release" | "esr"} channel
- * @param {{ grant?: string[], entries?: Partial<typeof ENTRIES>, account?: { email: string, password: string, secretKey: string, qrText?: string }, prefs?: Record<string, string | number | boolean> }} [options]
+ * `webVault: false` (with `account`): the web vault is never opened in the profile, so the extension is the account's only
+ * client (it then makes the account's user keys itself; L2 task EXT-a), and no device is revoked first.
+ * @param {{ grant?: string[], entries?: Partial<typeof ENTRIES>, account?: { email: string, password: string, secretKey: string, qrText?: string }, prefs?: Record<string, string | number | boolean>, webVault?: boolean }} [options]
  */
-export async function world(channel, { grant = [], entries = ENTRIES, account: chosen, prefs = {} } = {}) {
+export async function world(channel, { grant = [], entries = ENTRIES, account: chosen, prefs = {}, webVault = true } = {}) {
   const server = await fixtures();
   const session = await start(channel, prefs);
   const page = helpers(session);
-  const account = chosen ? await webVaultSignIn(session, channel, chosen) : await webVaultAccount(session, channel);
+  const extensionOnly = chosen !== undefined && webVault === false;
+  const account = chosen ? (extensionOnly ? chosen : await webVaultSignIn(session, channel, chosen)) : await webVaultAccount(session, channel);
   const vaultTab = await session.windowHandle();
-  await revokeLeftDevices(session);
+  if (!extensionOnly) await revokeLeftDevices(session);
   const bridgeTab = await session.newTab();
   await session.switchTo(bridgeTab);
   const signed = await extensionSignIn(session, account);

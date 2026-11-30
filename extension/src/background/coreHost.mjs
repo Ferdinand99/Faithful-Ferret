@@ -18,7 +18,7 @@
 // passes in as `ops`: the session's ops (session.mjs), which hold the account
 // session over the same client, the sync's ops (sync.mjs, with the offer ops
 // over offerWrite.mjs), the matching's ops (match.mjs) and the item ops of the
-// popup (fillFlow.mjs), the edit form's (editFlow.mjs) and the generator's (generator.mjs). The only other
+// popup (fillFlow.mjs), the edit form's (editFlow.mjs), sharing's (shareFlow.mjs) and the generator's (generator.mjs). The only other
 // code that passes ops in is the test build's hooks (the test build only),
 // which a release does not contain.
 //
@@ -52,6 +52,8 @@ export const LOCK_REASONS = Object.freeze(["timeout", "idle", "manual", "sign_ou
  * The edit form's (`item_edit_open`, `item_save`, `item_new_prefill`, `item_delete`, `item_undo`, `totp_preview`)
  * belong to the `edit` feature (editFlow.mjs); a build without the feature does not have them, and its handler refuses
  * their messages with `not_available`.
+ * The ops of sharing from the extension's pages (`sharing_lookup`, `sharing_waiting`, `sharing_confirm`, `share_open`,
+ * `share_create`, `share_outgoing`, `share_stop_preview`, `share_stop`, `share_resume`) are shareFlow.mjs's, in every build.
  */
 export const CORE_OPS = Object.freeze([
   "ping",
@@ -72,6 +74,15 @@ export const CORE_OPS = Object.freeze([
   "item_resolve",
   "item_discard",
   "sharing_codes",
+  "sharing_lookup",
+  "sharing_waiting",
+  "sharing_confirm",
+  "share_open",
+  "share_create",
+  "share_outgoing",
+  "share_stop_preview",
+  "share_stop",
+  "share_resume",
   "page_origin",
   "same_site",
   "display_host",

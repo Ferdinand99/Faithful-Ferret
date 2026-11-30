@@ -289,6 +289,7 @@ const isWebAddress = (url) => typeof url === "string" && url.length <= 2048 && /
  *   resultTimeoutMs?: number,
  *   editableBy?: ((summary: any) => boolean) | null,
  *   editReasonOf?: ((summary: any) => string | null) | null,
+ *   shareMarks?: ((itemId: string) => { shareable?: boolean, shared_out?: number }) | null,
  * }} options `source` is the page matching (null: no page has candidates, so nothing can be filled); `fillContext`
  *   notes what was filled where (null: nothing is noted); `generator` holds the generated values (null: no generated
  *   fill); `offers` is given what was filled so it can hold an offer to save it (null: no offer is made);
@@ -323,6 +324,7 @@ export function createFillHost({
   resultTimeoutMs = RESULT_TIMEOUT_MS,
   editableBy = null,
   editReasonOf = null,
+  shareMarks = null,
 }) {
   const refs = createRefs({ random });
   /** The frames of the fill that runs now, by request id. @type {Map<string, Pending>} */
@@ -536,6 +538,7 @@ export function createFillHost({
         urls,
         copyable,
         ...editMarks(entry.itemId, view),
+        ...shareMarksOf(entry.itemId),
       };
     });
   }
@@ -554,6 +557,22 @@ export function createFillHost({
     const reason = editReasonOf(summary) ?? (view?.read_only === true ? "read_only" : null);
     if (reason === null && editableBy(summary) === true) return { editable: true };
     return { editable: false, ...(typeof reason === "string" && EDIT_REASONS.includes(reason) ? { edit_reason: reason } : {}) };
+  }
+
+  /**
+   * Whether the popup may offer "Share" on an item and how many people the user shares it with now (sharing's marks,
+   * shareFlow.mjs); nothing while sharing does not run. A received item never offers it, and "Shared with N" comes from
+   * the outgoing list, never from a `shared` mark (that one is on received items only).
+   * @param {string} itemId
+   * @returns {{ shareable?: boolean, shared_out?: number }}
+   */
+  function shareMarksOf(itemId) {
+    if (typeof shareMarks !== "function") return {};
+    const got = shareMarks(itemId);
+    return {
+      ...(typeof got?.shareable === "boolean" ? { shareable: got.shareable } : {}),
+      ...(Number.isSafeInteger(got?.shared_out) && /** @type {number} */ (got.shared_out) >= 0 ? { shared_out: Math.min(/** @type {number} */ (got.shared_out), 10) } : {}),
+    };
   }
 
   /** @param {{ session: string, ref: string, field: string }} args */

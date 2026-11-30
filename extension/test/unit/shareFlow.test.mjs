@@ -1,0 +1,406 @@
+// Sharing from the extension's pages, the background's side (spec Fase 1 § 8.9 "The browser extension", § 2.4, § 10.1; L2
+// task EXT-a): the codes come from this extension's core, a comparison stores only on "match", a share goes only to a
+// contact confirmed with exactly the keys the server shows, a stop never waits for anyone and waits for a change of the
+// item to be sent, and every reference is bound to its page session and dies with a lock. The shared flows' own rules (the
+// book at base_rev + 1 and its 409, the re-key) are tested in the web vault; the real core and server in spec 73.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { ITEM, ITEM2, KARI, OLA, OTHER_SESSION, OWN_CODE, PASSWORD, PER, SESSION, codeOf, keysOf, shareWorld } from "./shareWorld.mjs";
+
+const REF = /^[0-9a-f]{32}$/;
+
+/** Adds Per to the book (confirmed here) and shares the item with Kari and Per, as the server holds it. @param {any} w */
+async function sharedWithTwo(w) {
+  w.core.book.set(PER, { email: "per@example.test", keys: keysOf(PER, 1), here: false });
+  const open = await w.call("share_open", { ref: "h1" });
+  for (const email of ["kari@example.test", "per@example.test"]) {
+    const contact = open.contacts.find((/** @type {any} */ c) => c.email === email);
+    assert.deepEqual((await w.call("share_create", { dialog_id: open.dialog_id, contact_id: contact.contact_id })).ok, true, email);
+  }
+  return w.server.shares.map((/** @type {any} */ s) => s.share_id);
+}
+
+test("lookup_gives_a_candidate_with_the_code_from_the_extensions_wasm", async () => {
+  const w = await shareWorld();
+  const reply = await w.call("sharing_lookup", { email: "per@example.test" });
+  // The code is the core's, for exactly the keys the server showed (the fake core makes it as the real one is asked to).
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  assert.equal(reply.sharing_code, codeOf(PER, keysOf(PER, 1)));
+  assert.equal(reply.state, "unknown");
+  assert.equal(reply.here, false);
+  assert.match(reply.candidate_id, REF);
+  assert.deepEqual(w.core.calls, [["contact_candidate", PER]]);
+  // The e-mail went in the body, never in the address.
+  assert.deepEqual(w.server.log.map((/** @type {any} */ [m, p]) => `${m} ${p}`), ["POST /api/sharing/lookup"]);
+  assert.equal(w.server.log[0][2].email, "per@example.test");
+  // A contact confirmed here with the same keys is verified, and says so.
+  const kari = await w.call("sharing_lookup", { email: "kari@example.test" });
+  assert.deepEqual([kari.state, kari.here], ["verified", true]);
+  // The server's refusals and a missing network have their reasons; an unknown e-mail asks nothing of the core.
+  assert.deepEqual(await w.call("sharing_lookup", { email: "nobody@example.test" }), { ok: false, reason: "not_found" });
+  w.server.fail.set("/api/sharing/lookup", [[409, "no_sharing_keys"], [429, "throttled"]]);
+  assert.deepEqual(await w.call("sharing_lookup", { email: "per@example.test" }), { ok: false, reason: "no_sharing_keys" });
+  assert.deepEqual(await w.call("sharing_lookup", { email: "per@example.test" }), { ok: false, reason: "throttled" });
+  w.state.online = false;
+  const before = w.server.log.length;
+  assert.deepEqual(await w.call("sharing_lookup", { email: "per@example.test" }), { ok: false, reason: "offline" });
+  assert.equal(w.server.log.length, before, "nothing is sent offline");
+});
+
+test("a_match_confirms_the_contact_and_uploads_the_book_at_base_rev_plus_one", async () => {
+  const w = await shareWorld();
+  const found = await w.call("sharing_lookup", { email: "per@example.test" });
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: found.candidate_id, verdict: "match" }), { ok: true, added: true });
+  // The shared flow is given exactly the keys whose code the user compared, the inbox's active shares and the env.
+  assert.equal(w.confirmed.length, 1);
+  const { env, pending } = w.confirmed[0];
+  assert.equal(pending.accountId, PER);
+  assert.deepEqual(pending.keys, keysOf(PER, 1));
+  assert.equal(pending.code, found.sharing_code);
+  assert.deepEqual(env.active, []);
+  assert.equal(typeof env.record.save, "function");
+  // The person's waiting shares are read again at once.
+  assert.equal(w.state.refreshes, 1);
+  // The reference was good for one answer.
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: found.candidate_id, verdict: "match" }), { ok: false, reason: "candidate_gone" });
+  // The book now holds Per: the dialog lists Per as confirmed here.
+  const open = await w.call("share_open", { ref: "h1" });
+  assert.deepEqual(open.contacts.map((/** @type {any} */ c) => [c.email, c.state]).sort(), [["kari@example.test", "here"], ["per@example.test", "here"]]);
+});
+
+test("no_match_stores_nothing_and_drops_the_candidate", async () => {
+  const w = await shareWorld();
+  const found = await w.call("sharing_lookup", { email: "per@example.test" });
+  const sent = w.server.log.length;
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: found.candidate_id, verdict: "no_match" }), { ok: true, added: false });
+  assert.equal(w.confirmed.length, 0, "no book is made or uploaded");
+  assert.equal(w.server.log.length, sent, "no request");
+  assert.equal(w.core.book.has(PER), false);
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: found.candidate_id, verdict: "match" }), { ok: false, reason: "candidate_gone" });
+});
+
+test("a_409_on_the_book_reloads_merges_and_confirms_once_more", async () => {
+  // The shared flow reads the book again on 409 and confirms on top of it with the same keys (tested in the web vault); when the
+  // book keeps moving under it, the extension says the contacts changed. A full book, and a candidate the core dropped, too.
+  const w = await shareWorld();
+  for (const [failure, reason] of [[[409, "conflict"], "contacts_changed"], [["core", "contacts_full"], "contacts_full"], [["core", "invalid_handle"], "candidate_gone"], [[0, "network"], "offline"]]) {
+    const found = await w.call("sharing_lookup", { email: "per@example.test" });
+    w.server.fail.set("confirm", [failure]);
+    assert.deepEqual(await w.call("sharing_confirm", { candidate_id: found.candidate_id, verdict: "match" }), { ok: false, reason }, String(failure));
+  }
+  assert.equal(w.core.book.has(PER), false);
+});
+
+test("a_changed_key_is_changed_until_confirmed_again", async () => {
+  const w = await shareWorld();
+  // Kari rotated her keys: the server shows newer ones than the book holds.
+  w.server.accounts.get("kari@example.test").keys = keysOf(KARI, 2);
+  const found = await w.call("sharing_lookup", { email: "kari@example.test" });
+  assert.deepEqual([found.state, found.sharing_code], ["changed", codeOf(KARI, keysOf(KARI, 2))]);
+  // The dialog shows her as changed, and refuses to share with her before any request.
+  let open = await w.call("share_open", { ref: "h1" });
+  assert.equal(open.contacts.find((/** @type {any} */ c) => c.email === "kari@example.test").state, "changed");
+  // Confirmed again with the new keys: confirmed here, and the share goes.
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: found.candidate_id, verdict: "match" }), { ok: true, added: true });
+  open = await w.call("share_open", { ref: "h1" });
+  const kari = open.contacts.find((/** @type {any} */ c) => c.email === "kari@example.test");
+  assert.equal(kari.state, "here");
+  assert.equal((await w.call("share_create", { dialog_id: open.dialog_id, contact_id: kari.contact_id })).ok, true);
+});
+
+test("confirming_a_waiting_sender_opens_their_shares_at_once", async () => {
+  const w = await shareWorld();
+  // Ola shares two items with the user, who has not confirmed Ola: the feed lists them as waiting.
+  w.state.waiting = [
+    { shareId: "e1".repeat(16), sharerId: OLA, sharerEmail: "ola@example.test", state: "unverified", code: "share_unverified" },
+    { shareId: "e2".repeat(16), sharerId: OLA, sharerEmail: "ola@example.test", state: "unverified", code: "share_unverified" },
+  ];
+  w.server.inbox = w.state.waiting.map((x) => ({ share_id: x.shareId, sharer_id: OLA, sharer_email: "ola@example.test", sharer_keys: keysOf(OLA, 1) }));
+  const waiting = await w.call("sharing_waiting", {});
+  assert.equal(waiting.ok, true);
+  assert.deepEqual(waiting.senders.map((/** @type {any} */ s) => [s.email, s.sharing_code, s.state, s.items]), [["ola@example.test", codeOf(OLA, keysOf(OLA, 1)), "unknown", 2]]);
+  // The code is of the keys the shares are signed with (the inbox's), made in this core.
+  assert.deepEqual(w.core.calls.at(-1), ["contact_candidate", OLA]);
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: waiting.senders[0].candidate_id, verdict: "match" }), { ok: true, added: true });
+  assert.deepEqual(w.confirmed[0].pending.keys, keysOf(OLA, 1));
+  assert.equal(w.state.refreshes, 1, "the feed reads the inbox again: the waiting shares open");
+  // Nothing waits: no inbox read, no candidate.
+  w.state.waiting = [];
+  const calls = w.core.calls.length;
+  assert.deepEqual(await w.call("sharing_waiting", { automatic: true }), { ok: true, senders: [] });
+  assert.equal(w.core.calls.length, calls);
+});
+
+test("share_refuses_an_unverified_or_changed_contact_before_any_request", async () => {
+  const w = await shareWorld();
+  w.core.book.set(PER, { email: "per@example.test", keys: keysOf(PER, 1), here: true, refused: true });
+  const open = await w.call("share_open", { ref: "h1" });
+  const per = open.contacts.find((/** @type {any} */ c) => c.email === "per@example.test");
+  assert.equal(per.state, "refused");
+  const sent = w.server.log.length;
+  assert.deepEqual(await w.call("share_create", { dialog_id: open.dialog_id, contact_id: per.contact_id }), { ok: false, reason: "contact_key_changed" });
+  assert.equal(w.server.log.length, sent, "no request at all");
+  // The e-mail now names another account: never shared with that one.
+  const kari = open.contacts.find((/** @type {any} */ c) => c.email === "kari@example.test");
+  const kariAccount = w.server.accounts.get("kari@example.test");
+  w.server.accounts.set("kari@example.test", { id: OLA, keys: keysOf(OLA, 1) });
+  assert.deepEqual(await w.call("share_create", { dialog_id: open.dialog_id, contact_id: kari.contact_id }), { ok: false, reason: "contact_unverified" });
+  // The server shows other keys for Kari than the book: refused after the look-up, before /api/sharing/shares.
+  w.server.accounts.set("kari@example.test", { ...kariAccount, keys: keysOf(KARI, 1, "swapped") });
+  assert.deepEqual(await w.call("share_create", { dialog_id: open.dialog_id, contact_id: kari.contact_id }), { ok: false, reason: "contact_key_changed" });
+  // From then on she is `changed` on this device: refused before any request, until she is confirmed again.
+  const sentNow = w.server.log.length;
+  assert.deepEqual(await w.call("share_create", { dialog_id: open.dialog_id, contact_id: kari.contact_id }), { ok: false, reason: "contact_key_changed" });
+  assert.equal(w.server.log.length, sentNow);
+  assert.equal(w.server.log.some((/** @type {any} */ [, p]) => p === "/api/sharing/shares"), false, "no share was asked for");
+  assert.equal(w.core.calls.some((/** @type {any} */ c) => c[0] === "share_seal"), false, "nothing was sealed");
+});
+
+test("share_refuses_a_shared_item_and_every_item_editableBy_refuses", async () => {
+  const w = await shareWorld();
+  // A received item (h3 names the sharer's item id of a received share).
+  assert.deepEqual(await w.call("share_open", { ref: "h3" }), { ok: false, reason: "shared_read_only" });
+  // An own item the edit form's gate refuses (damaged): not shareable, with the gate's reason.
+  assert.deepEqual(await w.call("share_open", { ref: "h2" }), { ok: false, reason: "not_shareable", edit_reason: "damaged" });
+  // A reference this session never got, and one of another session.
+  assert.deepEqual(await w.call("share_open", { ref: "h9" }), { ok: false, reason: "not_found" });
+  assert.deepEqual(await w.call("share_open", { ref: "h1" }, OTHER_SESSION), { ok: false, reason: "not_found" });
+  assert.deepEqual(w.server.log, [], "nothing asked of the server");
+  // The item view's marks say the same: Share on an own item only, and how many it is shared with.
+  assert.deepEqual(w.flow.marks("d1".repeat(16)), { shareable: false });
+  assert.deepEqual(w.flow.marks(ITEM2), { shareable: false });
+  assert.deepEqual(w.flow.marks(ITEM), { shareable: true });
+  w.state.outgoing = [{ shareId: "f1".repeat(16), itemId: ITEM, recipient: { accountId: KARI, email: "kari@example.test", keyGeneration: 1 }, paused: false, createdAt: 1 }];
+  assert.deepEqual(w.flow.marks(ITEM), { shareable: true, shared_out: 1 });
+});
+
+test("each_refusal_of_the_server_has_its_reason", async () => {
+  const w = await shareWorld();
+  const open = await w.call("share_open", { ref: "h1" });
+  const kari = open.contacts.find((/** @type {any} */ c) => c.email === "kari@example.test");
+  const share = () => w.call("share_create", { dialog_id: open.dialog_id, contact_id: kari.contact_id });
+  for (const [failure, reason] of /** @type {const} */ ([
+    [[404, "not_found"], "not_found"],
+    [[409, "key_changed"], "key_changed"],
+    [[413, "quota_exceeded"], "quota_exceeded"],
+    [[409, "conflict"], "conflict"],
+    [[409, "conflict", { current_rev: 9 }], "item_changed"],
+    [[429, "throttled"], "throttled"],
+    [[0, "network"], "offline"],
+    [[422, "grant_invalid"], "internal"],
+  ])) {
+    w.server.fail.set("/api/sharing/shares", [/** @type {any} */ (failure)]);
+    assert.deepEqual(await share(), { ok: false, reason }, String(failure));
+  }
+  // The look-up's own: no keys for the person.
+  w.server.fail.set("/api/sharing/lookup", [[409, "no_sharing_keys"]]);
+  assert.deepEqual(await share(), { ok: false, reason: "no_sharing_keys" });
+  // A dialog or a contact that is not this session's.
+  assert.deepEqual(await w.call("share_create", { dialog_id: "00".repeat(16), contact_id: kari.contact_id }), { ok: false, reason: "dialog_gone" });
+  assert.deepEqual(await w.call("share_create", { dialog_id: open.dialog_id, contact_id: kari.contact_id }, OTHER_SESSION), { ok: false, reason: "dialog_gone" });
+  // And the share goes, with the guard's reading open (closed again) and the sharer's side asked to run.
+  const done = await share();
+  assert.equal(done.ok, true);
+  assert.deepEqual(done.recipients.map((/** @type {any} */ r) => [r.email, r.state, r.paused]), [["kari@example.test", "here", false]]);
+  assert.ok(w.opened.open > 0);
+  assert.equal(w.opened.closed, w.opened.open, "every reading open of the item is closed again, also after a refusal");
+  assert.ok(w.state.maintains >= 1);
+});
+
+test("stop_names_the_recipients_whose_share_also_ends_and_never_blocks", async () => {
+  const w = await shareWorld();
+  const [toKari, toPer] = await sharedWithTwo(w);
+  // Per's key changed since: the server shows other keys. A stop for Kari ends Per's share too, and says so first.
+  w.server.accounts.get("per@example.test").keys = keysOf(PER, 2);
+  const outgoing = await w.call("share_outgoing", {});
+  const kariRef = outgoing.shares.find((/** @type {any} */ s) => s.email === "kari@example.test").share_ref;
+  const preview = await w.call("share_stop_preview", { share_refs: [kariRef] });
+  assert.equal(preview.ok, true);
+  assert.deepEqual(preview.stopping, ["kari@example.test"]);
+  assert.deepEqual(preview.also_ends, [{ email: "per@example.test", why: "key_changed" }]);
+  assert.equal(preview.name, "Netflix");
+  assert.match(preview.stop_id, REF);
+  const stopped = await w.call("share_stop", { stop_id: preview.stop_id });
+  assert.equal(stopped.ok, true);
+  assert.deepEqual(stopped.ended.sort(), ["kari@example.test", "per@example.test"]);
+  assert.equal(stopped.offer_change, true, "a login: offer a new password");
+  assert.equal(stopped.edit_ref, "e1", "an edit reference of this session for the edit form");
+  assert.deepEqual(w.issued.at(-1), [SESSION, "copy", { purpose: "copy", itemId: ITEM }]);
+  // One request: Kari asked for, Per moved into the stop because she cannot be sealed to again.
+  const stops = w.server.log.filter((/** @type {any} */ [m, p]) => m === "POST" && p === "/api/sharing/stop");
+  assert.equal(stops.length, 1);
+  assert.deepEqual(stops[0][2].stop.sort(), [toKari, toPer].sort());
+  assert.deepEqual(stops[0][2].reseal, []);
+  assert.deepEqual(w.server.shares, []);
+  // A stop is made once.
+  assert.deepEqual(await w.call("share_stop", { stop_id: preview.stop_id }), { ok: false, reason: "stop_gone" });
+});
+
+test("stop_refuses_with_sync_pending_while_the_item_waits_or_conflicts", async () => {
+  const w = await shareWorld();
+  await sharedWithTwo(w);
+  const outgoing = await w.call("share_outgoing", {});
+  const preview = await w.call("share_stop_preview", { share_refs: [outgoing.shares[0].share_ref] });
+  w.pending.add(ITEM);
+  const sent = w.server.log.filter((/** @type {any} */ [, p]) => p === "/api/sharing/stop").length;
+  assert.deepEqual(await w.call("share_stop", { stop_id: preview.stop_id }), { ok: false, reason: "sync_pending" });
+  assert.equal(w.server.log.filter((/** @type {any} */ [, p]) => p === "/api/sharing/stop").length, sent, "nothing is sent");
+  assert.equal(w.server.shares.length, 2);
+});
+
+test("stop_rekeys_and_reseals_in_one_request_and_retries_shares_changed_once", async () => {
+  const w = await shareWorld();
+  const [toKari, toPer] = await sharedWithTwo(w);
+  const outgoing = await w.call("share_outgoing", {});
+  const kariRef = outgoing.shares.find((/** @type {any} */ s) => s.email === "kari@example.test").share_ref;
+  let preview = await w.call("share_stop_preview", { share_refs: [kariRef] });
+  assert.deepEqual(preview.also_ends, []);
+  // The server answers shares_changed once (another device changed the shares): the stop is made once more, and goes.
+  w.server.fail.set("/api/sharing/stop", [[409, "shares_changed"]]);
+  const stopped = await w.call("share_stop", { stop_id: preview.stop_id });
+  assert.deepEqual(stopped.ended, ["kari@example.test"]);
+  const stops = w.server.log.filter((/** @type {any} */ [m, p]) => m === "POST" && p === "/api/sharing/stop");
+  assert.equal(stops.length, 2, "tried once more");
+  // The item key is new (`rekey_item`), and Per's share is sealed again to it in the same request.
+  assert.deepEqual(stops[1][2].stop, [toKari]);
+  assert.deepEqual(stops[1][2].reseal.map((/** @type {any} */ r) => r.share_id), [toPer]);
+  assert.ok(w.core.calls.some((/** @type {any} */ c) => c[0] === "rekey_item"));
+  // A second shares_changed in a row is the answer.
+  const again = await w.call("share_outgoing", {});
+  preview = await w.call("share_stop_preview", { share_refs: [again.shares[0].share_ref] });
+  w.server.fail.set("/api/sharing/stop", [[409, "shares_changed"], [409, "shares_changed"]]);
+  assert.deepEqual(await w.call("share_stop", { stop_id: preview.stop_id }), { ok: false, reason: "shares_changed" });
+  // A stop of shares of two items at once is not one stop.
+  const both = await w.call("share_outgoing", {});
+  assert.deepEqual(await w.call("share_stop_preview", { share_refs: [both.shares[0].share_ref, "00".repeat(16)] }), { ok: false, reason: "shares_changed" });
+});
+
+test("share_stop_and_resume_are_online_only", async () => {
+  const w = await shareWorld();
+  await sharedWithTwo(w);
+  const outgoing = await w.call("share_outgoing", {});
+  const preview = await w.call("share_stop_preview", { share_refs: [outgoing.shares[0].share_ref] });
+  w.server.shares[1].paused = true;
+  const paused = (await w.call("share_outgoing", {})).shares.find((/** @type {any} */ s) => s.paused);
+  w.state.online = false;
+  const sent = w.server.log.length;
+  for (const [type, body] of [["share_stop", { stop_id: preview.stop_id }], ["share_resume", { share_ref: paused.share_ref }], ["share_outgoing", {}], ["share_open", { ref: "h1" }], ["sharing_waiting", {}]]) {
+    assert.deepEqual(await w.call(/** @type {string} */ (type), body), { ok: false, reason: "offline" }, String(type));
+  }
+  assert.equal(w.server.log.length, sent, "nothing is sent");
+  // Online again: "Continue sharing" resumes with a re-key of the item.
+  w.state.online = true;
+  assert.deepEqual(await w.call("share_resume", { share_ref: paused.share_ref }), { ok: true });
+  assert.ok(w.server.log.some((/** @type {any} */ [m, p]) => m === "POST" && /\/resume$/.test(p)));
+  assert.equal(w.server.shares.every((/** @type {any} */ s) => !s.paused), true);
+});
+
+test("user_keys_missing_says_so_and_makes_nothing", async () => {
+  // While the user keys are not open (the extension makes them after the unlock, or they could not be read), no flow of
+  // sharing runs: nothing is looked up, shared or stopped.
+  const w = await shareWorld({ keys: false });
+  for (const [type, body] of [["sharing_lookup", { email: "per@example.test" }], ["share_open", { ref: "h1" }], ["share_outgoing", {}], ["sharing_waiting", {}]]) {
+    assert.deepEqual(await w.call(/** @type {string} */ (type), body), { ok: false, reason: "user_keys_missing" }, String(type));
+  }
+  assert.deepEqual(w.server.log, []);
+  assert.deepEqual(w.flow.marks(ITEM), { shareable: false }, "no Share while the keys are not open");
+  // No sharing at all (the vault runs without a feed).
+  w.state.running = false;
+  assert.deepEqual(await w.call("share_outgoing", {}), { ok: false, reason: "sync_not_running" });
+  assert.deepEqual(w.flow.marks(ITEM), {});
+});
+
+test("every_reference_dies_with_the_lock_and_the_session", async () => {
+  const w = await shareWorld();
+  await sharedWithTwo(w);
+  const found = await w.call("sharing_lookup", { email: "per@example.test" });
+  const open = await w.call("share_open", { ref: "h1" });
+  const outgoing = await w.call("share_outgoing", {});
+  const preview = await w.call("share_stop_preview", { share_refs: [outgoing.shares[0].share_ref] });
+  // A lock: every kind of reference is worth nothing after it.
+  w.lock();
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: found.candidate_id, verdict: "match" }), { ok: false, reason: "candidate_gone" });
+  assert.deepEqual(await w.call("share_create", { dialog_id: open.dialog_id, contact_id: open.contacts[0]?.contact_id ?? "00".repeat(16) }), { ok: false, reason: "dialog_gone" });
+  assert.deepEqual(await w.call("share_stop", { stop_id: preview.stop_id }), { ok: false, reason: "stop_gone" });
+  assert.deepEqual(await w.call("share_resume", { share_ref: outgoing.shares[0].share_ref }), { ok: false, reason: "not_found" });
+  // The end of a session ends its references, and only its own.
+  const mine = await w.call("share_outgoing", {});
+  const theirs = await w.call("share_outgoing", {}, OTHER_SESSION);
+  w.flow.endSession(SESSION);
+  assert.deepEqual(await w.call("share_stop_preview", { share_refs: [mine.shares[0].share_ref] }), { ok: false, reason: "shares_changed" });
+  assert.equal((await w.call("share_stop_preview", { share_refs: [theirs.shares[0].share_ref] }, OTHER_SESSION)).ok, true);
+  // References expire: 15 minutes, a stop 5.
+  const later = await w.call("share_outgoing", {}, OTHER_SESSION);
+  const stop = await w.call("share_stop_preview", { share_refs: [later.shares[0].share_ref] }, OTHER_SESSION);
+  w.clock.now += 5 * 60_000;
+  assert.deepEqual(await w.call("share_stop", { stop_id: stop.stop_id }, OTHER_SESSION), { ok: false, reason: "stop_gone" });
+  assert.equal((await w.call("share_stop_preview", { share_refs: [later.shares[0].share_ref] }, OTHER_SESSION)).ok, true, "a share's reference still holds");
+  w.clock.now += 10 * 60_000;
+  assert.deepEqual(await w.call("share_stop_preview", { share_refs: [later.shares[0].share_ref] }, OTHER_SESSION), { ok: false, reason: "shares_changed" });
+});
+
+test("a_reference_of_another_session_is_worth_nothing", async () => {
+  const w = await shareWorld();
+  await sharedWithTwo(w);
+  const found = await w.call("sharing_lookup", { email: "per@example.test" });
+  const outgoing = await w.call("share_outgoing", {});
+  const open = await w.call("share_open", { ref: "h1" });
+  const preview = await w.call("share_stop_preview", { share_refs: [outgoing.shares[0].share_ref] });
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: found.candidate_id, verdict: "match" }, OTHER_SESSION), { ok: false, reason: "candidate_gone" });
+  assert.deepEqual(await w.call("share_create", { dialog_id: open.dialog_id, contact_id: open.contacts[0]?.contact_id ?? "00".repeat(16) }, OTHER_SESSION), { ok: false, reason: "dialog_gone" });
+  assert.deepEqual(await w.call("share_stop_preview", { share_refs: [outgoing.shares[0].share_ref] }, OTHER_SESSION), { ok: false, reason: "shares_changed" });
+  assert.deepEqual(await w.call("share_stop", { stop_id: preview.stop_id }, OTHER_SESSION), { ok: false, reason: "stop_gone" });
+  assert.deepEqual(await w.call("share_resume", { share_ref: outgoing.shares[0].share_ref }, OTHER_SESSION), { ok: false, reason: "not_found" });
+  // Still good in its own session.
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: found.candidate_id, verdict: "no_match" }), { ok: true, added: false });
+  // A session name that is not one is refused outright.
+  await assert.rejects(w.flow.ops.share_outgoing.run({}, { session: "x" }), (/** @type {any} */ e) => e.code === "invalid_input");
+});
+
+test("the_core_s_candidate_limit_drops_the_references_with_it", async () => {
+  // The core keeps 16 candidates and drops them all at the 17th: a reference to one of them is gone with it, never a reference
+  // to a candidate of other keys.
+  const w = await shareWorld();
+  const first = await w.call("sharing_lookup", { email: "per@example.test" });
+  for (let n = 0; n < 15; n += 1) await w.call("sharing_lookup", { email: "kari@example.test" });
+  const last = await w.call("sharing_lookup", { email: "ola@example.test" });
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: first.candidate_id, verdict: "match" }), { ok: false, reason: "candidate_gone" });
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: last.candidate_id, verdict: "match" }), { ok: true, added: true });
+  assert.equal(w.confirmed.at(-1).pending.accountId, OLA);
+});
+
+test("sharing_replies_carry_no_key_material_and_no_stored_secret", async () => {
+  const w = await shareWorld();
+  /** Every reply of the nine types, as the page gets them. @type {any[]} */
+  const replies = [];
+  const keep = async (/** @type {string} */ type, /** @type {any} */ body) => {
+    const reply = await w.call(type, body);
+    replies.push(reply);
+    return reply;
+  };
+  w.state.waiting = [{ shareId: "e1".repeat(16), sharerId: OLA, sharerEmail: "ola@example.test", state: "key_changed", code: "share_key_changed" }];
+  w.server.inbox = [{ share_id: "e1".repeat(16), sharer_id: OLA, sharer_email: "ola@example.test", sharer_keys: keysOf(OLA, 1), ik_seal: "SEAL", grant_sig: "SIG" }];
+  const found = await keep("sharing_lookup", { email: "per@example.test" });
+  await keep("sharing_waiting", {});
+  await keep("sharing_confirm", { candidate_id: found.candidate_id, verdict: "match" });
+  const open = await keep("share_open", { ref: "h1" });
+  for (const c of open.contacts) await keep("share_create", { dialog_id: open.dialog_id, contact_id: c.contact_id });
+  const outgoing = await keep("share_outgoing", {});
+  const preview = await keep("share_stop_preview", { share_refs: [outgoing.shares[0].share_ref] });
+  await keep("share_stop", { stop_id: preview.stop_id });
+  w.server.shares[0].paused = true;
+  const paused = await keep("share_outgoing", {});
+  await keep("share_resume", { share_ref: paused.shares[0].share_ref });
+  const text = JSON.stringify(replies);
+  // The canaries: every public key, seal, signature and seed the server or the core handled, the account and share and item
+  // ids, and the item's password.
+  const canaries = [
+    ...[KARI, PER, OLA].flatMap((id) => [id, ...Object.values(keysOf(id, 1)).filter((v) => typeof v === "string")]),
+    ITEM, ITEM2, ...w.server.shares.map((/** @type {any} */ s) => s.share_id), "e1".repeat(16), "SEAL", "SIG", PASSWORD, OWN_CODE.replaceAll(" ", ""),
+    "keys_wrap", "seed_s", "seed_x", "ik_seal", "grant_sig", "sign_public", "seal_public", "self_sig", "share_id", "item_id", "account_id",
+  ];
+  for (const canary of canaries) assert.equal(text.includes(canary), false, `a reply carries ${canary}`);
+  // Positive control: the check finds a canary where one is planted.
+  assert.ok(JSON.stringify([...replies, { leaked: keysOf(PER, 1).sign_public }]).includes(keysOf(PER, 1).sign_public));
+  assert.ok(replies.length >= 9 && replies.every((r) => r.ok === true), JSON.stringify(replies.map((r) => r.reason)));
+});

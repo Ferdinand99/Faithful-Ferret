@@ -81,6 +81,7 @@ export const WITHOUT_SHARED_IMPORTS = Object.freeze({
   "src/background/session.mjs": "export {};\n",
   "src/background/pinSession.mjs": "export {};\n",
   "src/background/sync.mjs": "export {};\n",
+  "src/background/shareFlow.mjs": "export {};\n",
   "src/background/passkeyWrite.mjs": "export {};\n",
   "src/pages/passkey.mjs": "export {};\n",
   "src/pages/passkeyChooser.mjs": "export {};\n",
