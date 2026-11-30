@@ -24,10 +24,11 @@
 //   light and dark.
 // - not_matching_in_the_extension_adds_no_contact_and_sharing_is_refused: C looks the second account up on the Sharing page and
 //   answers "They don't match": no contact; the dialog offers no Share for it, and a comparison in the dialog stores nothing.
+//   Without the server, "Look up" on the page says sharing needs a connection.
 // - a_share_made_in_the_extension_stops_in_the_web_vault_and_the_other_way: a share made in the popup is stopped in C's web
 //   vault; a share made in C's web vault is stopped in the popup's dialog, which offers "Change password now": the edit form
 //   opens with a new generated password. D's web vault loses the item both times.
-// - leak_tap_finds_no_seed_ik_or_password_after_the_sharing_flows: during the flows above, the background's messages, the
+// - leak_tap_finds_no_item_password_after_the_sharing_flows (the brief's leak tap): during the flows above, the background's messages, the
 //   browser's requests, the console, storage.local, storage.session and IndexedDB were watched for the item's password: never
 //   found (each scan with its control). The seeds and item keys never leave the extension's core and cannot be named from
 //   here; the unit tests' canaries cover them (shareFlow.test.mjs).
@@ -536,6 +537,19 @@ test("not_matching_in_the_extension_adds_no_contact_and_sharing_is_refused", asy
         const contacts = await w.session.content(() => [...document.querySelectorAll('[data-role="sharing-contact-email"]')].map((n) => n.textContent));
         assert.equal(contacts.includes(second.email), false, `${channel}: no contact added`);
       }
+      // Without the server: the page says sharing needs a connection.
+      await setOffline(w.session, true);
+      try {
+        const offline = say("sharing.error.offline");
+        await w.session.waitFor(async () => {
+          await addContact(w, `nobody-${randomBytes(3).toString("hex")}@example.test`);
+          await sleep(500);
+          return (await w.page.text('[data-role="sharing-error"]')) === offline;
+        }, SLOW, "the offline refusal on the page");
+        assert.equal(await w.page.visible('[data-role="compare-step"]'), false);
+      } finally {
+        await setOffline(w.session, false);
+      }
       await page.close();
       // The dialog offers no "Share" for the second account; a comparison in it that does not match stores nothing either.
       const name = /** @type {string} */ (w.named.host);
@@ -707,7 +721,7 @@ test("a_share_made_in_the_extension_stops_in_the_web_vault_and_the_other_way", a
   }
 });
 
-test("leak_tap_finds_no_seed_ik_or_password_after_the_sharing_flows", () => {
+test("leak_tap_finds_no_item_password_after_the_sharing_flows", () => {
   for (const channel of channels()) {
     const seen = leaks.get(channel);
     assert.ok(seen, `${channel}: the cross-client stop ran first`);
