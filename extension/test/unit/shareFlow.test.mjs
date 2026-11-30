@@ -577,3 +577,114 @@ test("writes_wait_while_the_keys_come_from_the_device_s_copy", async () => {
   // Reads still answer.
   assert.equal((await w.call("share_outgoing", {})).ok, true);
 });
+
+// ------------------------------------------------------------------------------------------------ L2 task EXT-b: the Sharing page's own reads
+
+test("the_overview_lists_contacts_with_references_held_choices_and_ended_shares", async () => {
+  const w = await shareWorld();
+  w.core.book.set(PER, { email: "per@example.test", keys: keysOf(PER, 1), here: false, refused: true });
+  w.state.held = [ITEM, "f0".repeat(16)];
+  w.state.ended = [{ shareId: "e9".repeat(16), itemId: ITEM, email: "ola@example.test" }];
+  const sent = w.server.log.length;
+  const reply = await w.call("sharing_overview", {});
+  assert.equal(reply.ok, true, JSON.stringify(reply));
+  assert.deepEqual(reply.contacts.map((/** @type {any} */ c) => [c.email, c.sharing_code, c.state]), [
+    ["kari@example.test", codeOf(KARI, keysOf(KARI, 1)), "here"],
+    ["per@example.test", codeOf(PER, keysOf(PER, 1)), "refused"],
+  ]);
+  for (const c of reply.contacts) assert.match(c.contact_id, REF);
+  // The held choices by name (an item no longer in the list has no name), and the share a re-key ended, by name and person.
+  assert.deepEqual(reply.held, ["Netflix", ""]);
+  assert.deepEqual(reply.ended.map((/** @type {any} */ e) => [e.item_name, e.email]), [["Netflix", "ola@example.test"]]);
+  assert.match(reply.ended[0].ended_ref, REF);
+  assert.equal(w.server.log.length, sent, "the overview sends nothing");
+  // Read again: the same references.
+  const again = await w.call("sharing_overview", { automatic: true });
+  assert.deepEqual(again.contacts.map((/** @type {any} */ c) => c.contact_id), reply.contacts.map((/** @type {any} */ c) => c.contact_id));
+  assert.equal(again.ended[0].ended_ref, reply.ended[0].ended_ref);
+  // Offline, the overview still answers (it reads what this device holds).
+  w.state.online = false;
+  assert.equal((await w.call("sharing_overview", {})).ok, true);
+  // "Dismiss" ends the note once; a second dismissal of the same reference is nothing.
+  assert.deepEqual(await w.call("sharing_dismiss", { ended_ref: reply.ended[0].ended_ref }), { ok: true });
+  assert.deepEqual(w.state.ended, []);
+  assert.deepEqual(await w.call("sharing_dismiss", { ended_ref: reply.ended[0].ended_ref }), { ok: false, reason: "ended_gone" });
+  assert.deepEqual((await w.call("sharing_overview", {})).ended, []);
+  // A contact reference of the overview is a contact of the share dialog too: the same person, the same reference.
+  w.state.online = true;
+  const dialog = await w.call("share_open", { ref: "h1" });
+  assert.equal(dialog.contacts.find((/** @type {any} */ c) => c.email === "per@example.test").contact_id, reply.contacts[1].contact_id);
+});
+
+test("removing_a_contact_lets_a_new_comparison_take_older_keys", async () => {
+  const w = await shareWorld();
+  // Kari was confirmed at her second generation; she restored her account from a backup, so the server shows her first keys.
+  w.core.book.set(KARI, { email: "kari@example.test", keys: keysOf(KARI, 2), here: true });
+  w.server.accounts.get("kari@example.test").keys = keysOf(KARI, 1);
+  assert.deepEqual(await w.call("sharing_lookup", { email: "kari@example.test" }), { ok: false, reason: "contact_key_older" });
+  // A comparison of hers that is open (of other keys) ends with the removal.
+  w.server.accounts.get("kari@example.test").keys = keysOf(KARI, 2, "swapped");
+  const open = await w.call("sharing_lookup", { email: "kari@example.test" });
+  assert.equal(open.state, "changed");
+  w.server.accounts.get("kari@example.test").keys = keysOf(KARI, 1);
+  const overview = await w.call("sharing_overview", {});
+  const kari = overview.contacts.find((/** @type {any} */ c) => c.email === "kari@example.test");
+  const refreshes = w.state.refreshes;
+  assert.deepEqual(await w.call("sharing_remove", { contact_id: kari.contact_id }), { ok: true });
+  assert.deepEqual(w.removed.map((/** @type {any} */ r) => r.accountId), [KARI]);
+  assert.equal(w.removed[0].env.api, w.env.api, "the shared flow gets the sync's env");
+  assert.equal(w.core.book.has(KARI), false);
+  assert.ok(w.state.refreshes > refreshes, "the feed reads again: her shares wait for a new comparison");
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: open.candidate_id, verdict: "match" }), { ok: false, reason: "candidate_gone" });
+  // The reference is used up, and the overview no longer lists her.
+  assert.deepEqual(await w.call("sharing_remove", { contact_id: kari.contact_id }), { ok: false, reason: "contact_gone" });
+  assert.deepEqual((await w.call("sharing_overview", {})).contacts.map((/** @type {any} */ c) => c.email), []);
+  // A new comparison of all 30 digits takes her first keys.
+  const found = await w.call("sharing_lookup", { email: "kari@example.test" });
+  assert.deepEqual([found.ok, found.state, found.sharing_code], [true, "unknown", codeOf(KARI, keysOf(KARI, 1))]);
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: found.candidate_id, verdict: "match" }), { ok: true, added: true });
+  assert.deepEqual(w.core.book.get(KARI)?.keys, keysOf(KARI, 1));
+});
+
+test("remove_is_online_only_and_says_why", async () => {
+  const w = await shareWorld();
+  w.core.book.set(PER, { email: "per@example.test", keys: keysOf(PER, 1), here: true });
+  const { contacts } = await w.call("sharing_overview", {});
+  const per = contacts.find((/** @type {any} */ c) => c.email === "per@example.test");
+  // Offline: nothing is asked of the flow, and the reference stays good.
+  w.state.online = false;
+  assert.deepEqual(await w.call("sharing_remove", { contact_id: per.contact_id }), { ok: false, reason: "offline" });
+  assert.deepEqual(w.removed, []);
+  w.state.online = true;
+  // The book changed on other devices meanwhile; the server's limit; a refusal of the core.
+  w.server.fail.set("remove", [[409, "conflict"], [429, "throttled"], ["core", "contacts_older"]]);
+  assert.deepEqual(await w.call("sharing_remove", { contact_id: per.contact_id }), { ok: false, reason: "contacts_changed" });
+  assert.deepEqual(await w.call("sharing_remove", { contact_id: per.contact_id }), { ok: false, reason: "throttled" });
+  assert.deepEqual(await w.call("sharing_remove", { contact_id: per.contact_id }), { ok: false, reason: "internal" });
+  // A reference of another session, or one from before a lock, is nothing.
+  assert.deepEqual(await w.call("sharing_remove", { contact_id: per.contact_id }, OTHER_SESSION), { ok: false, reason: "contact_gone" });
+  w.lock();
+  assert.deepEqual(await w.call("sharing_remove", { contact_id: per.contact_id }), { ok: false, reason: "contact_gone" });
+  assert.equal(w.core.book.has(PER), true);
+  // Gone already (another device removed her): said as gone, nothing else.
+  const fresh = (await w.call("sharing_overview", {})).contacts.find((/** @type {any} */ c) => c.email === "per@example.test");
+  w.core.book.delete(PER);
+  assert.deepEqual(await w.call("sharing_remove", { contact_id: fresh.contact_id }), { ok: false, reason: "contact_gone" });
+});
+
+test("the_page_s_reads_and_removal_carry_no_key_material", async () => {
+  const w = await shareWorld();
+  w.core.book.set(PER, { email: "per@example.test", keys: keysOf(PER, 1), here: true });
+  w.state.held = [ITEM];
+  w.state.ended = [{ shareId: "e9".repeat(16), itemId: ITEM, email: "ola@example.test" }];
+  const overview = await w.call("sharing_overview", {});
+  const replies = [overview, await w.call("sharing_dismiss", { ended_ref: overview.ended[0].ended_ref }), await w.call("sharing_remove", { contact_id: overview.contacts[1].contact_id })];
+  assert.ok(replies.every((r) => r.ok === true), JSON.stringify(replies));
+  const text = JSON.stringify(replies);
+  const canaries = [
+    ...[KARI, PER].flatMap((id) => [id, ...Object.values(keysOf(id, 1)).filter((v) => typeof v === "string")]),
+    ITEM, "e9".repeat(16), PASSWORD, "sign_public", "seal_public", "share_id", "item_id", "account_id",
+  ];
+  for (const canary of canaries) assert.equal(text.includes(canary), false, `a reply carries ${canary}`);
+  assert.ok(JSON.stringify([...replies, { x: ITEM }]).includes(ITEM), "positive control");
+});

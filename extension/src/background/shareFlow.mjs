@@ -12,6 +12,11 @@
 //   share_stop_preview  what a stop would do, also whose share ends too
 //   share_stop          "Stop sharing", once
 //   share_resume        "Continue sharing" a paused share
+//   sharing_overview    the Sharing page's contacts (with a reference each), the choices that wait for the sharing keys, and
+//                       the shares a re-key ended
+//   sharing_remove      "Remove" on a contact: also the way back when a person restored a backup and the server shows keys
+//                       older than the book's (after a removal a new comparison of all 30 digits takes them)
+//   sharing_dismiss     "Dismiss" on the note of a share a re-key ended
 //
 // The trusted display (§ 2.4): every code a page shows is computed here, in this extension's own core, from the public keys
 // the background read itself (`contact_candidate`); a page gets finished strings, never a key or a fingerprint. Nothing here
@@ -31,7 +36,7 @@
 // changed, or who is not confirmed, ends too, and is named), and it is refused with `sync_pending` while the item has a
 // change waiting, a refused change or a conflict on this device. Every one of them is online only.
 import { ApiError } from "../shared/api.mjs";
-import { confirmContact, contactsOf, LOOKUP_PATH, publicOf } from "../shared/flows/contacts.mjs";
+import { confirmContact, contactsOf, LOOKUP_PATH, publicOf, removeContact } from "../shared/flows/contacts.mjs";
 import { outgoingShares, resumeShare, shareItem, stopSharing } from "../shared/flows/share.mjs";
 import { INBOX_PATH } from "../shared/sync/shared.mjs";
 import { CONTACT_STATES, EDIT_REASONS } from "../shared/protocol.mjs";
@@ -49,7 +54,7 @@ const MAX_SESSIONS = 8;
  * of `share_outgoing` and the 10 of a dialog; 100 contacts; 100 waiting people), and one answer never ends a reference it hands
  * out itself: a kind that is full drops its oldest reference that the call under way did not hand out.
  */
-export const REF_CAPS = Object.freeze({ candidate: 64, sender: 128, contact: 128, dialog: 64, share: 1100, stop: 32 });
+export const REF_CAPS = Object.freeze({ candidate: 64, sender: 128, contact: 128, dialog: 64, share: 1100, stop: 32, ended: 128 });
 
 /** The core keeps at most 16 candidates of a comparison and drops them all at the 17th (the binding's `contact_candidate`). */
 export const CORE_CANDIDATES = 16;
@@ -60,6 +65,8 @@ const MAX_SENDERS = 100;
 const MAX_RECIPIENTS = 10;
 const MAX_CONTACTS = 100;
 const MAX_OUTGOING = 1000;
+/** The most held choices and ended shares the overview names. */
+const MAX_NOTED = 100;
 
 const SESSION = /^[0-9a-f]{32}$/;
 const SHARING_CODE = /^[0-9]{5}( [0-9]{5}){5}$/;
@@ -82,13 +89,16 @@ export const SHARE_REASONS = Object.freeze({
   share_stop_preview: ["shares_changed", "offline", "user_keys_missing", "throttled", "internal", "sync_not_running"],
   share_stop: ["sync_pending", "shares_changed", "item_changed", "stop_gone", "offline", "user_keys_missing", "keys_provisional", "throttled", "internal", "sync_not_running"],
   share_resume: ["not_found", "key_changed", "sync_pending", "shares_changed", "offline", "user_keys_missing", "keys_provisional", "throttled", "internal", "sync_not_running"],
+  sharing_overview: ["internal", "sync_not_running"],
+  sharing_remove: ["contact_gone", "contacts_changed", "offline", "throttled", "internal", "sync_not_running"],
+  sharing_dismiss: ["ended_gone", "internal", "sync_not_running"],
 });
 
 /**
  * The flows of sharing this module calls, shared with the web vault (`flows/contacts.mjs`, `flows/share.mjs`). A test may
  * give its own (the contact book's upload needs the browser's IndexedDB, which the unit tests do not have).
  */
-export const SHARING_FLOWS = Object.freeze({ confirmContact, contactsOf, outgoingShares, resumeShare, shareItem, stopSharing });
+export const SHARING_FLOWS = Object.freeze({ confirmContact, contactsOf, outgoingShares, removeContact, resumeShare, shareItem, stopSharing });
 
 /** The operations of this module, by name. */
 export const SHARE_OPS = Object.freeze(Object.keys(SHARE_REASONS));
@@ -121,13 +131,18 @@ export class ShareFlowError extends Error {
  *   refresh(): Promise<void>,
  *   maintain(): Promise<unknown>,
  *   outgoing(): import("../shared/flows/share.mjs").OutgoingShare[] | null,
- * }} SharingEnv
+ *   held?: () => string[],
+ *   ended?: () => Array<{ shareId: string, itemId: string, email: string }>,
+ *   dismissEnded?: (shareId: string) => boolean,
+ * }} SharingEnv `held`: the items whose "Keep mine" or restore the engine holds until the sharing keys open; `ended` and
+ *   `dismissEnded`: the shares a re-key of the sharer's side ended, named until dismissed
  * @typedef {{ kind: "candidate", pending: any, accountId: string }
  *   | { kind: "sender", sharerId: string, email: string, keys: Record<string, any> }
  *   | { kind: "contact", accountId: string, email: string }
  *   | { kind: "dialog", itemId: string }
  *   | { kind: "share", shareId: string, itemId: string }
- *   | { kind: "stop", itemId: string, stop: string[], emails: Map<string, string> }} RefValue
+ *   | { kind: "stop", itemId: string, stop: string[], emails: Map<string, string> }
+ *   | { kind: "ended", shareId: string }} RefValue
  */
 
 /**
@@ -156,7 +171,9 @@ export function createShareFlow({
   },
   flows = SHARING_FLOWS,
 }) {
-  const { confirmContact: confirmIt, contactsOf: bookFlow, outgoingShares: outgoingOf, resumeShare: resumeIt, shareItem: shareIt, stopSharing: stopIt } = flows;
+  const {
+    confirmContact: confirmIt, contactsOf: bookFlow, outgoingShares: outgoingOf, removeContact: removeIt, resumeShare: resumeIt, shareItem: shareIt, stopSharing: stopIt,
+  } = flows;
   /**
    * The references of sharing, by page session: each with the unlock it was made in and the call that handed it out last, and an
    * index from (kind, what it names) to the reference, so the same target gets the same reference while it lives.
@@ -549,6 +566,84 @@ export function createShareFlow({
     }, { invalid_handle: "candidate_gone", conflict: "contacts_changed" });
   }
 
+  /**
+   * The references of `kind` that name `accountId`, in every page session, end (the person was removed).
+   * @param {"candidate" | "contact"} kind @param {string} accountId
+   */
+  function endRefsOf(kind, accountId) {
+    for (const own of sessions.values()) {
+      for (const [ref, entry] of [...own.refs]) if (entry.value.kind === kind && /** @type {any} */ (entry.value).accountId === accountId) dropRef(own, ref);
+    }
+  }
+
+  // ------------------------------------------------------------------- the Sharing page: its own reads and "Remove"
+
+  /**
+   * The Sharing page's contacts with a reference each (the same one the share dialog gives the same person), the choices the
+   * engine holds until the sharing keys open, and the shares a re-key ended. It reads what this device holds: no request.
+   * @param {any} args
+   */
+  function sharingOverview(args) {
+    const session = sessionOf(args?.session);
+    return run("sharing_overview", { keys: false, online: false }, async (env) => {
+      const book = await bookOf(env);
+      const names = new Map(env.own().map((s) => [s?.id, s?.name]));
+      const held = typeof env.held === "function" ? env.held() : [];
+      const ended = typeof env.ended === "function" ? env.ended() : [];
+      return {
+        ok: true,
+        contacts: book
+          .filter((c) => emailOk(c.email) && typeof c.code === "string" && SHARING_CODE.test(c.code))
+          .slice(0, MAX_CONTACTS)
+          .map((c) => ({
+            contact_id: issue(session, { kind: "contact", accountId: c.accountId, email: c.email }, `${c.accountId} ${c.email}`),
+            email: c.email,
+            sharing_code: c.code,
+            state: stateOf(c, env),
+          })),
+        held: held.slice(0, MAX_NOTED).map((id) => cut(names.get(id) ?? "", NAME_MAX)),
+        ended: ended
+          .filter((e) => emailOk(e?.email) && typeof e.shareId === "string")
+          .slice(0, MAX_NOTED)
+          .map((e) => ({ ended_ref: issue(session, { kind: "ended", shareId: e.shareId }, e.shareId), item_name: cut(names.get(e.itemId) ?? "", NAME_MAX), email: e.email })),
+      };
+    });
+  }
+
+  /**
+   * "Remove" on a contact: the book without the person, uploaded (`removeContact`, shared with the web vault). No share ends
+   * by it: the person's shares wait for a new comparison, every comparison and reference of the person ends, and the feed
+   * reads again. It is also the way back when the person restored the account from a backup and the server now shows keys
+   * older than the book's: after the removal, a comparison of all 30 digits takes them like any keys.
+   * @param {any} args
+   */
+  async function sharingRemove(args) {
+    const session = sessionOf(args?.session);
+    const contact = lookup(session, args?.contact_id, "contact");
+    if (contact === null) return { ok: false, reason: "contact_gone" };
+    return run("sharing_remove", { keys: false }, async (env) => {
+      await removeIt(env, contact.accountId);
+      endRefsOf("contact", contact.accountId);
+      endRefsOf("candidate", contact.accountId);
+      changed.delete(contact.accountId);
+      confirmedKeys.delete(contact.accountId);
+      await env.refresh().catch(() => {});
+      return { ok: true };
+    }, { invalid_input: "contact_gone", conflict: "contacts_changed" });
+  }
+
+  /** "Dismiss" on the note of a share a re-key ended. @param {any} args */
+  function sharingDismiss(args) {
+    const session = sessionOf(args?.session);
+    const ended = lookup(session, args?.ended_ref, "ended");
+    if (ended === null) return Promise.resolve({ ok: false, reason: "ended_gone" });
+    return run("sharing_dismiss", { keys: false, online: false }, async (env) => {
+      forget(session, args?.ended_ref);
+      env.dismissEnded?.(ended.shareId);
+      return { ok: true };
+    });
+  }
+
   // ------------------------------------------------------------------- sharing an item
 
   /** @param {any} args */
@@ -776,6 +871,9 @@ export function createShareFlow({
     share_stop_preview: stopPreview,
     share_stop: shareStop,
     share_resume: shareResume,
+    sharing_overview: sharingOverview,
+    sharing_remove: sharingRemove,
+    sharing_dismiss: sharingDismiss,
   };
   const ops = Object.freeze(
     Object.fromEntries(

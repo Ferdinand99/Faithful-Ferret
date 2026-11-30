@@ -53,7 +53,8 @@ export const LOCK_REASONS = Object.freeze(["timeout", "idle", "manual", "sign_ou
  * belong to the `edit` feature (editFlow.mjs); a build without the feature does not have them, and its handler refuses
  * their messages with `not_available`.
  * The ops of sharing from the extension's pages (`sharing_lookup`, `sharing_waiting`, `sharing_compare`, `sharing_confirm`, `share_open`,
- * `share_create`, `share_outgoing`, `share_stop_preview`, `share_stop`, `share_resume`) are shareFlow.mjs's, in every build.
+ * `share_create`, `share_outgoing`, `share_stop_preview`, `share_stop`, `share_resume`, `sharing_overview`, `sharing_remove`,
+ * `sharing_dismiss`) are shareFlow.mjs's, in every build.
  */
 export const CORE_OPS = Object.freeze([
   "ping",
@@ -84,6 +85,9 @@ export const CORE_OPS = Object.freeze([
   "share_stop_preview",
   "share_stop",
   "share_resume",
+  "sharing_overview",
+  "sharing_remove",
+  "sharing_dismiss",
   "page_origin",
   "same_site",
   "display_host",

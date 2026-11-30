@@ -1477,6 +1477,11 @@ export function createSyncHost({
         refresh: () => feed.refresh(),
         maintain: () => run.side?.maintain() ?? Promise.resolve([]),
         outgoing: () => run.side?.outgoing() ?? null,
+        // What the Sharing page names: the choices the engine holds until the sharing keys open (item ids), and the shares a
+        // re-key of the sharer's side ended, until the user dismisses them.
+        held: () => run.engine.heldChoices(),
+        ended: () => run.side?.ended() ?? [],
+        dismissEnded: (/** @type {string} */ shareId) => run.side?.dismissEnded(shareId) ?? false,
       });
     },
 

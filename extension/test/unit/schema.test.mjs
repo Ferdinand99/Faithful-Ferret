@@ -389,6 +389,17 @@ test("every UI request and reply round-trips with a sample body", () => {
     ],
     share_stop: [{ stop_id: "ab".repeat(16) }, { ok: true, ended: ["kari@example.test", "per@example.test"], offer_change: true, edit_ref: "h9" }],
     share_resume: [{ share_ref: "ab".repeat(16) }, { ok: false, reason: "sync_pending" }],
+    sharing_overview: [
+      { automatic: true },
+      {
+        ok: true,
+        contacts: [{ contact_id: "ab".repeat(16), email: "kari@example.test", sharing_code: "12345 67890 12345 67890 12345 67890", state: "refused" }],
+        held: ["Netflix", ""],
+        ended: [{ ended_ref: "cd".repeat(16), item_name: "Netflix", email: "per@example.test" }],
+      },
+    ],
+    sharing_remove: [{ contact_id: "ab".repeat(16) }, { ok: false, reason: "contacts_changed" }],
+    sharing_dismiss: [{ ended_ref: "ab".repeat(16) }, { ok: true }],
     sync_older_preview: [{}, { ok: true, reupload: 3, conflicts: 1, manifest_older: false }],
     sync_accept_older: [{ confirmed: true }, { ok: true, reuploaded: 3, conflicts: 1, manifest_older: true, unreadable: 0 }],
     forget_preview: [{ server: "https://vault.example" }, { ok: true, pending: 2, shared: false }],

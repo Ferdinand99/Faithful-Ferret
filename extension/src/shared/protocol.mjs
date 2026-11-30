@@ -1041,6 +1041,34 @@ export const UI_TYPES = defineTypes({
     request: object({ share_ref: sharingRef }),
     reply: okReply,
   },
+  // What the Sharing page shows besides the codes (L2 task EXT-b): the contacts of the book with a reference each (for
+  // "Remove"), their codes and states; the items whose "Keep mine" or restore waits for the sharing keys (by name; an item
+  // no longer in the vault has none); and the shares a re-key of the sharer's side ended (a rotation, an accepted restore),
+  // named until the user dismisses them. It reads what this device holds, and sends nothing.
+  sharing_overview: {
+    request: object({ automatic: boolean() }, { optional: ["automatic"] }),
+    reply: object(
+      {
+        ok: boolean(),
+        reason,
+        contacts: array(object({ contact_id: sharingRef, email, sharing_code: sharingCode, state: contactState }), { max: 100 }),
+        held: array(sharedName, { max: 100 }),
+        ended: array(object({ ended_ref: sharingRef, item_name: sharedName, email }), { max: 100 }),
+      },
+      { optional: ["reason", "contacts", "held", "ended"] },
+    ),
+  },
+  // "Remove" on a contact: the book without the person, uploaded (no share ends by it; her shares wait for a new
+  // comparison). After a removal, keys of the person older than the ones the book held are compared like any others.
+  sharing_remove: {
+    request: object({ contact_id: sharingRef }),
+    reply: okReply,
+  },
+  // "Dismiss" on the note of a share a re-key ended.
+  sharing_dismiss: {
+    request: object({ ended_ref: sharingRef }),
+    reply: okReply,
+  },
   // What accepting the older state of a restored server would do: how many of this device's newer changes would be sent,
   // how many items would become conflicts, and whether the server's unlock methods are older. Nothing is done.
   sync_older_preview: {

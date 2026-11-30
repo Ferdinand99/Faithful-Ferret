@@ -190,7 +190,11 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
   const received = [{ id: "d1".repeat(16), itemId: RECEIVED, name: "From Ada", type: "login", source: "shared", shared: { by: "ada@example.test", verified: true }, readOnly: true }];
   /** Items with a change waiting on this device. @type {Set<string>} */
   const pending = new Set();
-  const state = { running: true, keys: keys ? { code: OWN_CODE, offline: false, error: null } : { code: null, offline: false, error: "network" }, online, waiting: /** @type {any[]} */ ([]), refreshes: 0, maintains: 0, syncs: 0, saves: 0, outgoing: /** @type {any} */ (null) };
+  const state = { running: true, keys: keys ? { code: OWN_CODE, offline: false, error: null } : { code: null, offline: false, error: "network" }, online, waiting: /** @type {any[]} */ ([]), refreshes: 0, maintains: 0, syncs: 0, saves: 0, outgoing: /** @type {any} */ (null),
+    /** The items whose Keep-mine or restore waits for the sharing keys (the engine's held choices). @type {string[]} */
+    held: /** @type {string[]} */ ([]),
+    /** The shares a re-key of the sharer's side ended (the shared module's `ended()`). @type {Array<{ shareId: string, itemId: string, email: string }>} */
+    ended: /** @type {Array<{ shareId: string, itemId: string, email: string }>} */ ([]) };
   /** The handles the guard opened, and closed. */
   const opened = { open: 0, closed: 0 };
   const env = {
@@ -214,6 +218,13 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
     refresh: async () => void (state.refreshes += 1),
     maintain: async () => void (state.maintains += 1),
     outgoing: () => state.outgoing,
+    held: () => [...state.held],
+    ended: () => state.ended.map((e) => ({ ...e })),
+    dismissEnded: (/** @type {string} */ shareId) => {
+      const before = state.ended.length;
+      state.ended = state.ended.filter((e) => e.shareId !== shareId);
+      return state.ended.length !== before;
+    },
   };
   /** The flow's view of the fill flow's item references: one per item, in this session. */
   const itemRefs = new Map([["h1", { purpose: "copy", itemId: ITEM }], ["h2", { purpose: "copy", itemId: ITEM2 }], ["h3", { purpose: "copy", itemId: RECEIVED }]]);
@@ -238,6 +249,16 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
     core.book.set(pendingContact.accountId, { email: pendingContact.email, keys: pendingContact.keys, here: true });
     return [];
   };
+  /** The removals the flow asked for (the shared flow uploads the book without the contact). @type {any[]} */
+  const removed = [];
+  const removeContact = async (/** @type {any} */ given, /** @type {string} */ accountId) => {
+    removed.push({ env: given, accountId });
+    const next = server.fail.get("remove")?.shift();
+    if (next) throw next[0] === "core" ? Object.assign(new Error(next[1]), { code: next[1] }) : new ApiError(next[0], next[1]);
+    if (!core.book.has(accountId)) throw Object.assign(new Error("invalid_input"), { code: "invalid_input" });
+    core.book.delete(accountId);
+    return [];
+  };
   const clock = { now: 1_790_000_000_000 };
   const lockListeners = /** @type {Array<() => void>} */ ([]);
   const flow = createShareFlow({
@@ -246,7 +267,7 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
     editableBy: editable ?? gate.editableBy,
     editReasonOf: gate.editReasonOf,
     now: () => clock.now,
-    flows: { ...SHARING_FLOWS, confirmContact, ...overrides },
+    flows: { ...SHARING_FLOWS, confirmContact, removeContact, ...overrides },
   });
   flow.attach({ onLocked: (/** @type {() => void} */ fn) => void lockListeners.push(fn) });
   /** Calls an op of the flow as the core host would, in `session`. @param {string} op @param {any} [args] @param {string} [session] */
@@ -254,5 +275,5 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
   const lock = () => {
     for (const fn of lockListeners) fn();
   };
-  return { flow, call, server, core, env, state, own, received, pending, opened, issued, confirmed, clock, lock, ApiError, b64uOf };
+  return { flow, call, server, core, env, state, own, received, pending, opened, issued, confirmed, removed, clock, lock, ApiError, b64uOf };
 }
