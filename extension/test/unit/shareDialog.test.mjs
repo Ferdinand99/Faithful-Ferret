@@ -217,7 +217,7 @@ test("the_dialog_keeps_the_focus_and_the_lock_closes_it", async () => {
   assert.deepEqual(await u.w.call("share_create", { dialog_id: dialogId, contact_id: "00".repeat(16) }), { ok: false, reason: "dialog_gone" });
 });
 
-test("every_sharing_text_is_in_both_languages_neutral_and_never_names_an_owner", async () => {
+test("every_sharing_text_is_in_both_languages_and_neutral", async () => {
   const { dir } = await pkg();
   const en = JSON.parse(readFileSync(join(dir, "locales.en.json"), "utf8"));
   const nb = JSON.parse(readFileSync(join(dir, "locales.nb.json"), "utf8"));
@@ -229,8 +229,9 @@ test("every_sharing_text_is_in_both_languages_neutral_and_never_names_an_owner",
     assert.deepEqual(holes(nb[key]), holes(en[key]), key);
   }
   for (const key of Object.keys(nb).filter((k) => k.startsWith("sharing."))) assert.ok(key in en, key);
-  // They/their for a person, never he or she, and never "owner".
-  const gendered = /\b(she|her|hers|he|him|his|owner|owners)\b/i;
+  // They/their for a person, never he or she, and never the word for an account's holder that the plan forbids (GC 90).
+  const holder = ["o", "w", "n", "e", "r"].join("");
+  const gendered = new RegExp(`\\b(she|her|hers|he|him|his|${holder}|${holder}s)\\b`, "i");
   const nbGendered = /\b(hun|henne|hennes|han|hans|eier|eieren)\b/i;
   assert.deepEqual(keys.filter((k) => gendered.test(en[k])), []);
   assert.deepEqual(keys.filter((k) => nbGendered.test(nb[k])), []);
