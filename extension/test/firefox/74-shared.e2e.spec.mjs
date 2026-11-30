@@ -109,18 +109,22 @@ const keptShares = (w) => w.fromBridge(() => w.session.content(() => new Promise
 
 /**
  * The popup's candidates for a tab, as the background gives them, with the mark of a shared item, until `wanted` is (or is not)
- * among them. @param {any} w @param {number} tabId @param {string} wanted @param {boolean} [present]
+ * among them. A reference is good only in the UI session that got it: when `wanted` is found, that session stays open for the
+ * caller (who closes it with `w.ui.close()`); otherwise every session is closed.
+ * @param {any} w @param {number} tabId @param {string} wanted @param {boolean} [present]
  */
 async function candidatesUntil(w, tabId, wanted, present = true) {
   return w.session.waitFor(async () => {
     await w.ui.open();
+    let keep = false;
     try {
       const reply = await w.ui.body("candidates", { tab_id: tabId });
       const found = reply.handles.find((/** @type {any} */ h) => h.name === wanted) ?? null;
-      if (present) return found;
-      return found === null ? { gone: true } : null;
+      if (!present) return found === null ? { gone: true } : null;
+      keep = found !== null;
+      return found;
     } finally {
-      await w.ui.close();
+      if (!keep) await w.ui.close();
     }
   }, SLOW, `${wanted} ${present ? "offered" : "no longer offered"} to tab ${tabId}`);
 }
@@ -173,6 +177,7 @@ test("the_recipient_fills_password_and_totp_from_a_shared_item", async () => {
       const loginUrl = w.server.url(host, "/static/login.html");
       const tabId = await w.visit(loginUrl);
       const offered = await candidatesUntil(w, tabId, item.name);
+      await w.ui.close();
       assert.equal(offered.shared_by, first.email, `${channel}: the candidate names who shares it`);
       const view = await w.popup(tabId);
       try {
@@ -193,9 +198,12 @@ test("the_recipient_fills_password_and_totp_from_a_shared_item", async () => {
       // The one-time code: the RFC 6238 code of A's secret, filled into the code page.
       const codeTab = await w.visit(w.server.url(host, "/otp-single-de/"));
       const onCode = await candidatesUntil(w, codeTab, item.name);
-      await w.ui.open();
       try {
-        const code = await w.ui.body("item_code", { ref: onCode.ref });
+        // The version with the code arrives once A's client has signed it (the server announces the signature too).
+        const code = await w.session.waitFor(async () => {
+          const reply = await w.ui.body("item_code", { ref: onCode.ref });
+          return reply.ok === true ? reply : null;
+        }, SLOW, "the one-time code of the shared item");
         assert.ok(recentCodes(item.secret).includes(code.code), `${channel}: the code of the shared secret`);
         const filled = await w.ui.body("fill", { ref: onCode.ref, tab_id: codeTab, only: "totp" });
         assert.deepEqual(filled, { ok: true }, channel);
@@ -228,6 +236,7 @@ test("offline_with_pin_the_shared_item_still_fills", async () => {
       // Online first: the share and the keys reach this device and are kept.
       const tabId = await w.visit(loginUrl);
       await candidatesUntil(w, tabId, item.name);
+      await w.ui.close();
       // A PIN, a lock, and no server.
       await w.fromBridge(() => setPin(w.session, second, "482915"));
       await w.fromBridge(() => ask(w.session, "lock", {}));
@@ -238,7 +247,6 @@ test("offline_with_pin_the_shared_item_still_fills", async () => {
         const offlineTab = await w.visit(loginUrl);
         const offered = await candidatesUntil(w, offlineTab, item.name);
         assert.ok(offered.shared_by, `${channel}: still marked`);
-        await w.ui.open();
         try {
           assert.deepEqual(await w.ui.body("fill", { ref: offered.ref, tab_id: offlineTab }), { ok: true }, channel);
         } finally {
@@ -268,6 +276,7 @@ test("a_stopped_share_disappears_from_the_popup_and_storage", async () => {
       const loginUrl = w.server.url(host, "/static/login.html");
       const tabId = await w.visit(loginUrl);
       await candidatesUntil(w, tabId, item.name);
+      await w.ui.close();
       const before = await keptShares(w);
       assert.ok(before.length >= 1, `${channel}: kept before the stop`);
       // A stops the share in her web vault.
