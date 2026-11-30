@@ -122,9 +122,13 @@ export function withShared(engine, source) {
   });
 }
 
-/** Whether the page can reach the server now, as far as the browser and the engine know. @param {any} engine */
+/**
+ * Whether the page can reach the server now, as far as the engine knows (its last request reached the server or not).
+ * `navigator.onLine` is not asked: some browsers say false on a machine whose network they do not manage, and a request
+ * that cannot reach the server fails with `network` anyway.
+ * @param {any} engine
+ */
 export function onlineNow(engine) {
-  if (/** @type {any} */ (globalThis).navigator?.onLine === false) return false;
   return typeof engine?.status !== "function" || engine.status() !== "offline";
 }
 
