@@ -488,10 +488,11 @@ test("the_extension_and_the_web_vault_show_the_same_codes_for_both", async () =>
       await shots(w, channel, "compare-step");
       await w.page.click('[data-role="compare-match"]');
       await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === `${d.email} is confirmed.`, 30_000, "the confirmation");
-      const row = await w.session.content((/** @type {string} */ email) => {
+      // The message comes first; the list is read again right after it.
+      const row = await w.session.waitFor(() => w.session.content((/** @type {string} */ email) => {
         const li = [...document.querySelectorAll('[data-role="sharing-contact"]')].find((n) => n.textContent?.includes(email));
         return li ? { state: li.getAttribute("data-state"), code: li.querySelector('[data-role="sharing-contact-code"]')?.getAttribute("data-code") } : null;
-      }, d.email);
+      }, d.email), 30_000, "the contact in the list");
       assert.deepEqual(row, { state: "here", code: codeD });
       await page.close();
       // C shares the item from the popup's dialog.
@@ -839,10 +840,10 @@ test("remove_and_compare_again_after_older_keys", async () => {
           assert.equal(await attr(w, '[data-role="compare-theirs"]', "data-code"), d.firstCode, `${channel}: the comparison shows the code of D's first keys`);
           await w.page.click('[data-role="compare-match"]');
           await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === `${d.email} is confirmed.`, 30_000, "the confirmation of the first keys");
-          const row = await w.session.content((/** @type {string} */ email) => {
+          const row = await w.session.waitFor(() => w.session.content((/** @type {string} */ email) => {
             const li = [...document.querySelectorAll('[data-role="sharing-contact"]')].find((n) => n.textContent?.includes(email));
             return li ? li.querySelector('[data-role="sharing-contact-code"]')?.getAttribute("data-code") : null;
-          }, d.email);
+          }, d.email), 30_000, "the contact in the list");
           assert.equal(row, d.firstCode);
         } finally {
           await answerLookupWith(w, null);
