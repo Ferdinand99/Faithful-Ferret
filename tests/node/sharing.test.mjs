@@ -569,3 +569,30 @@ test("a_candidate_of_older_keys_made_before_a_newer_confirmation_cannot_lower_th
   assert.equal(code(() => alice.vault.contact_confirm(stale.pending, NOW)), "contact_key_older");
   assert.deepEqual(alice.vault.contacts_list().map((c) => c.key_generation), [2]);
 });
+
+test("removing_a_contact_lets_a_new_comparison_take_older_keys_and_nothing_else_does", () => {
+  const { alice, bob } = pair();
+  // Bob's first keys are copied aside, then he rotates and Alice confirms generation 2: her device pins it.
+  const first = bob.pub;
+  const rotated = bob.vault.user_keys_rotate();
+  bob.vault.user_keys_commit();
+  const second = alice.vault.contact_candidate(publicOf(bob.vault, rotated), "bob@example.test");
+  alice.vault.contacts_commit(alice.vault.contact_confirm(second.pending, NOW).rev);
+  // A legitimate restore took Bob back to his first keys. Without a removal they are refused for good.
+  assert.equal(code(() => alice.vault.contact_candidate(first, "bob@example.test")), "contact_key_older");
+  // A removal the server has not taken yet changes nothing either.
+  alice.vault.contact_remove(first.account_id);
+  alice.vault.contacts_rollback();
+  assert.equal(code(() => alice.vault.contact_candidate(first, "bob@example.test")), "contact_key_older");
+  // Alice removes Bob (the server takes the book): the pin of him goes with the contact.
+  const removed = alice.vault.contact_remove(first.account_id);
+  alice.vault.contacts_commit(removed.rev);
+  assert.deepEqual(alice.vault.contacts_list(), []);
+  // A new comparison of all 30 digits is offered for his first keys, and confirms them.
+  const again = alice.vault.contact_candidate(first, "bob@example.test");
+  assert.equal(again.state, "unknown");
+  assert.equal(again.code, bob.code);
+  alice.vault.contacts_commit(alice.vault.contact_confirm(again.pending, NOW).rev);
+  assert.deepEqual(alice.vault.contacts_list().map((c) => [c.key_generation, c.here, c.refused]), [[1, true, false]]);
+  assert.equal(alice.vault.contact_candidate(first, "bob@example.test").state, "verified");
+});

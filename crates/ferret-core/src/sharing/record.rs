@@ -231,6 +231,17 @@ impl SharingRecord {
         Ok(())
     }
 
+    /// Forgets a contact the user removed from the book (once the server has
+    /// the book without her): this device's pin of her keys and its record of
+    /// having confirmed them here go. Only then can a new comparison of all
+    /// 30 digits take keys of a lower generation (an account that a
+    /// legitimate restore took back): every other pin, and the floors of her
+    /// shares, stay.
+    pub fn forget_contact(&mut self, account: &AccountId) {
+        self.contact_pins.retain(|k| k.account_id != *account);
+        self.confirmed_here.retain(|k| k.account_id != *account);
+    }
+
     /// Records a confirmation on this device after a comparison of all 30
     /// digits: the pin becomes exactly these keys, also when they are of a
     /// lower generation (an account that a legitimate restore took back),

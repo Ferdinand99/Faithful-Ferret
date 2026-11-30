@@ -441,3 +441,25 @@ test("provisional_keys_say_why_rotation_upkeep_and_held_choices_wait", async () 
   const fresh = { sharing: () => ({ keys: { code: OWN, error: null, offline: false } }), sharedFeed: () => null };
   assert.deepEqual(sharingData({ sync: fresh, engine: { list: () => [] } })?.own(), { code: OWN, error: null });
 });
+
+test("a_confirmation_the_core_refuses_as_older_keys_says_to_remove_the_contact_first", async () => {
+  await withDom(async () => {
+    const { root } = await page({
+      confirm: async () => {
+        throw Object.assign(new Error("contact_key_older"), { code: "contact_key_older" });
+      },
+    });
+    find(root, "add-email").value = "ingrid@example.test";
+    await submit(find(root, "add-form"));
+    await settle();
+    await click(find(root, "compare-match"));
+    await settle();
+    const message = textOf(find(root, "sharing-message"));
+    assert.ok(message.includes("remove the contact first"), message);
+    assert.ok(message.includes("backup"), message);
+  });
+  // Both languages have the text, with the same placeholder.
+  const nb = catalog("nb");
+  assert.ok(nb["sharing.error.contact_key_older_confirm"]?.includes("{email}"));
+  assert.ok(catalog("en")["sharing.error.contact_key_older_confirm"]?.includes("{email}"));
+});

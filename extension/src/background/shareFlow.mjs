@@ -168,6 +168,8 @@ export function createShareFlow({
   let calls = 0;
   /** The accounts whose key this unlock found changed (a look-up, a waiting share): `changed` until confirmed again. @type {Set<string>} */
   const changed = new Set();
+  /** The exact keys (account, generation, both public keys) the user confirmed in this unlock, by account. @type {Map<string, string>} */
+  const confirmedKeys = new Map();
   /** The candidates the core holds now, as far as this module made them: at the 17th it drops them all. */
   let candidates = 0;
   /** Moves on with every lock: a call that started before one gives nothing out after it. */
@@ -488,17 +490,15 @@ export function createShareFlow({
       /** @type {Map<string, any>} */
       const grants = new Map();
       for (const g of inbox?.shares ?? []) if (bySharer.has(g.sharer_id) && !grants.has(g.sharer_id)) grants.set(g.sharer_id, g);
-      // A person the user confirmed since the feed's last round (the book holds her at the generation her shares are signed
-      // with, and nothing says her key changed) waits for nothing: the feed's next round opens her shares.
-      const book = await bookOf(env);
+      // A person the user confirmed in this unlock with exactly the keys her shares are signed with (and nothing says her key
+      // changed since) waits for nothing: the feed's next round opens her shares.
       /** @type {any[]} */
       const senders = [];
       for (const [sharerId, at] of bySharer) {
         if (senders.length >= MAX_SENDERS) break;
         const g = grants.get(sharerId);
         if (!g || !emailOk(g.sharer_email) || !g.sharer_keys) continue;
-        const contact = book.find((c) => c.accountId === sharerId);
-        if (at.state !== "changed" && contact !== undefined && !contact.refused && contact.keyGeneration === g.sharer_keys.key_generation && stateOf(contact, env) !== "changed") continue;
+        if (at.state !== "changed" && !changed.has(sharerId) && confirmedKeys.get(sharerId) === keysKey(sharerId, g.sharer_keys)) continue;
         if (at.state === "changed") changed.add(sharerId);
         senders.push({
           sender_ref: issue(session, { kind: "sender", sharerId, email: g.sharer_email, keys: g.sharer_keys }, keysKey(sharerId, g.sharer_keys)),
@@ -541,6 +541,7 @@ export function createShareFlow({
       await confirmIt({ ...env, active: env.active(), now }, candidate.pending);
       // Confirmed: any other comparison of that person (of keys the book no longer holds, or the same ones) ends with it.
       endComparisonsOf(candidate.accountId);
+      confirmedKeys.set(candidate.accountId, keysKey(candidate.accountId, candidate.pending.keys));
       changed.delete(candidate.accountId);
       // The person's waiting shares open at once.
       await env.refresh().catch(() => {});
@@ -795,6 +796,7 @@ export function createShareFlow({
         epoch += 1;
         sessions.clear();
         changed.clear();
+        confirmedKeys.clear();
         candidates = 0;
       });
     },

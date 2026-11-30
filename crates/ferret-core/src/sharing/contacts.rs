@@ -342,8 +342,9 @@ impl ContactBook {
     /// lower generation than the entry's is `contact_key_older` (as
     /// [`ContactBook::state_of`] says of such keys), so a comparison made
     /// before the book moved on can never take it back. After a legitimate
-    /// restore the contact is removed first, and a new comparison confirms
-    /// the keys the account has now. A 101st contact, or a book that would
+    /// restore the user removes the contact first (which also drops this
+    /// device's pin of her, `SharingRecord::forget_contact`), and a new
+    /// comparison confirms the keys the account has now. A 101st contact, or a book that would
     /// not fit any more, is `contacts_full`, and the book is left as it was.
     ///
     /// Spec: Fase 1 § 4.5 ("States") and Appendix B.

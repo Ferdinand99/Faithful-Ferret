@@ -45,6 +45,7 @@
   "sharing.error.busy": "The server is busy. Try again in a moment.",
   "sharing.error.conflict": "This item is shared with {email} already.",
   "sharing.error.contact_key_changed": "The key of {email} has changed. Compare all 30 digits again, then share.",
+  "sharing.error.contact_key_older_confirm": "{email} is shown with older sharing keys than the contact this device confirmed, so the confirmation is refused. If {email} restored their account from a backup, remove the contact first, then compare all 30 digits again.",
   "sharing.error.contact_key_older": "The server shows older keys for {email} than this device confirmed. This is refused: do not share until you have compared all 30 digits again.",
   "sharing.error.contact_unverified": "You have not confirmed {email} with these keys. Compare all 30 digits first.",
   "sharing.error.contacts_full": "Your contact book is full. Remove a contact first.",

@@ -45,6 +45,7 @@
   "sharing.error.busy": "Serveren er opptatt. Prøv igjen om litt.",
   "sharing.error.conflict": "Dette elementet er allerede delt med {email}.",
   "sharing.error.contact_key_changed": "Nøkkelen til {email} er endret. Sammenlign alle 30 sifrene på nytt, og del så.",
+  "sharing.error.contact_key_older_confirm": "{email} vises med eldre delingsnøkler enn kontakten denne enheten har bekreftet, så bekreftelsen avvises. Hvis {email} har gjenopprettet kontoen sin fra en sikkerhetskopi, fjerner du kontakten først og sammenligner så alle 30 sifrene på nytt.",
   "sharing.error.contact_key_older": "Serveren viser eldre nøkler for {email} enn denne enheten har bekreftet. Dette avvises: ikke del før du har sammenlignet alle 30 sifrene på nytt.",
   "sharing.error.contact_unverified": "Du har ikke bekreftet {email} med disse nøklene. Sammenlign alle 30 sifrene først.",
   "sharing.error.contacts_full": "Kontaktboken din er full. Fjern en kontakt først.",

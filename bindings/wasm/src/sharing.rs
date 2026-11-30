@@ -94,6 +94,9 @@ struct PendingBook {
     book: ContactBook,
     /// The keys a confirmation pins in the record once the server has it.
     confirmed: Option<PinnedKeys>,
+    /// The account a removal forgets in the record (its pin) once the server
+    /// has the book without it.
+    removed: Option<AccountId>,
 }
 
 /// The contact book the server holds, opened.
@@ -201,6 +204,7 @@ impl Sharing {
         vault: &UnlockedVault,
         next: ContactBook,
         confirmed: Option<PinnedKeys>,
+        removed: Option<AccountId>,
     ) -> Res<JsValue> {
         let book = self.book.as_mut().ok_or(Fail::Core(Error::InvalidState))?;
         let rev = book.rev.checked_add(1).ok_or(Fail::Core(Error::TooLarge))?;
@@ -209,6 +213,7 @@ impl Sharing {
             rev,
             book: next,
             confirmed,
+            removed,
         });
         to_js(&BookOutDto { rev, blob })
     }
@@ -876,15 +881,18 @@ impl Vault {
                 )?,
             }
             let keys = candidate.public.pinned();
-            let out = inner.sharing.stage(&inner.vault, next, Some(keys))?;
+            let out = inner.sharing.stage(&inner.vault, next, Some(keys), None)?;
             inner.sharing.candidates.remove(&pending);
             Ok(out)
         })
     }
 
     /// Removes a contact: the next revision of the book, kept aside as for
-    /// `contact_confirm`. An account that is not in the book is
-    /// `invalid_input`.
+    /// `contact_confirm`. Once the server has it (`contacts_commit`), the
+    /// device's pin of that contact goes too, so a new comparison may take
+    /// keys of a lower generation (an account a legitimate restore took
+    /// back); the floors of her shares stay. An account that is not in the
+    /// book is `invalid_input`.
     pub fn contact_remove(&mut self, account_id: Vec<u8>) -> Result<JsValue, JsValue> {
         run(|| {
             let account = AccountId::from_bytes(arr(&account_id)?);
@@ -893,7 +901,7 @@ impl Vault {
             if !next.remove(&account) {
                 return Err(Fail::Input);
             }
-            inner.sharing.stage(&inner.vault, next, None)
+            inner.sharing.stage(&inner.vault, next, None, Some(account))
         })
     }
 
@@ -915,7 +923,7 @@ impl Vault {
             if !next.set_floor(sharer, item, rev, epoch)? || next == *current {
                 return Ok(JsValue::NULL);
             }
-            inner.sharing.stage(&inner.vault, next, None)
+            inner.sharing.stage(&inner.vault, next, None, None)
         })
     }
 
@@ -926,7 +934,7 @@ impl Vault {
         run(|| {
             let inner = self.inner_mut()?;
             let next = inner.sharing.book()?.book.clone();
-            inner.sharing.stage(&inner.vault, next, None)
+            inner.sharing.stage(&inner.vault, next, None, None)
         })
     }
 
@@ -945,7 +953,7 @@ impl Vault {
                 return Err(Fail::Input);
             }
             let own = open_contacts(&inner.vault, rev, &blob)?;
-            inner.sharing.stage(&inner.vault, own, None)
+            inner.sharing.stage(&inner.vault, own, None, None)
         })
     }
 
@@ -968,6 +976,9 @@ impl Vault {
                 .ok_or(Fail::Core(Error::InvalidState))?;
             let pending = book.pending.take().ok_or(Fail::Input)?;
             record.note_book(rev, epoch);
+            if let Some(account) = pending.removed {
+                record.forget_contact(&account);
+            }
             if let Some(keys) = pending.confirmed {
                 record.confirm_contact(keys);
             }

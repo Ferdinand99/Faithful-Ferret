@@ -43,6 +43,17 @@ export function shareErrorText(t, error, vars = {}) {
   return t(SHARE_ERRORS.includes(code) ? `sharing.error.${code}` : "sharing.error.unknown", { email: "", ...vars });
 }
 
+/**
+ * The text of a refused confirmation (the comparison's "All 30 digits match"): keys older than the contact the book holds say
+ * what the user can do about it (remove the contact, then compare again, if the person restored a backup); any other refusal
+ * is `shareErrorText`'s.
+ * @param {Translate} t @param {unknown} error @param {Record<string, string | number>} [vars]
+ */
+export function confirmErrorText(t, error, vars = {}) {
+  if (codeOf(error) === "contact_key_older") return t("sharing.error.contact_key_older_confirm", { email: "", ...vars });
+  return shareErrorText(t, error, vars);
+}
+
 let dialogs = 0;
 
 /** What can take the focus inside a dialog, in order. @param {any} root */
@@ -259,7 +270,7 @@ export function shareDialog({ t, host, name, opener, own, online, lookup, confir
           await confirm(found.pending);
         } catch (refused) {
           step.busy(false);
-          fail(shareErrorText(t, refused, { email: found.email }));
+          fail(confirmErrorText(t, refused, { email: found.email }));
           return;
         }
         summary(found.email, found.pending, t("sharing.compare.confirmed", { email: found.email }));

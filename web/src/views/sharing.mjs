@@ -24,7 +24,7 @@
 // codes and states. It never sees a key.
 import { el, mount } from "../dom.mjs";
 import { askConfirm, formatMoment } from "./common.mjs";
-import { shareErrorText, stopDialog } from "./shareDialog.mjs";
+import { confirmErrorText, shareErrorText, stopDialog } from "./shareDialog.mjs";
 import { compareStep, sharingCodeView } from "./sharingCode.mjs";
 
 /** @typedef {import("./common.mjs").Translate} Translate */
@@ -206,7 +206,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
           await data.confirm(found.pending);
         } catch (error) {
           step.busy(false);
-          say(shareErrorText(t, error, { email: found.email }));
+          say(confirmErrorText(t, error, { email: found.email }));
           return;
         }
         states = new Map([...states, [found.accountId, "verified"]]);

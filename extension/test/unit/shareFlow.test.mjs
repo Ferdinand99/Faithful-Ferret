@@ -501,6 +501,13 @@ test("a_person_confirmed_at_those_keys_is_not_listed_as_waiting", async () => {
   assert.deepEqual(await w.call("sharing_confirm", { candidate_id: compare.candidate_id, verdict: "match" }), { ok: true, added: true });
   const after = await w.call("sharing_waiting", {});
   assert.deepEqual(after.senders.map((/** @type {any} */ s) => s.email), ["lea@example.test"]);
+  // Other keys of the same generation than her shares are signed with: still waiting. Lea is confirmed with the keys the
+  // look-up showed, which are not the keys of her waiting share.
+  w.state.waiting = [{ shareId: "e2".repeat(16), sharerId: LEA, sharerEmail: "lea@example.test", state: "unverified", code: "share_unverified" }];
+  w.server.accounts.set("lea@example.test", { id: LEA, keys: keysOf(LEA, 1, "other keys") });
+  const lea = await w.call("sharing_lookup", { email: "lea@example.test" });
+  assert.deepEqual(await w.call("sharing_confirm", { candidate_id: lea.candidate_id, verdict: "match" }), { ok: true, added: true });
+  assert.deepEqual((await w.call("sharing_waiting", {})).senders.map((/** @type {any} */ s) => s.email), ["lea@example.test"]);
 });
 
 test("an_open_comparison_survives_refreshes_and_stops_and_still_confirms", async () => {

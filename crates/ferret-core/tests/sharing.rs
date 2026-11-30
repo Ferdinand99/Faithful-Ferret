@@ -728,6 +728,14 @@ fn a_new_comparison_replaces_the_pin_also_downward() {
         Some(Error::ContactKeyOlder)
     );
     assert!(book.remove(&anna1.account_id));
+    // Removing the contact also drops this device's pin of her: only then is
+    // a comparison of the older keys offered at all.
+    record.forget_contact(&anna1.account_id);
+    assert_eq!(
+        book.state_of(&anna1, record.contact_pin(&anna1.account_id))
+            .unwrap(),
+        ContactState::Unknown
+    );
     book.confirm("anna@example.test", anna1.clone(), 9).unwrap();
     record.confirm_contact(anna1.pinned());
     assert_eq!(
@@ -1778,4 +1786,22 @@ fn confirm_never_lowers_a_contacts_generation() {
     let anna3 = other_keys(0x31, 3, "anna 3");
     book.confirm("anna@example.test", anna3.clone(), 8).unwrap();
     assert_eq!(book.state_of(&anna3, None).unwrap(), ContactState::Verified);
+}
+
+#[test]
+fn forgetting_a_contact_drops_only_its_pin_and_confirmation() {
+    let anna2 = other_keys(0x31, 2, "anna 2");
+    let bert = other_keys(0x32, 1, "bert");
+    let mut r = SharingRecord::empty();
+    r.confirm_contact(anna2.pinned());
+    r.confirm_contact(bert.pinned());
+    r.forget_contact(&anna2.account_id);
+    assert_eq!(r.contact_pin(&anna2.account_id), None);
+    assert!(!r.confirmed_here(&anna2.pinned()));
+    // Another contact's pin and confirmation stay.
+    assert_eq!(r.contact_pin(&bert.account_id), Some(&bert.pinned()));
+    assert!(r.confirmed_here(&bert.pinned()));
+    // Forgetting one that is not there changes nothing.
+    r.forget_contact(&anna2.account_id);
+    assert_eq!(r.contact_pins().len(), 1);
 }
