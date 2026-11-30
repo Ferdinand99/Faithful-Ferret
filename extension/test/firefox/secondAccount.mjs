@@ -65,8 +65,9 @@ export async function makeSecondAccount(admin) {
 }
 
 /**
- * The first account invites one more person, who joins in Chromium and is kept in `file`; the vault of the new account is
- * never opened (the sheet is confirmed, "Open the vault" is not pressed). `keysSelf` is the status of `GET
+ * The first account invites one more person, who joins in Chromium and is kept in `file`. The joining page runs the web
+ * vault only as far as the join takes it (it makes the account and, unless `noKeys`, may make the account's user keys); the
+ * sheet is confirmed and "Open the vault" is not pressed. `keysSelf` is the status of `GET
  * /api/sharing/keys/self` with the session the join left (404: the account has no user keys yet). `noKeys`: the joining page
  * may not upload user keys (its `PUT /api/sharing/keys/self` is refused in the browser), so another client makes the first ones.
  * @param {Account} admin @param {{ file: string, prefix: string, noKeys?: boolean }} where

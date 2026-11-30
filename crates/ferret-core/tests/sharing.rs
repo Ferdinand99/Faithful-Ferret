@@ -1466,6 +1466,22 @@ fn a_malformed_record_is_refused() {
         entry.push(("z".into(), Cbor::uint(1)));
         assert_eq!(record_from(m).err(), Some(bad), "{key}");
     }
+    // A pin carries its restore epoch as a u64; a "confirmed here" entry has
+    // none.
+    let mut m = full_record_map();
+    let Some(Cbor::Map(pin)) = list_mut(&mut m, "pins").first_mut() else {
+        panic!()
+    };
+    let epoch = pin.iter_mut().find(|(k, _)| k == "e").unwrap();
+    assert!(epoch.1 == Cbor::uint(4));
+    epoch.1 = Cbor::Bytes(vec![4]);
+    assert_eq!(record_from(m).err(), Some(bad));
+    let mut m = full_record_map();
+    let Some(Cbor::Map(entry)) = list_mut(&mut m, "here").first_mut() else {
+        panic!()
+    };
+    entry.push(("e".into(), Cbor::uint(4)));
+    assert_eq!(record_from(m).err(), Some(bad));
     // A missing key inside a closed map, and a missing list.
     let mut m = full_record_map();
     map_mut(&mut m, "own").retain(|(k, _)| k != "e");
@@ -1804,4 +1820,185 @@ fn forgetting_a_contact_drops_only_its_pin_and_confirmation() {
     // Forgetting one that is not there changes nothing.
     r.forget_contact(&anna2.account_id);
     assert_eq!(r.contact_pins().len(), 1);
+}
+
+// ------------------------------------------- a removal reaches every device
+
+/// The book of `my_vault()`'s account, sealed for `rev` (what a device of
+/// that account uploads and the server then shows to its other devices).
+fn sealed_book(book: &ContactBook, rev: u64) -> Vec<u8> {
+    seal_contacts(&mut rng(&format!("book {rev}")), &my_vault(), book, rev).unwrap()
+}
+
+#[test]
+fn a_newer_book_without_a_contact_forgets_her_pin_on_another_device() {
+    let v = my_vault();
+    let carl1 = other_keys(0x33, 1, "carl 1");
+    let carl2 = other_keys(0x33, 2, "carl 2");
+    let bert = other_keys(0x32, 1, "bert");
+    // Book 1 holds Carl at generation 2 and Bert. Device B opens it, and
+    // also compared Carl's code itself: it pins him and holds him as
+    // confirmed here.
+    let mut book = ContactBook::empty();
+    book.confirm("carl@example.test", carl2.clone(), 5).unwrap();
+    book.confirm("bert@example.test", bert.clone(), 5).unwrap();
+    let mut b = SharingRecord::empty();
+    assert_eq!(b.open_book(&v, 1, 0, &sealed_book(&book, 1)).unwrap(), book);
+    b.confirm_contact(carl2.pinned());
+    assert_eq!(b.contact_pin(&carl1.account_id), Some(&carl2.pinned()));
+    assert_eq!(
+        book.state_of(&carl1, b.contact_pin(&carl1.account_id))
+            .err(),
+        Some(Error::ContactKeyOlder)
+    );
+    // A legitimate restore took Carl back to generation 1, and device A
+    // removed him: book 2. Device B opens it: its pin of Carl and its
+    // "confirmed here" of him go; Bert's pin stays.
+    assert!(book.remove(&carl1.account_id));
+    let opened = b.open_book(&v, 2, 0, &sealed_book(&book, 2)).unwrap();
+    assert_eq!(opened, book);
+    assert_eq!(b.contact_pin(&carl1.account_id), None);
+    assert!(!b.confirmed_here(&carl2.pinned()));
+    assert_eq!(b.contact_pin(&bert.account_id), Some(&bert.pinned()));
+    assert_eq!(
+        b.book_floor(),
+        Some(BookFloor {
+            rev: 2,
+            restore_epoch: 0
+        })
+    );
+    // Device B can now compare Carl's generation 1 and confirm it (book 3),
+    // and the book opens with Carl confirmed, not refused.
+    assert_eq!(
+        opened
+            .state_of(&carl1, b.contact_pin(&carl1.account_id))
+            .unwrap(),
+        ContactState::Unknown
+    );
+    let mut next = opened.clone();
+    next.confirm("carl@example.test", carl1.clone(), 9).unwrap();
+    b.note_book(3, 0);
+    b.confirm_contact(carl1.pinned());
+    b.open_book(&v, 3, 0, &sealed_book(&next, 3)).unwrap();
+    assert_eq!(b.contact_pin(&carl1.account_id), Some(&carl1.pinned()));
+    assert_eq!(
+        next.state_of(&carl1, b.contact_pin(&carl1.account_id))
+            .unwrap(),
+        ContactState::Verified
+    );
+    assert!(b.confirmed_here(&carl1.pinned()));
+}
+
+#[test]
+fn an_older_replayed_or_same_revision_book_forgets_nothing() {
+    let v = my_vault();
+    let carl2 = other_keys(0x33, 2, "carl 2");
+    let without = ContactBook::empty();
+    let mut with = ContactBook::empty();
+    with.confirm("carl@example.test", carl2.clone(), 5).unwrap();
+    // Book 1 is from before Carl, book 2 holds him. Device B opened book 2.
+    let mut b = SharingRecord::empty();
+    b.open_book(&v, 2, 0, &sealed_book(&with, 2)).unwrap();
+    b.confirm_contact(carl2.pinned());
+    let before = b.clone();
+    // The server replays book 1 in the same restore epoch: refused, and the
+    // record stays as it was.
+    assert_eq!(
+        b.open_book(&v, 1, 0, &sealed_book(&without, 1)).err(),
+        Some(Error::ContactsOlder)
+    );
+    assert_eq!(b, before);
+    // Book 1 shown as a newer revision does not open.
+    assert_eq!(
+        b.open_book(&v, 3, 0, &sealed_book(&without, 1)).err(),
+        Some(Error::Decrypt)
+    );
+    assert_eq!(b, before);
+    // Another book at the floor's own revision is not newer: it forgets
+    // nothing.
+    b.open_book(&v, 2, 0, &sealed_book(&without, 2)).unwrap();
+    assert_eq!(b, before);
+}
+
+#[test]
+fn a_contact_still_in_the_book_keeps_her_pin() {
+    let v = my_vault();
+    let carl1 = other_keys(0x33, 1, "carl 1");
+    let carl2 = other_keys(0x33, 2, "carl 2");
+    let dora = other_keys(0x34, 1, "dora");
+    let mut book = ContactBook::empty();
+    book.confirm("carl@example.test", carl2.clone(), 5).unwrap();
+    let mut b = SharingRecord::empty();
+    b.open_book(&v, 1, 0, &sealed_book(&book, 1)).unwrap();
+    b.confirm_contact(carl2.pinned());
+    // Another device adds Dora: Carl's pin and confirmation stay.
+    book.confirm("dora@example.test", dora.clone(), 6).unwrap();
+    b.open_book(&v, 2, 0, &sealed_book(&book, 2)).unwrap();
+    assert_eq!(b.contact_pin(&carl2.account_id), Some(&carl2.pinned()));
+    assert!(b.confirmed_here(&carl2.pinned()));
+    assert_eq!(b.contact_pin(&dora.account_id), Some(&dora.pinned()));
+    // A newer book that holds Carl at older keys keeps the pin too: that
+    // contact stays refused (only a book without him lets the pin go).
+    let mut older = ContactBook::empty();
+    older
+        .confirm("carl@example.test", carl1.clone(), 7)
+        .unwrap();
+    b.open_book(&v, 3, 0, &sealed_book(&older, 3)).unwrap();
+    assert_eq!(b.contact_pin(&carl2.account_id), Some(&carl2.pinned()));
+    assert!(b.confirmed_here(&carl2.pinned()));
+    assert_eq!(
+        older
+            .state_of(&carl1, b.contact_pin(&carl1.account_id))
+            .err(),
+        Some(Error::ContactKeyOlder)
+    );
+    // Dora is not in that book: her pin goes.
+    assert_eq!(b.contact_pin(&dora.account_id), None);
+}
+
+#[test]
+fn a_restore_cannot_walk_a_pin_down_through_older_books() {
+    let v = my_vault();
+    let carl1 = other_keys(0x33, 1, "carl 1");
+    let carl2 = other_keys(0x33, 2, "carl 2");
+    let dora = other_keys(0x34, 1, "dora");
+    // The history of the book: 1 empty, 2 Dora, 3 Dora and Carl at
+    // generation 1, 4 Dora and Carl at generation 2.
+    let b1 = ContactBook::empty();
+    let mut b2 = b1.clone();
+    b2.confirm("dora@example.test", dora.clone(), 5).unwrap();
+    let mut b3 = b2.clone();
+    b3.confirm("carl@example.test", carl1.clone(), 6).unwrap();
+    let mut b4 = b2.clone();
+    b4.confirm("carl@example.test", carl2.clone(), 7).unwrap();
+    let mut b = SharingRecord::empty();
+    b.open_book(&v, 4, 0, &sealed_book(&b4, 4)).unwrap();
+    assert_eq!(b.contact_pin(&carl2.account_id), Some(&carl2.pinned()));
+    // The device accepts a restore (epoch 1): the floor of the book starts
+    // again, and the server walks it through the old books. Books without
+    // Carl do not drop a pin set before the restore, so book 3 cannot bring
+    // back his generation 1.
+    b.open_book(&v, 1, 1, &sealed_book(&b1, 1)).unwrap();
+    b.open_book(&v, 2, 1, &sealed_book(&b2, 2)).unwrap();
+    assert_eq!(b.contact_pin(&carl2.account_id), Some(&carl2.pinned()));
+    b.open_book(&v, 3, 1, &sealed_book(&b3, 3)).unwrap();
+    assert_eq!(b.contact_pin(&carl2.account_id), Some(&carl2.pinned()));
+    assert_eq!(
+        b3.state_of(&carl1, b.contact_pin(&carl1.account_id)).err(),
+        Some(Error::ContactKeyOlder)
+    );
+    // Once a book of the new epoch shows Carl at the pinned keys again, a
+    // later removal in that epoch reaches this device as before.
+    b.open_book(&v, 4, 1, &sealed_book(&b4, 4)).unwrap();
+    b.open_book(&v, 5, 1, &sealed_book(&b2, 5)).unwrap();
+    assert_eq!(b.contact_pin(&carl2.account_id), None);
+    // The record keeps the epoch of each pin across a seal.
+    let mut r = SharingRecord::empty();
+    r.open_book(&v, 1, 3, &sealed_book(&b4, 1)).unwrap();
+    let blob = seal_sharing_record(&mut rng("record"), &v, &r).unwrap();
+    let back = open_sharing_record(&v, &blob).unwrap();
+    assert_eq!(back, r);
+    let mut again = back.clone();
+    again.open_book(&v, 2, 3, &sealed_book(&b2, 2)).unwrap();
+    assert_eq!(again.contact_pin(&carl2.account_id), None);
 }

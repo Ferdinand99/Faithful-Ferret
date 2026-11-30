@@ -722,9 +722,12 @@ impl Vault {
     /// record's floor in the same restore epoch is `contacts_older`, and so
     /// is "no book" (a `404`) on a device whose record holds a floor in that
     /// epoch: a server cannot drop the book, its contacts and its floors by
-    /// hiding it. One that does not open is `decrypt`. The record notes the book and the keys of
-    /// its contacts (a contact older than the device's pin stays refused).
-    /// Anything kept aside is dropped. Returns `{ rev, count }`.
+    /// hiding it. One that does not open is `decrypt`. The record notes the
+    /// book and the keys of its contacts (a contact older than the device's
+    /// pin stays refused); a newer book without a contact this device pinned
+    /// (the user removed her on another device) drops that pin and its
+    /// "confirmed here" (`SharingRecord::open_book`). Store the record
+    /// afterwards. Anything kept aside is dropped. Returns `{ rev, count }`.
     pub fn contacts_open(&mut self, rev: f64, blob: Option<Vec<u8>>) -> Result<JsValue, JsValue> {
         run(|| {
             let rev = js_u64(rev)?;
@@ -737,18 +740,8 @@ impl Vault {
                     ContactBook::empty()
                 }
                 None => return Err(Fail::Input),
-                Some(blob) => {
-                    record.check_book(rev, epoch)?;
-                    let book = open_contacts(&inner.vault, rev, &blob)?;
-                    record.note_book(rev, epoch);
-                    book
-                }
+                Some(blob) => record.open_book(&inner.vault, rev, epoch, &blob)?,
             };
-            for c in book.contacts() {
-                // A pin that refuses the book's keys stays; `state_of`
-                // refuses that contact from then on.
-                let _ = record.note_contact(&c.keys);
-            }
             let out = to_js(&BookInfoDto {
                 rev,
                 count: book.contacts().len(),
@@ -889,7 +882,8 @@ impl Vault {
 
     /// Removes a contact: the next revision of the book, kept aside as for
     /// `contact_confirm`. Once the server has it (`contacts_commit`), the
-    /// device's pin of that contact goes too, so a new comparison may take
+    /// device's pin of that contact goes too (and the user's other devices
+    /// drop theirs when they open that book), so a new comparison may take
     /// keys of a lower generation (an account a legitimate restore took
     /// back); the floors of her shares stay. An account that is not in the
     /// book is `invalid_input`.

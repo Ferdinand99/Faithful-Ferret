@@ -596,3 +596,39 @@ test("removing_a_contact_lets_a_new_comparison_take_older_keys_and_nothing_else_
   assert.deepEqual(alice.vault.contacts_list().map((c) => [c.key_generation, c.here, c.refused]), [[1, true, false]]);
   assert.equal(alice.vault.contact_candidate(first, "bob@example.test").state, "verified");
 });
+
+test("a_removal_on_one_device_lets_the_other_device_compare_older_keys", () => {
+  const { alice, bob } = pair();
+  // Bob's first keys are copied aside, then he rotates and Alice confirms generation 2 on device A.
+  const first = bob.pub;
+  const rotated = bob.vault.user_keys_rotate();
+  bob.vault.user_keys_commit();
+  const second = alice.vault.contact_candidate(publicOf(bob.vault, rotated), "bob@example.test");
+  const withSecond = alice.vault.contact_confirm(second.pending, NOW);
+  alice.vault.contacts_commit(withSecond.rev);
+  // Device B of Alice opens that book: it pins Bob's generation 2 and refuses his first keys.
+  const deviceB = signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
+  deviceB.sharing_record_open(null, 0);
+  assert.deepEqual(deviceB.contacts_open(withSecond.rev, withSecond.blob), { rev: withSecond.rev, count: 1 });
+  assert.equal(code(() => deviceB.contact_candidate(first, "bob@example.test")), "contact_key_older");
+  // A legitimate restore took Bob back to his first keys; device A removes him.
+  const removed = alice.vault.contact_remove(first.account_id);
+  alice.vault.contacts_commit(removed.rev);
+  // Device B opens the newer book without Bob: its pin of him goes, also across a seal of its record.
+  assert.deepEqual(deviceB.contacts_open(removed.rev, removed.blob), { rev: removed.rev, count: 0 });
+  // The book with Bob's generation 2, shown again, is below the floor now and pins nothing.
+  assert.equal(code(() => deviceB.contacts_open(withSecond.rev, withSecond.blob)), "contacts_older");
+  deviceB.sharing_record_open(deviceB.sharing_record_seal(), 0);
+  assert.deepEqual(deviceB.contacts_open(removed.rev, removed.blob), { rev: removed.rev, count: 0 });
+  const again = deviceB.contact_candidate(first, "bob@example.test");
+  assert.equal(again.state, "unknown");
+  assert.equal(again.code, bob.code);
+  // Device B compares all 30 digits and confirms his first keys: confirmed here, not refused.
+  const confirmed = deviceB.contact_confirm(again.pending, NOW);
+  deviceB.contacts_commit(confirmed.rev);
+  assert.deepEqual(deviceB.contacts_list().map((c) => [c.key_generation, c.here, c.refused]), [[1, true, false]]);
+  assert.equal(deviceB.contact_candidate(first, "bob@example.test").state, "verified");
+  // Device A, which removed Bob, takes that book too.
+  assert.deepEqual(alice.vault.contacts_open(confirmed.rev, confirmed.blob), { rev: confirmed.rev, count: 1 });
+  assert.deepEqual(alice.vault.contacts_list().map((c) => [c.key_generation, c.here, c.refused]), [[1, false, false]]);
+});

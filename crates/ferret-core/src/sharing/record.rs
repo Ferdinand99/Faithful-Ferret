@@ -16,7 +16,8 @@
 //!              "e": u64 restore epoch }?,
 //!   "items": [ bytes(64): item_id ‖ u64be rev ‖ ik_commit (32) ‖
 //!              u64be restore epoch ],
-//!   "pins":  [ { "a": bytes(16), "g": u64, "s": bytes(32), "x": bytes(32) } ],
+//!   "pins":  [ { "a": bytes(16), "g": u64, "s": bytes(32), "x": bytes(32),
+//!                "e": u64 restore epoch (absent: 0) } ],
 //!   "here":  [ { "a": bytes(16), "g": u64, "s": bytes(32), "x": bytes(32) } ] }
 //! ```
 //!
@@ -29,8 +30,13 @@
 //!   was written (an entry is lowered at most once per newer accepted
 //!   restore epoch, see [`SharingRecord::replace_item_after_restore`]).
 //! * `pins`: for each contact, the highest generation this device confirmed
-//!   or saw confirmed, with its keys. No restore and no book resets it; only
-//!   a new comparison of all 30 digits replaces it, also downward.
+//!   or saw confirmed, with its keys, and the restore epoch of the book floor
+//!   when it was last noted (written only when it is not 0). No restore
+//!   resets it, and only a new comparison of all 30 digits replaces it, also
+//!   downward. A removal of the contact lets it go: on the device that
+//!   removes her ([`SharingRecord::forget_contact`]), and on every other
+//!   device that opens a newer book without her
+//!   ([`SharingRecord::open_book`]).
 //! * `here`: the contacts confirmed on this device (the extension lists the
 //!   others as "confirmed elsewhere: compare again here").
 //!
@@ -45,6 +51,7 @@ use crate::item::pad::{MAX_PADDED, pad, unpad};
 use crate::keys::UnlockedVault;
 use crate::prim::aead::{OVERHEAD, aead_open, aead_seal};
 use crate::rng::SecureRng;
+use crate::sharing::contacts::{ContactBook, open_contacts};
 use crate::sharing::user_keys::{
     OwnKeysAction, OwnKeysPin, PinnedKeys, SealedUserKeys, UserKeys, UserKeysPublic,
     check_generation, open_user_keys, own_keys_action, verify_user_keys_public,
@@ -85,12 +92,20 @@ pub struct RecordItem {
     pub restore_epoch: u64,
 }
 
+/// The pin of a contact, with the restore epoch of the book floor when it
+/// was last noted or confirmed.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ContactPin {
+    keys: PinnedKeys,
+    restore_epoch: u64,
+}
+
 /// The sharing record of one device (account and vault).
 ///
 /// The fields are private: the methods are the only way to change them, so
 /// the rules hold whatever the caller does. The own-key pin and the contact
 /// pins never go down (only a new comparison of all 30 digits replaces a
-/// contact pin), the book floor and the items only rise (an item is replaced
+/// contact pin, and a removal of the contact drops it), the book floor and the items only rise (an item is replaced
 /// lower only through [`SharingRecord::replace_item_after_restore`]).
 #[derive(Clone, PartialEq, Eq)]
 pub struct SharingRecord {
@@ -101,7 +116,7 @@ pub struct SharingRecord {
     /// The items this device has shared or seen in the outgoing list.
     items: Vec<RecordItem>,
     /// The pin of each contact.
-    contact_pins: Vec<PinnedKeys>,
+    contact_pins: Vec<ContactPin>,
     /// The contacts (account and keys) confirmed on this device.
     confirmed_here: Vec<PinnedKeys>,
     /// Top-level keys this version does not know, in the order they were
@@ -155,8 +170,8 @@ impl SharingRecord {
     }
 
     /// The pin of each contact.
-    pub fn contact_pins(&self) -> &[PinnedKeys] {
-        &self.contact_pins
+    pub fn contact_pins(&self) -> impl ExactSizeIterator<Item = &PinnedKeys> {
+        self.contact_pins.iter().map(|p| &p.keys)
     }
 
     /// [`own_keys_action`] with this record's pin.
@@ -212,21 +227,37 @@ impl SharingRecord {
 
     /// The pin of a contact.
     pub fn contact_pin(&self, account: &AccountId) -> Option<&PinnedKeys> {
-        self.contact_pins.iter().find(|k| k.account_id == *account)
+        self.contact_pins
+            .iter()
+            .find(|p| p.keys.account_id == *account)
+            .map(|p| &p.keys)
+    }
+
+    /// The restore epoch of the book floor, which a pin noted now carries.
+    fn floor_epoch(&self) -> u64 {
+        self.book_floor.map_or(0, |f| f.restore_epoch)
     }
 
     /// Notes keys this device saw confirmed (in the contact book): the pin
     /// only rises. A lower generation than the pin, or other keys at the
-    /// pinned generation, is `contact_key_older` and the pin stays.
+    /// pinned generation, is `contact_key_older` and the pin stays (with the
+    /// restore epoch it had).
     pub fn note_contact(&mut self, keys: &PinnedKeys) -> Result<(), Error> {
+        let restore_epoch = self.floor_epoch();
         match self
             .contact_pins
             .iter_mut()
-            .find(|k| k.account_id == keys.account_id)
+            .find(|p| p.keys.account_id == keys.account_id)
         {
-            None => self.contact_pins.push(*keys),
-            Some(pin) if pin.refuses(keys) => return Err(Error::ContactKeyOlder),
-            Some(pin) => *pin = *keys,
+            None => self.contact_pins.push(ContactPin {
+                keys: *keys,
+                restore_epoch,
+            }),
+            Some(pin) if pin.keys.refuses(keys) => return Err(Error::ContactKeyOlder),
+            Some(pin) => {
+                pin.keys = *keys;
+                pin.restore_epoch = pin.restore_epoch.max(restore_epoch);
+            }
         }
         Ok(())
     }
@@ -238,7 +269,7 @@ impl SharingRecord {
     /// legitimate restore took back): every other pin, and the floors of her
     /// shares, stay.
     pub fn forget_contact(&mut self, account: &AccountId) {
-        self.contact_pins.retain(|k| k.account_id != *account);
+        self.contact_pins.retain(|p| p.keys.account_id != *account);
         self.confirmed_here.retain(|k| k.account_id != *account);
     }
 
@@ -247,7 +278,18 @@ impl SharingRecord {
     /// lower generation (an account that a legitimate restore took back),
     /// and these keys count as confirmed here.
     pub fn confirm_contact(&mut self, keys: PinnedKeys) {
-        upsert(&mut self.contact_pins, keys);
+        let pin = ContactPin {
+            keys,
+            restore_epoch: self.floor_epoch(),
+        };
+        match self
+            .contact_pins
+            .iter_mut()
+            .find(|p| p.keys.account_id == keys.account_id)
+        {
+            Some(slot) => *slot = pin,
+            None => self.contact_pins.push(pin),
+        }
         upsert(&mut self.confirmed_here, keys);
     }
 
@@ -269,6 +311,63 @@ impl SharingRecord {
             Some(f) if restore_epoch <= f.restore_epoch && rev < f.rev => Err(Error::ContactsOlder),
             _ => Ok(()),
         }
+    }
+
+    /// Opens the contact book the server holds at `rev` ([`open_contacts`])
+    /// after checking it against the floor ([`SharingRecord::check_book`]),
+    /// and notes it: the floor rises ([`SharingRecord::note_book`]) and the
+    /// keys of its contacts are noted ([`SharingRecord::note_contact`]; a pin
+    /// that refuses a contact's keys stays, and the contact stays refused).
+    ///
+    /// **A removal reaches every device.** When the book is newer than the
+    /// floor (a higher `rev` in the floor's restore epoch), a contact this
+    /// device pinned that is not in it was removed by the user on another
+    /// device: her pin and "confirmed here" go, as
+    /// [`SharingRecord::forget_contact`] does on the device that removed her,
+    /// so a new comparison of all 30 digits may take keys of a lower
+    /// generation. Only the user's devices can seal a book (under VK), and
+    /// the floor refuses an older one inside its restore epoch. That holds
+    /// only for a pin noted in the floor's restore epoch: one carried over an
+    /// accepted restore stays until a book of the new epoch has shown the
+    /// contact at keys it accepts, so a restore (or one the server fakes)
+    /// cannot walk the device through older books without her into one with
+    /// her older keys. The book at the floor's own `rev`, an older one, and
+    /// the first one after a newer restore epoch forget nothing. A contact in
+    /// the book keeps her pin; the floors of her shares stay (they are the
+    /// book's).
+    ///
+    /// On an error the record is left as it was. Spec: Fase 1 § 4.5.
+    pub fn open_book(
+        &mut self,
+        vault: &UnlockedVault,
+        rev: u64,
+        restore_epoch: u64,
+        blob: &[u8],
+    ) -> Result<ContactBook, Error> {
+        self.check_book(rev, restore_epoch)?;
+        let book = open_contacts(vault, rev, blob)?;
+        let newer = self
+            .book_floor
+            .is_some_and(|f| restore_epoch <= f.restore_epoch && rev > f.rev);
+        self.note_book(rev, restore_epoch);
+        if newer {
+            let epoch = self.floor_epoch();
+            let gone: Vec<AccountId> = self
+                .contact_pins
+                .iter()
+                .filter(|p| p.restore_epoch >= epoch && book.get(&p.keys.account_id).is_none())
+                .map(|p| p.keys.account_id)
+                .collect();
+            for account in &gone {
+                self.forget_contact(account);
+            }
+        }
+        for c in book.contacts() {
+            // A pin that refuses the book's keys stays; `state_of` refuses
+            // that contact from then on.
+            let _ = self.note_contact(&c.keys);
+        }
+        Ok(book)
     }
 
     /// Notes a book this device opened: the floor rises, and starts again
@@ -416,8 +515,11 @@ impl SharingRecord {
             }
             items.push(item);
         }
-        let contact_pins = keys_list(take_list(&mut e, "pins")?)?;
-        let confirmed_here = keys_list(take_list(&mut e, "here")?)?;
+        let contact_pins = keys_list(take_list(&mut e, "pins")?, true)?;
+        let confirmed_here = keys_list(take_list(&mut e, "here")?, false)?
+            .into_iter()
+            .map(|p| p.keys)
+            .collect();
         Ok(Self {
             book_floor,
             own_keys,
@@ -459,11 +561,18 @@ impl SharingRecord {
             })
             .collect();
         m.push(("items".to_owned(), Value::Array(items)));
-        let list = |l: &[PinnedKeys]| {
-            Value::Array(l.iter().map(|k| Value::Map(keys_entries(k))).collect())
-        };
-        m.push(("pins".to_owned(), list(&self.contact_pins)));
-        m.push(("here".to_owned(), list(&self.confirmed_here)));
+        let pins = self
+            .contact_pins
+            .iter()
+            .map(|p| keys_value(&p.keys, p.restore_epoch))
+            .collect();
+        m.push(("pins".to_owned(), Value::Array(pins)));
+        let here = self
+            .confirmed_here
+            .iter()
+            .map(|k| keys_value(k, 0))
+            .collect();
+        m.push(("here".to_owned(), Value::Array(here)));
         m.extend(self.extra.iter().cloned());
         Value::Map(m)
     }
@@ -530,17 +639,35 @@ fn keys_entries(k: &PinnedKeys) -> Vec<(String, Value)> {
     ]
 }
 
-/// A list of `{a, g, s, x}`, one per account.
-fn keys_list(list: Vec<Value>) -> Result<Vec<PinnedKeys>, Error> {
-    let mut out: Vec<PinnedKeys> = Vec::with_capacity(list.len());
+/// `{a, g, s, x}`, and `e` when `restore_epoch` is not 0.
+fn keys_value(k: &PinnedKeys, restore_epoch: u64) -> Value {
+    let mut entry = keys_entries(k);
+    if restore_epoch != 0 {
+        entry.push(("e".to_owned(), Value::uint(restore_epoch)));
+    }
+    Value::Map(entry)
+}
+
+/// A list of `{a, g, s, x}`, one per account, with `e` (a restore epoch,
+/// absent: 0) where `epochs` allows it.
+fn keys_list(list: Vec<Value>, epochs: bool) -> Result<Vec<ContactPin>, Error> {
+    let mut out: Vec<ContactPin> = Vec::with_capacity(list.len());
     for v in list {
         let mut e = closed(v)?;
         let keys = take_keys(&mut e)?;
+        // Without `epochs` an `e` is left in the map, and `end` refuses it.
+        let restore_epoch = match epochs.then(|| e.take("e")).flatten() {
+            Some(v) => v.as_u64().ok_or_else(bad)?,
+            None => 0,
+        };
         end(e)?;
-        if out.iter().any(|k| k.account_id == keys.account_id) {
+        if out.iter().any(|p| p.keys.account_id == keys.account_id) {
             return Err(bad());
         }
-        out.push(keys);
+        out.push(ContactPin {
+            keys,
+            restore_epoch,
+        });
     }
     Ok(out)
 }
