@@ -34,7 +34,8 @@ const nextId = (stem) => `${stem}-${(made += 1)}`;
 
 /**
  * A code as six groups, with the spoken form for a screen reader. A value that is not a code shows "No code".
- * @param {{ t: Texts["t"], code: unknown, label: string, role: string }} o `label` names whose code it is
+ * @param {{ t: Texts["t"], code: unknown, label: string, role: string }} o `label` names whose code it is; "" when a visible
+ *   label stands right before the code (it is read once, not again with the digits)
  */
 export function codeView({ t, code, label, role }) {
   const groups = groupsOf(code);
@@ -42,7 +43,7 @@ export function codeView({ t, code, label, role }) {
   return el(
     "p",
     { class: "ff-sharing-code", "data-role": role, "data-code": groups.join(" ") },
-    el("span", { class: "ff-visually-hidden" }, `${label}: ${spokenOf(groups)}`),
+    el("span", { class: "ff-visually-hidden" }, label === "" ? spokenOf(groups) : `${label}: ${spokenOf(groups)}`),
     el("span", { class: "ff-sharing-groups", "aria-hidden": "true" }, ...groups.map((g) => el("span", { class: "ff-sharing-group" }, g))),
   );
 }
@@ -83,9 +84,9 @@ export function compareStep({ t, email, theirs, own, changed = false, onMatch, o
     changed ? el("p", { class: "ff-sharing-warn", "data-role": "compare-changed" }, t("sharing.compare.changed", { email })) : null,
     el("p", { class: "ff-hint", "data-role": "compare-how" }, t("sharing.compare.how", { email })),
     el("p", { class: "ff-sharing-label" }, t("sharing.compare.theirs", { email })),
-    codeView({ t, code: theirs, label: t("sharing.compare.theirs", { email }), role: "compare-theirs" }),
+    codeView({ t, code: theirs, label: "", role: "compare-theirs" }),
     el("p", { class: "ff-sharing-label" }, t("sharing.compare.yours", { email })),
-    codeView({ t, code: own, label: t("sharing.compare.yours", { email }), role: "compare-own" }),
+    codeView({ t, code: own, label: "", role: "compare-own" }),
     el("div", { class: "ff-sharing-actions ff-sharing-compare-actions" }, match, noMatch),
   );
   return {
@@ -407,7 +408,7 @@ export function openShareDialog({ t, host, flow, ref, opener, changePassword = n
         "li",
         { class: "ff-sharing-row", "data-role": "dialog-contact", "data-state": c.state },
         el("span", { class: "ff-sharing-email", dir: "ltr" }, c.email),
-        el("span", { class: `ff-sharing-state ff-sharing-state-${c.state}` }, t(`sharing.state.${STATE_MARKS.includes(c.state) ? c.state : "here"}`)),
+        el("span", { class: `ff-sharing-state ff-sharing-state-${c.state}` }, t(`sharing.state.${STATE_MARKS.includes(c.state) ? c.state : "unknown"}`)),
         warnOf(c.state, c.email, "contact-warning"),
         el("div", { class: "ff-sharing-actions" }, action),
         slot,

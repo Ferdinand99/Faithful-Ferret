@@ -44,11 +44,18 @@ test("the_share_dialog_lists_verified_contacts_and_offers_to_confirm_the_others"
   assert.equal(popup.all("contact-share").length, 2);
   assert.equal(popup.el("contact-share").getAttribute("aria-label"), "Share “Netflix” with kari@example.test");
   assert.equal(popup.all("contact-compare-again").length, 1);
+  // "Confirmed on another device" says to compare again here (the extension trusts only what it confirmed itself, § 2.4).
+  assert.equal(rows[2].textContent.includes(u.texts.t("sharing.state.elsewhere")), true);
+  assert.ok(u.texts.t("sharing.state.elsewhere").includes("compare again here"));
   assert.ok(popup.el("contact-warning").textContent.includes("per@example.test"));
   // "Compare codes" on Per: the comparison of the code the background computed, then confirmed: Per can be shared with.
   u.w.server.accounts.get("per@example.test").keys = keysOf(PER, 2);
   await click(popup.el("contact-compare-again"));
   assert.equal(popup.el("compare-theirs").getAttribute("data-code"), codeOf(PER, keysOf(PER, 2)));
+  // Each code's label is read once: the visible label before it, and the hidden spoken form holds only the digits.
+  const theirs = popup.el("compare-theirs");
+  assert.equal(theirs.textContent.includes(u.texts.t("sharing.compare.theirs", { email: "per@example.test" })), false);
+  assert.ok(theirs.textContent.startsWith([...codeOf(PER, keysOf(PER, 2)).slice(0, 5)].join(" ")));
   assert.equal(u.doc.activeElement, popup.el("compare-heading"));
   await click(popup.el("compare-match"));
   assert.equal(popup.el("share-status").textContent, "per@example.test is confirmed. You can share with them now.");
@@ -139,6 +146,8 @@ test("change_password_now_opens_the_edit_form_with_the_generator", async () => {
   // The password field holds a new generated password, never the stored one (the stored one never came to the popup).
   assert.ok(u.asked.some(([type]) => type === "generate"));
   assert.equal(popup.el("edit-password").value, "Generated-New-Password-7");
+  // The form says what the new password is for: save it here, and change it at the service too.
+  assert.equal(popup.el("edit-generated-note").textContent, u.texts.t("edit.password.after_stop"));
   assert.equal(JSON.stringify(u.replies).includes("PASSWORD-of-the-item"), false);
 
   // A build without the edit form: the stop offers the way to the web vault.
@@ -180,7 +189,7 @@ test("the_sharer_keeps_edit_on_a_shared_out_item", async () => {
   const open = await u.w.call("share_open", { ref: "h1" });
   await u.w.call("share_create", { dialog_id: open.dialog_id, contact_id: open.contacts[0].contact_id });
   u.w.state.outgoing = await (await pkg()).load("shared/flows/share.mjs").then((m) => m.outgoingShares(u.w.env));
-  assert.deepEqual(u.w.flow.marks(ITEM), { shareable: true, shared_out: 1 });
+  assert.deepEqual(await u.w.flow.marks(ITEM), { shareable: true, shared_out: 1 });
 });
 
 test("the_dialog_keeps_the_focus_and_the_lock_closes_it", async () => {
@@ -237,4 +246,16 @@ test("every_sharing_text_is_in_both_languages_and_neutral", async () => {
   assert.deepEqual(keys.filter((k) => nbGendered.test(nb[k])), []);
   // Positive control.
   assert.ok(gendered.test("Ask her to read it") && nbGendered.test("Be henne lese den"));
+});
+
+test("a_contact_in_an_unexpected_state_is_not_called_confirmed", async () => {
+  const u = await uiWorld();
+  u.state.rewrite = (type, reply) => (type === "share_open" && reply.ok ? { ...reply, contacts: reply.contacts.map((/** @type {any} */ c) => ({ ...c, state: "unknown" })) } : reply);
+  const popup = await dialogOf(u);
+  const row = popup.el("dialog-contact");
+  assert.equal(row.getAttribute("data-state"), "unknown");
+  assert.equal(row.textContent.includes(u.texts.t("sharing.state.unknown")), true);
+  assert.equal(row.textContent.includes(u.texts.t("sharing.state.here")), false);
+  assert.equal(popup.all("contact-share").length, 0, "no Share for a person not confirmed");
+  assert.equal(popup.all("contact-compare-again").length, 1);
 });

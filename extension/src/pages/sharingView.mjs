@@ -110,6 +110,10 @@ export function createSharingSection(flow, texts, options = {}) {
   let reads = 0;
   /** @type {unknown} */
   let poller = null;
+  /** The unlock the page's references were read in (the overview's `unlock`); null before the first read. @type {number | null} */
+  let drawnUnlock = null;
+  /** The options page looks at once when it is shown again (the tab comes to the front), besides every 15 seconds. */
+  let listening = false;
   /**
    * What each part was last drawn from: a look the page makes by itself draws a part again only when it changed, so the control
    * that has the focus stays the same element and a screen reader is not told the same note again.
@@ -237,7 +241,8 @@ export function createSharingSection(flow, texts, options = {}) {
         { class: "ff-sharing-contact", "data-role": "sharing-contact", "data-state": c.state },
         el("span", { class: "ff-sharing-email", dir: "ltr", "data-role": "sharing-contact-email" }, c.email),
         codeView({ t, code: c.code, label: t("sharing.contacts.code_label", { email: c.email }), role: "sharing-contact-code" }),
-        el("span", { class: `ff-sharing-state ff-sharing-state-${c.state}`, "data-role": "sharing-contact-state" }, t(`settings.sharing.state.${c.state}`)),
+        el("span", { class: `ff-sharing-state ff-sharing-state-${c.state}`, "data-role": "sharing-contact-state" },
+          t(STATE_MARKS.includes(c.state) ? `settings.sharing.state.${c.state}` : "sharing.state.unknown")),
         c.state === "refused"
           ? el("p", { class: "ff-sharing-warn", "data-role": "contact-refused" }, `${t("sharing.contacts.refused", { email: c.email })} ${t("sharing.contacts.restored_hint", { email: c.email })}`)
           : null,
@@ -253,7 +258,8 @@ export function createSharingSection(flow, texts, options = {}) {
     if (actions === null) return;
     const yes = await askFirst({
       t, host, opener: button, fallback: pageTitle, title: t("sharing.contacts.remove_title", { email }),
-      body: [t("sharing.contacts.remove_body"), t("sharing.contacts.remove_restored", { email })], yes: t("sharing.contacts.remove_confirm"),
+      body: [t("sharing.contacts.remove_body"), t("sharing.contacts.remove_effects", { email }), t("sharing.contacts.remove_restored", { email })],
+      yes: t("sharing.contacts.remove_confirm"),
     });
     if (!yes || wiped) return;
     fail("");
@@ -477,11 +483,20 @@ export function createSharingSection(flow, texts, options = {}) {
     const count = overview !== null && overview.ok ? (overview.contacts ?? []).length : codes !== null && codes.ok ? codes.contacts.length : null;
     if (count !== null) summary.textContent = t("settings.sharing.summary", { count });
     if (overview !== null && overview.ok) {
+      drawnUnlock = typeof overview.unlock === "number" ? overview.unlock : null;
       drawnFrom.set("notes", JSON.stringify(overview.ended ?? []));
       drawnFrom.set("held", JSON.stringify(overview.held ?? []));
       drawnFrom.set("contacts", JSON.stringify((overview.contacts ?? []).map((/** @type {any} */ c) => ({ email: c.email, code: c.sharing_code, state: c.state, contactId: c.contact_id }))));
     }
     if (poll && poller === null) poller = timers.setInterval(() => void look().catch(() => {}), POLL_MS);
+    if (poll && !listening) {
+      listening = true;
+      const doc = /** @type {any} */ (globalThis).document;
+      doc?.addEventListener?.("visibilitychange", () => {
+        if (doc.visibilityState !== "hidden") void look().catch(() => {});
+      });
+      /** @type {any} */ (globalThis).addEventListener?.("focus", () => void look().catch(() => {}));
+    }
   }
 
   /**
@@ -497,10 +512,24 @@ export function createSharingSection(flow, texts, options = {}) {
       if (overview.reason === "vault_locked") lockedNow();
       return;
     }
+    // The vault locked and opened again since the page was read: its references are void. What it shows goes, and it says so.
+    if (drawnUnlock !== null && overview.unlock !== drawnUnlock) {
+      reopened();
+      return;
+    }
     if (changedPart("notes", overview.ended ?? [])) drawNotes(overview.ended ?? []);
     if (changedPart("held", overview.held ?? [])) drawHeld(overview.held ?? []);
     const list = (overview.contacts ?? []).map((/** @type {any} */ c) => ({ email: c.email, code: c.sharing_code, state: c.state, contactId: c.contact_id }));
     if (!comparing && changedPart("contacts", list)) drawContacts(list);
+  }
+
+  /** The vault was locked and opened again between two looks: the page is emptied, with "Show again" (a read the user asks for). */
+  function reopened() {
+    wipe();
+    const again = el("button", { type: "button", class: "ff-button ff-small", "data-role": "sharing-show-again" }, t("sharing.show_again"));
+    again.addEventListener("click", () => void refresh().then(() => pageTitle()?.focus?.()));
+    status.textContent = t("sharing.reopened");
+    mount(notes, el("div", { class: "ff-sharing-actions" }, again));
   }
 
   /** The lock: every e-mail, code, name and reference on the page goes, and every dialog closes. */
@@ -511,6 +540,7 @@ export function createSharingSection(flow, texts, options = {}) {
     if (poller !== null) timers.clearInterval(/** @type {any} */ (poller));
     poller = null;
     ownCode = null;
+    drawnUnlock = null;
     drawnFrom.clear();
     closeDialogsIn(host);
     for (const part of [notes, own, contacts, add, waiting, held, outgoing, rotate, host, message]) mount(part);

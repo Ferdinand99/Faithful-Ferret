@@ -669,6 +669,7 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
         el("div", { class: "ff-item-top" }, back, el("span", { class: "ff-item-actions" }, shareButton(row, view), editButton(row, view))),
         sharedMark(typeof view.shared_by === "string" ? view.shared_by : row.sharedBy),
         sharedOut(view),
+        ...keyWarnings(view),
         editReason(view),
         el("div", { class: "ff-item-head" }, el("span", { class: `ff-tile ${tintOf(name)}`, "aria-hidden": "true" }, initialOf(name)), el("h2", { class: "ff-item-name", "data-role": "item-name" }, name, view.favorite ? el("span", { class: "ff-star", role: "img", "aria-label": t("popup.item.favorite") }, " ★") : null)),
         copyable.includes("username") ? valueRow("username", typeof view.username === "string" ? view.username : "") : null,
@@ -745,6 +746,21 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
     const count = view?.shared_out;
     if (typeof count !== "number" || count < 1) return null;
     return el("p", { class: "ff-hint ff-item-shared-out", "data-role": "item-shared-out" }, t(count === 1 ? "sharing.item.shared_with_one" : "sharing.item.shared_with_many", { count }));
+  }
+
+  /**
+   * A key that changed, on the item, both ways (`key_warnings`): on an own item, each person it is shared with whose key
+   * changed or is refused (the next stop or share of the item ends their share); on an item shared with the user, the person
+   * who shares it (compare the codes again on the Sharing page).
+   * @param {any} view
+   */
+  function keyWarnings(view) {
+    const own = typeof view?.shared_by !== "string";
+    const list = Array.isArray(view?.key_warnings) ? view.key_warnings.slice(0, 10) : [];
+    return list
+      .filter((/** @type {any} */ w) => typeof w?.email === "string" && (w.why === "changed" || w.why === "refused"))
+      .map((/** @type {any} */ w) => el("p", { class: "ff-sharing-warn", "data-role": "item-key-warning", "data-why": w.why },
+        t(`sharing.item.key_${w.why}_${own ? "out" : "in"}`, { email: w.email })));
   }
 
   /**

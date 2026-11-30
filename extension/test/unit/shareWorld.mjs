@@ -12,6 +12,7 @@ export const ME = "a0".repeat(16);
 export const KARI = "a1".repeat(16);
 export const PER = "a2".repeat(16);
 export const OLA = "a3".repeat(16);
+export const ADA = "a5".repeat(16);
 export const ITEM = "b1".repeat(16);
 export const ITEM2 = "b2".repeat(16);
 export const RECEIVED = "c1".repeat(16);
@@ -54,6 +55,7 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
       ["kari@example.test", { id: KARI, keys: keysOf(KARI, 1) }],
       ["per@example.test", { id: PER, keys: keysOf(PER, 1) }],
       ["ola@example.test", { id: OLA, keys: keysOf(OLA, 1) }],
+      ["ada@example.test", { id: ADA, keys: keysOf(ADA, 1) }],
     ]),
     /** @type {any[]} */
     shares: [],
@@ -187,7 +189,7 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
     { id: ITEM, rev: 3, type: "login", name: "Netflix", username: "family", urls: [], pending: false, blocked: false, conflict: false, readOnly: false, damaged: false, quarantined: false, missingOnServer: false },
     { id: ITEM2, rev: 2, type: "login", name: "Bank", username: "me", urls: [], pending: false, blocked: false, conflict: false, readOnly: false, damaged: true, quarantined: false, missingOnServer: false },
   ];
-  const received = [{ id: "d1".repeat(16), itemId: RECEIVED, name: "From Ada", type: "login", source: "shared", shared: { by: "ada@example.test", verified: true }, readOnly: true }];
+  const received = [{ id: "d1".repeat(16), itemId: RECEIVED, sharerId: ADA, name: "From Ada", type: "login", source: "shared", shared: { by: "ada@example.test", verified: true }, readOnly: true }];
   /** Items with a change waiting on this device. @type {Set<string>} */
   const pending = new Set();
   const state = { running: true, keys: keys ? { code: OWN_CODE, offline: false, error: null } : { code: null, offline: false, error: "network" }, online, waiting: /** @type {any[]} */ ([]), refreshes: 0, maintains: 0, syncs: 0, saves: 0, outgoing: /** @type {any} */ (null),

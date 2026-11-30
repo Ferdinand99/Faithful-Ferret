@@ -760,8 +760,11 @@ export const UI_TYPES = defineTypes({
         // how many people the user shares it with now ("Shared with N", from the outgoing list; never a `shared` mark).
         shareable: boolean(),
         shared_out: integer({ min: 0, max: 10 }),
+        // A key that changed, both ways (spec Fase 1 § 8.9 "on the item"): on an own item, the people it is shared with whose key
+        // changed or whose keys this device refuses; on an item shared with the user, the person who shares it.
+        key_warnings: array(object({ email, why: string({ max: 8, oneOf: ["changed", "refused"] }) }), { max: 10 }),
       },
-      { optional: ["reason", "name", "username", "type", "favorite", "urls", "copyable", "editable", "edit_reason", "shared_by", "shareable", "shared_out"] },
+      { optional: ["reason", "name", "username", "type", "favorite", "urls", "copyable", "editable", "edit_reason", "shared_by", "shareable", "shared_out", "key_warnings"] },
     ),
   },
   // Editing in the popup (the `edit` feature; design document, section 10.11), from a top-level extension page only.
@@ -1054,8 +1057,10 @@ export const UI_TYPES = defineTypes({
         contacts: array(object({ contact_id: sharingRef, email, sharing_code: sharingCode, state: contactState }), { max: 100 }),
         held: array(sharedName, { max: 100 }),
         ended: array(object({ ended_ref: sharingRef, item_name: sharedName, email }), { max: 100 }),
+        // Which unlock this was read in: a page that drew from another one draws again (its references are void).
+        unlock: count,
       },
-      { optional: ["reason", "contacts", "held", "ended"] },
+      { optional: ["reason", "contacts", "held", "ended", "unlock"] },
     ),
   },
   // "Remove" on a contact: the book without the person, uploaded (no share ends by it; her shares wait for a new

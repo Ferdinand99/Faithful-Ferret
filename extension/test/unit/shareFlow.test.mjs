@@ -5,7 +5,7 @@
 // book at base_rev + 1 and its 409, the re-key) are tested in the web vault; the real core and server in spec 73.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { ITEM, ITEM2, KARI, OLA, OTHER_SESSION, OWN_CODE, PASSWORD, PER, SESSION, codeOf, keysOf, shareWorld } from "./shareWorld.mjs";
+import { ADA, ITEM, ITEM2, KARI, OLA, OTHER_SESSION, OWN_CODE, PASSWORD, PER, RECEIVED, SESSION, codeOf, keysOf, shareWorld } from "./shareWorld.mjs";
 
 const REF = /^[0-9a-f]{32}$/;
 
@@ -171,11 +171,11 @@ test("share_refuses_a_shared_item_and_every_item_editableBy_refuses", async () =
   assert.deepEqual(await w.call("share_open", { ref: "h1" }, OTHER_SESSION), { ok: false, reason: "not_found" });
   assert.deepEqual(w.server.log, [], "nothing asked of the server");
   // The item view's marks say the same: Share on an own item only, and how many it is shared with.
-  assert.deepEqual(w.flow.marks("d1".repeat(16)), { shareable: false });
-  assert.deepEqual(w.flow.marks(ITEM2), { shareable: false });
-  assert.deepEqual(w.flow.marks(ITEM), { shareable: true });
+  assert.deepEqual(await w.flow.marks("d1".repeat(16)), { shareable: false });
+  assert.deepEqual(await w.flow.marks(ITEM2), { shareable: false });
+  assert.deepEqual(await w.flow.marks(ITEM), { shareable: true });
   w.state.outgoing = [{ shareId: "f1".repeat(16), itemId: ITEM, recipient: { accountId: KARI, email: "kari@example.test", keyGeneration: 1 }, paused: false, createdAt: 1 }];
-  assert.deepEqual(w.flow.marks(ITEM), { shareable: true, shared_out: 1 });
+  assert.deepEqual(await w.flow.marks(ITEM), { shareable: true, shared_out: 1 });
 });
 
 test("each_refusal_of_the_server_has_its_reason", async () => {
@@ -307,11 +307,11 @@ test("user_keys_missing_says_so_and_makes_nothing", async () => {
     assert.deepEqual(await w.call(/** @type {string} */ (type), body), { ok: false, reason: "user_keys_missing" }, String(type));
   }
   assert.deepEqual(w.server.log, []);
-  assert.deepEqual(w.flow.marks(ITEM), { shareable: false }, "no Share while the keys are not open");
+  assert.deepEqual(await w.flow.marks(ITEM), { shareable: false }, "no Share while the keys are not open");
   // No sharing at all (the vault runs without a feed).
   w.state.running = false;
   assert.deepEqual(await w.call("share_outgoing", {}), { ok: false, reason: "sync_not_running" });
-  assert.deepEqual(w.flow.marks(ITEM), {});
+  assert.deepEqual(await w.flow.marks(ITEM), {});
 });
 
 test("every_reference_dies_with_the_lock_and_the_session", async () => {
@@ -687,4 +687,41 @@ test("the_page_s_reads_and_removal_carry_no_key_material", async () => {
   ];
   for (const canary of canaries) assert.equal(text.includes(canary), false, `a reply carries ${canary}`);
   assert.ok(JSON.stringify([...replies, { x: ITEM }]).includes(ITEM), "positive control");
+});
+
+// ------------------------------------------------------------------------------------------------ L2 task EXT-b, fix round 1
+
+test("the_item_marks_warn_of_a_changed_or_refused_key_both_ways", async () => {
+  const w = await shareWorld();
+  await sharedWithTwo(w);
+  w.state.outgoing = await (await import("./sessionHelpers.mjs")).pkg().then(({ load }) => load("shared/flows/share.mjs")).then((m) => m.outgoingShares(w.env));
+  // Nothing changed: no warning, only the count.
+  assert.deepEqual(await w.flow.marks(ITEM), { shareable: true, shared_out: 2 });
+  // Per's key changed (the feed found it), and the device refuses the keys the book holds for Kari: both are named on the item.
+  w.state.waiting = [{ shareId: "e2".repeat(16), sharerId: PER, sharerEmail: "per@example.test", state: "key_changed", code: "share_key_changed" }];
+  w.core.book.set(KARI, { email: "kari@example.test", keys: keysOf(KARI, 1), here: true, refused: true });
+  assert.deepEqual(await w.flow.marks(ITEM), {
+    shareable: true, shared_out: 2, key_warnings: [{ email: "kari@example.test", why: "refused" }, { email: "per@example.test", why: "changed" }],
+  });
+  // The other way: Ada shares an item with the user, and a look-up of this unlock found other keys for her.
+  w.core.book.set(ADA, { email: "ada@example.test", keys: keysOf(ADA, 1), here: true });
+  assert.deepEqual(await w.flow.marks(RECEIVED), { shareable: false });
+  w.server.accounts.get("ada@example.test").keys = keysOf(ADA, 1, "swapped");
+  assert.equal((await w.call("sharing_lookup", { email: "ada@example.test" })).state, "changed");
+  assert.deepEqual(await w.flow.marks(RECEIVED), { shareable: false, key_warnings: [{ email: "ada@example.test", why: "changed" }] });
+  // The reply passes the protocol (the item type's schema), and carries no key.
+  const { load } = await (await import("./sessionHelpers.mjs")).pkg();
+  const { encode, decode, UI_TYPES } = await load("shared/protocol.mjs");
+  const reply = { ok: true, name: "Netflix", type: "login", favorite: false, urls: [], copyable: ["password"], ...(await w.flow.marks(ITEM)) };
+  assert.deepEqual(decode(encode("item", reply, { id: "a".repeat(16), reply: true }), UI_TYPES, { reply: true }).body, reply);
+});
+
+test("the_overview_names_the_unlock_it_was_read_in", async () => {
+  const w = await shareWorld();
+  const first = await w.call("sharing_overview", {});
+  assert.equal(Number.isSafeInteger(first.unlock), true);
+  assert.equal((await w.call("sharing_overview", { automatic: true })).unlock, first.unlock);
+  // A lock (and the next unlock) gives another number: a page that drew from the earlier one draws again.
+  w.lock();
+  assert.notEqual((await w.call("sharing_overview", {})).unlock, first.unlock);
 });

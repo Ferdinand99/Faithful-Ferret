@@ -137,7 +137,7 @@ test("sharing_ops_need_an_open_vault_and_move_the_lock_deadline", async () => {
     await settings.request(type, body);
     assert.equal(r.touches.n, before + 1, `${type} moves the deadline`);
   }
-  for (const type of ["share_outgoing", "sharing_waiting"]) {
+  for (const type of ["share_outgoing", "sharing_waiting", "sharing_overview"]) {
     const before = r.touches.n;
     await settings.request(type, { automatic: true });
     assert.equal(r.touches.n, before, `${type} with automatic does not`);

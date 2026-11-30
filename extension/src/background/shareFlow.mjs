@@ -606,6 +606,7 @@ export function createShareFlow({
           .filter((e) => emailOk(e?.email) && typeof e.shareId === "string")
           .slice(0, MAX_NOTED)
           .map((e) => ({ ended_ref: issue(session, { kind: "ended", shareId: e.shareId }, e.shareId), item_name: cut(names.get(e.itemId) ?? "", NAME_MAX), email: e.email })),
+        unlock: epoch % 1_000_000,
       };
     });
   }
@@ -843,20 +844,57 @@ export function createShareFlow({
   }
 
   /**
-   * The marks of the popup's item view: whether it may offer "Share", and how many people the user shares it with now.
-   * Nothing while sharing does not run.
-   * @param {string} itemId
-   * @returns {{ shareable?: boolean, shared_out?: number }}
+   * The people of `people` whose key changed (a look-up of this unlock, the feed's waiting shares, or another generation than the
+   * book's) or whose keys this device refuses, as the item view names them. Judged from the book, without the core.
+   * @param {SharingEnv} env @param {Array<{ accountId: string, email: string, keys?: Record<string, any> | null }>} people
+   * @returns {Promise<Array<{ email: string, why: "changed" | "refused" }>>}
    */
-  function marks(itemId) {
+  async function warningsOf(env, people) {
+    if (people.length === 0) return [];
+    const book = await bookOf(env);
+    const sharers = keyChangedSharers(env);
+    /** @type {Array<{ email: string, why: "changed" | "refused" }>} */
+    const out = [];
+    for (const p of people) {
+      if (!emailOk(p.email) || out.some((o) => o.email === p.email)) continue;
+      const contact = book.find((c) => c.accountId === p.accountId);
+      /** @type {"changed" | "refused" | null} */
+      let why = null;
+      if (contact?.refused === true) why = "refused";
+      else if (changed.has(p.accountId) || sharers.has(p.accountId)) why = "changed";
+      else if (contact !== undefined && p.keys && p.keys.key_generation !== contact.keyGeneration) why = "changed";
+      if (why !== null) out.push({ email: p.email, why });
+    }
+    return out.slice(0, MAX_RECIPIENTS);
+  }
+
+  /**
+   * The marks of the popup's item view: whether it may offer "Share", how many people the user shares it with now, and whose
+   * key changed, both ways (the people an own item is shared with, or the person who shares an item with the user). Nothing
+   * while sharing does not run.
+   * @param {string} itemId
+   * @returns {Promise<{ shareable?: boolean, shared_out?: number, key_warnings?: Array<{ email: string, why: "changed" | "refused" }> }>}
+   */
+  async function marks(itemId) {
     const env = sharing();
     if (env === null || typeof itemId !== "string") return {};
-    if (receivedHas(env, itemId)) return { shareable: false };
+    /** @param {Array<{ email: string, why: "changed" | "refused" }>} warn */
+    const warned = (warn) => (warn.length > 0 ? { key_warnings: warn } : {});
+    if (receivedHas(env, itemId)) {
+      const shared = env.received().find((s) => s?.id === itemId || s?.itemId === itemId);
+      const by = typeof shared?.sharerId === "string" ? [{ accountId: shared.sharerId, email: String(shared.shared?.by ?? "") }] : [];
+      return { shareable: false, ...warned(await warningsOf(env, by).catch(() => [])) };
+    }
     const summary = ownOf(env, itemId);
     if (summary === undefined) return { shareable: false };
     const list = env.outgoing();
-    const out = list === null ? null : list.filter((s) => s.itemId === itemId).length;
-    return { shareable: gate(summary) && env.keys().code !== null, ...(out !== null ? { shared_out: Math.min(out, MAX_RECIPIENTS) } : {}) };
+    const mine = list === null ? null : list.filter((s) => s.itemId === itemId);
+    const people = (mine ?? []).map((s) => ({ accountId: s.recipient.accountId, email: s.recipient.email, keys: s.recipient.keys ?? null }));
+    return {
+      shareable: gate(summary) && env.keys().code !== null,
+      ...(mine !== null ? { shared_out: Math.min(mine.length, MAX_RECIPIENTS) } : {}),
+      ...warned(await warningsOf(env, people).catch(() => [])),
+    };
   }
 
   /** @type {Record<string, (args: any) => Promise<unknown>>} */

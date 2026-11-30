@@ -87,6 +87,12 @@ import { EDIT_REASONS, FRAME_UNCHECKED, encode } from "../shared/protocol.mjs";
 import { confirmFrame } from "./frames.mjs";
 import { frameChainShown, injectFill } from "./inject.mjs";
 
+/**
+ * What sharing marks on an item's view (shareFlow.mjs `marks`): whether "Share" is offered, how many people an own item is shared
+ * with, and whose key changed, both ways.
+ * @typedef {{ shareable?: boolean, shared_out?: number, key_warnings?: Array<{ email: string, why: string }> }} ShareMarks
+ */
+
 /** What a reference was made for. */
 export const PURPOSES = Object.freeze(["fill", "copy"]);
 
@@ -289,7 +295,7 @@ const isWebAddress = (url) => typeof url === "string" && url.length <= 2048 && /
  *   resultTimeoutMs?: number,
  *   editableBy?: ((summary: any) => boolean) | null,
  *   editReasonOf?: ((summary: any) => string | null) | null,
- *   shareMarks?: ((itemId: string) => { shareable?: boolean, shared_out?: number }) | null,
+ *   shareMarks?: ((itemId: string) => ShareMarks | Promise<ShareMarks>) | null,
  * }} options `source` is the page matching (null: no page has candidates, so nothing can be filled); `fillContext`
  *   notes what was filled where (null: nothing is noted); `generator` holds the generated values (null: no generated
  *   fill); `offers` is given what was filled so it can hold an offer to save it (null: no offer is made);
@@ -538,7 +544,7 @@ export function createFillHost({
         urls,
         copyable,
         ...editMarks(entry.itemId, view),
-        ...shareMarksOf(entry.itemId),
+        ...(await shareMarksOf(entry.itemId)),
       };
     });
   }
@@ -564,14 +570,24 @@ export function createFillHost({
    * shareFlow.mjs); nothing while sharing does not run. A received item never offers it, and "Shared with N" comes from
    * the outgoing list, never from a `shared` mark (that one is on received items only).
    * @param {string} itemId
-   * @returns {{ shareable?: boolean, shared_out?: number }}
+   * @returns {Promise<ShareMarks>}
    */
-  function shareMarksOf(itemId) {
+  async function shareMarksOf(itemId) {
     if (typeof shareMarks !== "function") return {};
-    const got = shareMarks(itemId);
+    /** @type {ShareMarks | null} */
+    let got = null;
+    try {
+      got = await shareMarks(itemId);
+    } catch {
+      got = null;
+    }
+    const warnings = Array.isArray(got?.key_warnings)
+      ? got.key_warnings.filter((w) => typeof w?.email === "string" && (w.why === "changed" || w.why === "refused")).slice(0, 10).map((w) => ({ email: w.email, why: w.why }))
+      : [];
     return {
       ...(typeof got?.shareable === "boolean" ? { shareable: got.shareable } : {}),
-      ...(Number.isSafeInteger(got?.shared_out) && /** @type {number} */ (got.shared_out) >= 0 ? { shared_out: Math.min(/** @type {number} */ (got.shared_out), 10) } : {}),
+      ...(Number.isSafeInteger(got?.shared_out) && /** @type {number} */ (got?.shared_out) >= 0 ? { shared_out: Math.min(/** @type {number} */ (got?.shared_out), 10) } : {}),
+      ...(warnings.length > 0 ? { key_warnings: warnings } : {}),
     };
   }
 

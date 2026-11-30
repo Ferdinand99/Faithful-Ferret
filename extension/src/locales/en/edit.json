@@ -100,5 +100,6 @@
   "edit.error.not_available": "This version of Ferret cannot edit items.",
   "edit.error.vault_locked": "The vault locked before Ferret could confirm the change. Unlock it and look at the item before you try again.",
   "edit.error.not_in_trash": "The item is no longer in the trash, so it could not be put back.",
-  "edit.error.undo_offline": "Can't undo without a network. The item is in the trash of the web vault for 30 days once the deletion is sent."
+  "edit.error.undo_offline": "Can't undo without a network. The item is in the trash of the web vault for 30 days once the deletion is sent.",
+  "edit.password.after_stop": "A new password is filled in. Save it here, and change it at the service too: the people the item was shared with have seen the old one."
 }

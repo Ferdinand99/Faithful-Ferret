@@ -7,7 +7,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { click, fire, settle, submit } from "./pageDom.mjs";
-import { ITEM, KARI, OLA, OWN_CODE, PER, codeOf, keysOf } from "./shareWorld.mjs";
+import { pkg } from "./sessionHelpers.mjs";
+import { ADA, ITEM, KARI, OLA, OWN_CODE, PER, RECEIVED, codeOf, keysOf } from "./shareWorld.mjs";
 import { ancestorsOf, inertBelow, press, uiWorld } from "./shareUiWorld.mjs";
 
 /** Shares the share world's item with Kari from the background, as another page of the session would. @param {any} w */
@@ -127,9 +128,13 @@ test("a_key_change_warning_shows_on_the_page_the_dialog_and_the_item", async () 
   assert.equal(p.el("contact-changed").textContent, warning);
   assert.equal(p.el("waiting-share").getAttribute("data-state"), "changed");
   assert.equal(p.el("outgoing-warning").textContent, u.texts.t("sharing.out.key_changed", { email: "kari@example.test" }));
-  // The share dialog of the item: Kari is shared with, and marked.
-  const popup = await u.popup({ ok: true, name: "Netflix", type: "login", favorite: false, urls: [], copyable: ["password"], editable: true, shareable: true, shared_out: 1 });
+  // The item's view: the background's marks name Kari's changed key under "Shared with 1 person".
+  u.w.state.outgoing = await (await pkg()).load("shared/flows/share.mjs").then((m) => m.outgoingShares(u.w.env));
+  const popup = await u.popup(async () => ({ ok: true, name: "Netflix", type: "login", favorite: false, urls: [], copyable: ["password"], editable: true, ...(await u.w.flow.marks(ITEM)) }));
   await click(popup.el("menu-view"));
+  assert.equal(popup.el("item-shared-out").textContent, "Shared with 1 person");
+  assert.deepEqual(popup.all("item-key-warning").map((n) => n.textContent), [u.texts.t("sharing.item.key_changed_out", { email: "kari@example.test" })]);
+  // The share dialog of the item: Kari is shared with, and marked.
   await click(popup.el("item-share"));
   assert.equal(popup.el("recipient").getAttribute("data-state"), "changed");
   assert.equal(popup.el("recipient-warning").textContent, warning);
@@ -141,6 +146,14 @@ test("a_key_change_warning_shows_on_the_page_the_dialog_and_the_item", async () 
   await click(p.el("compare-match"));
   assert.equal(p.el("sharing-contact").getAttribute("data-state"), "here");
   assert.equal(p.el("contact-changed"), null);
+  // The other way: an item Ada shares with the user, while a look-up of this unlock found other keys for her.
+  u.w.core.book.set(ADA, { email: "ada@example.test", keys: keysOf(ADA, 1), here: true });
+  u.w.server.accounts.get("ada@example.test").keys = keysOf(ADA, 1, "swapped");
+  assert.equal((await u.w.call("sharing_lookup", { email: "ada@example.test" })).state, "changed");
+  const received = await u.popup(async () => ({ ok: true, name: "From Ada", type: "login", favorite: false, urls: [], copyable: ["password"], shared_by: "ada@example.test", ...(await u.w.flow.marks(RECEIVED)) }));
+  await click(received.el("menu-view"));
+  assert.equal(received.el("item-share"), null);
+  assert.deepEqual(received.all("item-key-warning").map((n) => n.textContent), [u.texts.t("sharing.item.key_changed_in", { email: "ada@example.test" })]);
 });
 
 test("removing_a_contact_asks_first_and_is_the_way_back_after_a_restore", async () => {
@@ -161,7 +174,10 @@ test("removing_a_contact_asks_first_and_is_the_way_back_after_a_restore", async 
   assert.equal(dialog.getAttribute("role"), "dialog");
   assert.equal(dialog.getAttribute("aria-modal"), "true");
   assert.equal(u.doc.activeElement, p.el("dialog-title"), "the focus is on the question, not on a button");
-  assert.deepEqual(p.all("confirm-body").map((n) => n.textContent), [t("sharing.contacts.remove_body"), t("sharing.contacts.remove_restored", { email: "kari@example.test" })]);
+  assert.deepEqual(p.all("confirm-body").map((n) => n.textContent), [
+    t("sharing.contacts.remove_body"), t("sharing.contacts.remove_effects", { email: "kari@example.test" }), t("sharing.contacts.remove_restored", { email: "kari@example.test" }),
+  ]);
+  assert.ok(t("sharing.contacts.remove_effects", { email: "x" }).includes("Waiting for you"));
   assert.ok(inertBelow(p.body).includes(p.other), "the rest of the page is inert");
   // Escape: nothing removed, the focus back on "Remove", nothing inert.
   press(dialog, "Escape");
@@ -324,4 +340,31 @@ test("the_lock_wipes_the_dialog_and_every_reference", async () => {
   assert.equal(q.el("sharing-contact"), null);
   const looks = u.asked.slice(before);
   assert.ok(looks.length > 0 && looks.every(([type, body]) => type !== "sharing_codes" && body.automatic === true), JSON.stringify(looks));
+});
+
+test("the_options_page_wipes_at_a_lock_and_unlock_between_its_looks_and_looks_when_shown", async () => {
+  const u = await uiWorld();
+  await sharedWithKari(u.w);
+  /** @type {Array<() => void>} */
+  const ticks = [];
+  const timers = { setInterval: (/** @type {() => void} */ fn) => (ticks.push(fn), ticks.length), clearInterval: () => {} };
+  const p = await u.sharingPage({ poll: true, timers });
+  assert.ok(p.el("outgoing-share"));
+  // The vault locks and opens again between two looks: the page's references are dead, so what it shows goes, and it says so.
+  u.w.lock();
+  ticks.at(-1)?.();
+  await settle();
+  assert.equal(p.el("outgoing-share"), null);
+  assert.equal(p.el("sharing-own-code"), null);
+  assert.equal(p.el("sharing-status").textContent, u.texts.t("sharing.reopened"));
+  // "Show again": read afresh, with references of this unlock.
+  await click(p.el("sharing-show-again"));
+  assert.ok(p.el("outgoing-share"));
+  assert.ok(p.el("sharing-own-code"));
+  // Shown again (the tab comes to the front): the page looks at once, and a lock it finds wipes it.
+  u.state.locked = true;
+  u.fireDoc("visibilitychange");
+  await settle();
+  assert.equal(p.el("sharing-status").textContent, u.texts.t("settings.sharing.locked"));
+  assert.equal(p.el("outgoing-share"), null);
 });

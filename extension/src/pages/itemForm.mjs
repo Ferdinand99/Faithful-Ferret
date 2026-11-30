@@ -195,7 +195,9 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
     { class: "ff-field ff-edit-field", "data-role": "edit-field-password" },
     el("label", { for: idOf("password"), class: "ff-label" }, t("edit.password")),
     el("div", { class: "ff-edit-line" }, password, passwordField.button, generate, passwordField.state),
-    has.hasPassword ? el("p", { class: "ff-hint", id: idOf("password-unchanged"), "data-role": "edit-password-unchanged" }, t("edit.password.unchanged_hint")) : null,
+    // After a stop of a share ("Change password now"): what the new password is for.
+    generateAtOpen && !isNew ? el("p", { class: "ff-notice", role: "note", "data-role": "edit-generated-note" }, t("edit.password.after_stop")) : null,
+    has.hasPassword && !(generateAtOpen && !isNew) ? el("p", { class: "ff-hint", id: idOf("password-unchanged"), "data-role": "edit-password-unchanged" }, t("edit.password.unchanged_hint")) : null,
     has.hasPassword ? el("p", { class: "ff-hint", id: idOf("password-history"), "data-role": "edit-password-history" }, t("edit.password.history")) : null,
   );
 

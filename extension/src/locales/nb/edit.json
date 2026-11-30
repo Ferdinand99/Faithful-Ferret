@@ -100,5 +100,6 @@
   "edit.error.not_available": "Denne versjonen av Ferret kan ikke redigere elementer.",
   "edit.error.vault_locked": "Hvelvet ble låst før Ferret fikk bekreftet endringen. Lås det opp og se på elementet før du prøver igjen.",
   "edit.error.not_in_trash": "Elementet ligger ikke i papirkurven lenger, så det kunne ikke legges tilbake.",
-  "edit.error.undo_offline": "Kan ikke angre uten nett. Elementet ligger i papirkurven i webhvelvet i 30 dager når slettingen er sendt."
+  "edit.error.undo_offline": "Kan ikke angre uten nett. Elementet ligger i papirkurven i webhvelvet i 30 dager når slettingen er sendt.",
+  "edit.password.after_stop": "Et nytt passord er fylt inn. Lagre det her, og bytt det hos tjenesten også: de elementet var delt med, har sett det gamle."
 }

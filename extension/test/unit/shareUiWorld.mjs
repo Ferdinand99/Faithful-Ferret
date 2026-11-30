@@ -13,7 +13,9 @@ import { OWN_CODE, codeOf, shareWorld } from "./shareWorld.mjs";
  */
 export async function uiWorld({ lang = "en", world } = {}) {
   const doc = /** @type {any} */ (useDocument());
-  doc.addEventListener = () => {};
+  /** The document's listeners (the options page looks again when it is shown). @type {Array<[string, () => void]>} */
+  const docListeners = [];
+  doc.addEventListener = (/** @type {string} */ type, /** @type {() => void} */ fn) => void docListeners.push([type, fn]);
   const { dir, load } = await pkg();
   const catalog = JSON.parse(readFileSync(join(dir, `locales.${lang}.json`), "utf8"));
   const texts = textsOf(catalog, lang);
@@ -26,7 +28,7 @@ export async function uiWorld({ lang = "en", world } = {}) {
   const asked = [];
   /** @type {any[]} */
   const replies = [];
-  const state = { locked: false, editOpen: /** @type {any} */ (null) };
+  const state = { locked: false, editOpen: /** @type {any} */ (null), rewrite: /** @type {((type: string, reply: any) => any) | null} */ (null) };
   /** The own code and the contacts' codes, as the sync's `sharing_codes` answers them. */
   const codes = () => ({
     ok: true, own: OWN_CODE, own_state: "open",
@@ -44,6 +46,7 @@ export async function uiWorld({ lang = "en", world } = {}) {
     else if (type === "item_edit_open") reply = state.editOpen ?? { ok: false, reason: "not_found" };
     else if (type === "generate") reply = { ok: true, generation_id: "g".repeat(32), value: "Generated-New-Password-7", kind: "password", bits: 120, expires_at: 1 };
     else reply = await w.call(type, body);
+    if (state.rewrite !== null) reply = state.rewrite(type, reply);
     protocol.decode(protocol.encode(type, reply, { id, reply: true }), protocol.UI_TYPES, { reply: true });
     replies.push(reply);
     return reply;
@@ -82,7 +85,7 @@ export async function uiWorld({ lang = "en", world } = {}) {
       page: async () => null,
       list: async () => ({ favorites: null, all: { rows: [row], total: 1 }, count: 1 }),
       search: async () => ({ rows: [], total: 0 }),
-      item: async () => structuredClone(typeof view === "function" ? view() : view),
+      item: async () => structuredClone(typeof view === "function" ? await view() : view),
       copy: async () => ({ ok: true }),
       openSite: async () => ({ ok: true }),
       itemCode: async () => ({ ok: false, reason: "not_found" }),
@@ -97,7 +100,11 @@ export async function uiWorld({ lang = "en", world } = {}) {
     return { vault, body, row, el: (/** @type {string} */ role) => /** @type {any} */ (one(body, role)), all: (/** @type {string} */ role) => /** @type {any[]} */ (byRole(body, role)) };
   };
 
-  return { doc, w, texts, catalog, request, asked, replies, state, sharingPage, popup, load };
+  /** Fires the document's listeners of `type`. @param {string} type */
+  const fireDoc = (type) => {
+    for (const [t, fn] of docListeners) if (t === type) fn();
+  };
+  return { doc, w, texts, catalog, request, asked, replies, state, sharingPage, popup, load, fireDoc };
 }
 
 /** Every element below `root` that is marked inert. @param {any} root @returns {any[]} */
