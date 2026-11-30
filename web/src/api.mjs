@@ -18,6 +18,9 @@
 import { b64u } from "./b64.mjs";
 import { checkStep, readJson, readWire, SHAPES } from "./wire.mjs";
 
+/** The routes of sharing: each needs `Ferret-Protocol: 1`, a GET too. */
+const SHARING_PREFIX = "/api/sharing/";
+
 /** Statuses the server answers for a request that retrying cannot fix. */
 const TERMINAL_STATUSES = Object.freeze([400, 403, 413, 422]);
 
@@ -218,8 +221,9 @@ export function createApi({ base = "", fetchImpl = fetch, timeoutMs = 60_000, au
       } else if (body !== undefined) {
         init.body = JSON.stringify(body);
       }
-    } else if (auth !== null) {
-      // A token request carries the protocol header on every method, GET too.
+    } else if (auth !== null || path.startsWith(SHARING_PREFIX)) {
+      // A token request carries the protocol header on every method, GET too; so does every request of sharing, whose
+      // routes need it on a GET as well (spec Fase 1 § 8.9).
       headers["Ferret-Protocol"] = "1";
     }
 

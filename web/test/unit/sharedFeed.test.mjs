@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { b64u, hex16 } from "../../src/b64.mjs";
-import { confirmContact, lookupContact } from "../../src/flows/contacts.mjs";
+import { confirmContact, lookupContact, removeContact } from "../../src/flows/contacts.mjs";
 import { shareItem, stopSharing } from "../../src/flows/share.mjs";
 import { cache } from "../../src/store/cache.mjs";
 import { forgetServer } from "../../src/store/forget.mjs";
@@ -332,4 +332,31 @@ test("lock_and_forget_server_clear_the_feed", async () => {
   assert.equal(await shared.record(db, w.scope), null);
   assert.equal((await shared.list(db, elsewhere)).length, 1, "another server's records stay");
   assert.ok((await shared.record(db, { serverUrl: SERVER, accountId: w.ada })) !== null, "another account's record stays");
+});
+
+test("a_share_that_opens_again_after_a_new_confirmation_is_kept_in_the_store_again", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const shareId = await w.share(item);
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  const kept = async () => (await shared.list(await w.store.open(), w.scope)).map((r) => r.shareId);
+  assert.deepEqual(await kept(), [shareId]);
+
+  // Bea removes Ada from her contacts: the share waits, and leaves the list and the store.
+  const env = { api: sharingApi(w.server, w.bea), client: w.clients[w.bea], store: w.store, scope: w.scope };
+  await removeContact(env, w.ada);
+  await feed.refresh();
+  assert.deepEqual(feed.list(), []);
+  assert.equal(feed.health().waiting[0]?.state, "unverified");
+  assert.deepEqual(await kept(), []);
+
+  // She compares the codes again and confirms Ada: the share opens, and is kept for the next unlock (offline too).
+  await confirmContact(env, (await lookupContact(env, "ada@example.test")).pending);
+  await feed.refresh();
+  assert.deepEqual(feed.list().map((i) => i.id), [shareId]);
+  assert.deepEqual(await kept(), [shareId]);
+  feed.stop();
 });

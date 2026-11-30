@@ -398,8 +398,11 @@ export function createSharedFeed({ api, client, store, scope, now = Date.now, ti
         // A new grant or other sharer keys: the last good row stays only if the new grant opens it.
         entry.grant = grant;
       }
+      /** The grant was opened again in this round: a share that was refused before (and so taken off the store) is kept again. */
+      let reopened = false;
       if (!known || entry.share === null || entry.bookRev !== bookRev) {
         if (!(await openGrant(entry))) continue;
+        reopened = true;
         if (entry.row !== null) {
           try {
             entry.view = await viewOf(entry, entry.row);
@@ -410,9 +413,12 @@ export function createSharedFeed({ api, client, store, scope, now = Date.now, ti
           }
         }
       }
-      if (grant.rev > (entry.row?.rev ?? 0)) await fetchRow(entry, mine);
-      else if (entry.floorPending === true && entry.row !== null) await raiseFloor(entry, entry.row.rev);
-      else if (!known && entry.row !== null) await shared.put(await store.open(), where, { shareId: id, grant, row: entry.row });
+      if (grant.rev > (entry.row?.rev ?? 0)) {
+        await fetchRow(entry, mine);
+      } else if (entry.row !== null) {
+        if (!known || reopened) await shared.put(await store.open(), where, { shareId: id, grant, row: entry.row });
+        if (entry.floorPending === true) await raiseFloor(entry, entry.row.rev);
+      }
     }
     await saveRecord();
     lastRound = now();
