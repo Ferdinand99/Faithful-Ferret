@@ -19,7 +19,8 @@ export default {
     };
     const move = moveHook({ t: ctx.i18n.t, engine: vault.engine, locale: ctx.i18n.lang, touch: vault.touch, scope: vault.scope });
     return vault.page(listView({
-      engine: vault.engine, router: { go: ctx.go }, t: ctx.i18n.t, nav, locale: ctx.i18n.lang, touch: vault.touch, scope: vault.scope,
+      // The own items and, after them, the ones other accounts share with the user ("Shared with me" is a filter, `sh=1`).
+      engine: vault.reader ?? vault.engine, router: { go: ctx.go }, t: ctx.i18n.t, nav, locale: ctx.i18n.lang, touch: vault.touch, scope: vault.scope,
       moveToFolder: (items, where) => move(items.map((item) => item.id), where),
       folderLink: folderHref,
     }));

@@ -13,7 +13,7 @@ import { emptyBlock } from "./emptyState.mjs";
 import { createListPrefs } from "../listPrefs.mjs";
 import { MANIFEST_ID } from "../sync/engine.mjs";
 import { folderChips, folderIndex, foldKey, withShownNames } from "../folders.mjs";
-import { askConfirm, canChange, describeError, listenWhileShown, markBadges, marksOf } from "./common.mjs";
+import { askConfirm, canChange, describeError, isShared, listenWhileShown, markBadges, marksOf, markText } from "./common.mjs";
 import { typeLabel } from "./item.mjs";
 import { passkeySites } from "./itemModel.mjs";
 import {
@@ -206,8 +206,19 @@ export function listView({ engine, router, t, nav, locale, prefs = createListPre
     change({ ...state, passkey: false });
     focusNode(passkeyButton);
   });
+  // "Shared with me": the items other accounts share with the user. The chip is there while some are (or while it is on).
+  const sharedButton = el("button", { type: "button", class: "chip-main", "aria-pressed": "false", "data-role": "shared-chip" },
+    el("span", { class: "icon", "data-icon": "shared", "aria-hidden": "true" }), el("span", { class: "chip-text" }, t("sharing.nav.shared")));
+  const sharedCross = el("button", { type: "button", class: "chip-x", "aria-label": t("list.chip_remove", { filter: t("sharing.nav.shared") }), "data-role": "shared-remove" }, el("span", { class: "icon", "data-icon": "close", "aria-hidden": "true" }));
+  sharedCross.hidden = true;
+  const sharedChip = el("div", { class: "chip", "data-role": "chip-shared", "data-active": "false" }, sharedButton, sharedCross);
+  sharedButton.addEventListener("click", () => change({ ...state, shared: state.shared !== true }));
+  sharedCross.addEventListener("click", () => {
+    change({ ...state, shared: false });
+    focusNode(sharedButton);
+  });
   const summary = el("p", { class: "count list-count", role: "status", "data-role": "count" });
-  const chips = el("div", { class: "list-chips", role: "group", "aria-label": t("list.filters") }, typeChip.node, favChip, passkeyChip, folderChip.node, summary);
+  const chips = el("div", { class: "list-chips", role: "group", "aria-label": t("list.filters") }, typeChip.node, favChip, passkeyChip, sharedChip, folderChip.node, summary);
 
   // ---- the bar for several rows
   const bulkCount = el("span", { class: "bulk-count", role: "status", "data-role": "bulk-count" });
@@ -381,14 +392,20 @@ export function listView({ engine, router, t, nav, locale, prefs = createListPre
     passkeyChip.setAttribute("data-active", eff.passkey ? "true" : "false");
     passkeyButton.setAttribute("aria-pressed", eff.passkey ? "true" : "false");
     passkeyCross.hidden = !eff.passkey;
+    const anyShared = eff.shared === true || source.some((item) => isShared(item));
+    sharedChip.hidden = total === 0 || !anyShared;
+    sharedChip.setAttribute("data-active", eff.shared === true ? "true" : "false");
+    sharedButton.setAttribute("aria-pressed", eff.shared === true ? "true" : "false");
+    sharedCross.hidden = eff.shared !== true;
     chips.hidden = total === 0;
     searchBox.hidden = total === 0;
     customise.hidden = total === 0;
     clearSearch.hidden = query === "";
 
-    const onlyFavorites = eff.favorite && !eff.passkey && eff.types.length === 0 && eff.folders.length === 0;
+    const onlyFavorites = eff.favorite && !eff.passkey && eff.shared !== true && eff.types.length === 0 && eff.folders.length === 0;
+    const onlyShared = eff.shared === true && !eff.favorite && !eff.passkey && eff.types.length === 0 && eff.folders.length === 0;
     const onlyTheFolder = typeof folder === "string" && eff.folders.length === 1 && eff.folders[0] === folder;
-    mount(headingText, document.createTextNode(onlyTheFolder ? /** @type {string} */ (folder) : t(onlyFavorites ? "shell.nav.favorites" : "shell.nav.items")));
+    mount(headingText, document.createTextNode(onlyTheFolder ? /** @type {string} */ (folder) : t(onlyFavorites ? "shell.nav.favorites" : onlyShared ? "sharing.nav.shared" : "shell.nav.items")));
     heading.setAttribute("data-folder-page", onlyTheFolder ? "true" : "false");
 
     mount(summary, document.createTextNode(
@@ -407,8 +424,8 @@ export function listView({ engine, router, t, nav, locale, prefs = createListPre
         /** @type {import("./emptyState.mjs").EmptyAction[]} */
         const ways = [];
         if (searching) ways.push({ label: t("list.search_clear_all"), role: "empty-clear-search", onClick: () => clearTheSearch() });
-        if (filtering) ways.push({ label: t("list.clear_filters"), role: "empty-clear-filters", onClick: () => change({ ...state, types: [], favorite: false, passkey: false, folders: [] }) });
-        const line = t(searching && filtering ? "list.empty_both" : searching ? "vault.list.no_match" : onlyFavorites ? "shell.favorites.empty" : "list.empty_filters");
+        if (filtering) ways.push({ label: t("list.clear_filters"), role: "empty-clear-filters", onClick: () => change({ ...state, types: [], favorite: false, passkey: false, shared: false, folders: [] }) });
+        const line = t(searching && filtering ? "list.empty_both" : searching ? "vault.list.no_match" : onlyFavorites ? "shell.favorites.empty" : onlyShared ? "sharing.list.empty" : "list.empty_filters");
         emptyView.fill(line, ways, searching ? "search" : onlyFavorites ? "star" : "items");
       }
     }
@@ -444,7 +461,7 @@ export function listView({ engine, router, t, nav, locale, prefs = createListPre
   // ----------------------------------------------------------- the rows
   /** What a row shows, as one text: the row is built again only when this changes. @param {any} item */
   function signature(item) {
-    return [item.rev, item.name, item.username ?? "", item.urls?.[0] ?? "", item.favorite === true, item.type, item.modified ?? 0, marksOf(item).join(","), item.passkeySite ?? "", canChange(item),
+    return [item.rev, item.name, item.username ?? "", item.urls?.[0] ?? "", item.favorite === true, item.type, item.modified ?? 0, marksOf(item).map((mark) => markText(t, item, mark)).join(","), item.passkeySite ?? "", canChange(item),
       foldersOn() ? (item.folders ?? []).join("\u0001") : "", changedOn()].join("\u0000");
   }
 
@@ -453,6 +470,8 @@ export function listView({ engine, router, t, nav, locale, prefs = createListPre
     const name = item.name === "" ? t("vault.item.unnamed") : item.name;
     const check = /** @type {HTMLInputElement} */ (el("input", { type: "checkbox", class: "row-check", "aria-label": t("list.select", { name }), "data-role": "select" }));
     check.checked = selected.has(item.id);
+    // An item another account shares is read only: it is never part of a change of several rows.
+    if (isShared(item)) check.hidden = true;
     check.addEventListener("change", () => {
       if (!touch()) {
         check.checked = !check.checked;
@@ -465,7 +484,7 @@ export function listView({ engine, router, t, nav, locale, prefs = createListPre
     const detail = [item.username, item.urls?.[0]].filter((x) => typeof x === "string" && x !== "").join(" · ");
     const marks = markBadges(t, item);
     // A mark that is cut on a phone still has its word, in the title; the first one (the most serious) is not cut.
-    marksOf(item).forEach((mark, i) => marks[i]?.setAttribute("title", t(`vault.mark.${mark}`)));
+    marksOf(item).forEach((mark, i) => marks[i]?.setAttribute("title", markText(t, item, mark)));
     // The passkey comes after the marks of the sync state: it says what the item holds, not how it stands with the server.
     if (typeof item.passkeySite === "string" && item.passkeySite !== "") {
       marks.push(el("span", { class: "mark mark-passkey", "data-mark": "passkey", title: t("passkey.mark_title", { site: item.passkeySite }) }, t("passkey.mark")));
@@ -679,8 +698,9 @@ export function listView({ engine, router, t, nav, locale, prefs = createListPre
 
   function renderBulk() {
     const n = selected.size;
-    selectAll.checked = shown.length > 0 && n === shown.length;
-    /** @type {any} */ (selectAll).indeterminate = n > 0 && n < shown.length;
+    const selectable = shown.filter((item) => !isShared(item)).length;
+    selectAll.checked = selectable > 0 && n === selectable;
+    /** @type {any} */ (selectAll).indeterminate = n > 0 && n < selectable;
     bulk.hidden = n === 0;
     if (n === 0) return;
     mount(bulkCount, document.createTextNode(t(n === 1 ? "list.bulk_one" : "list.bulk_many", { count: n })));
@@ -697,7 +717,7 @@ export function listView({ engine, router, t, nav, locale, prefs = createListPre
       return;
     }
     selected.clear();
-    if (selectAll.checked) for (const item of shown) selected.add(item.id);
+    if (selectAll.checked) for (const item of shown) if (!isShared(item)) selected.add(item.id);
     paintSelection();
   });
   bulkClear.addEventListener("click", () => {
@@ -828,7 +848,7 @@ export function listView({ engine, router, t, nav, locale, prefs = createListPre
     // The next row may be outside the window that is drawn: it is drawn first.
     if (!drawn.has(shown[to].id)) renderRows({ start: to - OVERSCAN, end: to + OVERSCAN + 1 });
     const next = drawn.get(shown[to].id);
-    if (next) focusNode(role === "select" ? next.check : next.link);
+    if (next) focusNode(role === "select" && next.check.hidden !== true ? next.check : next.link);
   });
 
   // ------------------------------------------------- the menu of columns

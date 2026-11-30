@@ -94,6 +94,9 @@ const VAULT_ERRORS = new Set([
   "clipboard", "item_changed", "malformed_otpauth", "name_required", "read_only_schema", "reveal_failed", "stopped", "unknown", "worker_failed",
 ]);
 
+/** The refusals of sharing a screen can meet outside the Sharing page (a held choice, a write to a shared item), under `sharing.error.`. */
+const SHARING_ERRORS = new Set(["sharing_keys", "user_keys_missing", "sync_pending", "shared_read_only", "sharing_web_vault"]);
+
 /** The core's refusals of folder names, with a text under `folders.error.` (the most a list may have is 20). */
 const FOLDER_ERRORS = new Set(["folder_empty", "folder_too_long", "folder_bad_character", "folder_too_many", "folder_duplicate"]);
 
@@ -111,6 +114,7 @@ export function describeError(t, error) {
     return `${t("sync.error.blocked")}${why}`;
   }
   if (SYNC_ERRORS.has(code)) return t(`sync.error.${code}`);
+  if (SHARING_ERRORS.has(code)) return t(`sharing.error.${code}`);
   if (VAULT_ERRORS.has(code)) return t(`vault.error.${code}`);
   if (FOLDER_ERRORS.has(code)) return code === "folder_too_many" ? t(`folders.error.${code}`, { max: 20 }) : t(`folders.error.${code}`);
   return t("vault.error.unknown");
@@ -122,7 +126,9 @@ export function describeError(t, error) {
  * The marks that show how an item stands with the server, in the order they
  * matter. Each is a word the screen shows as text, never only a colour.
  * A conflict is a refused change that the user can settle, so it has its own mark in place of "refused".
- * @param {{ pending?: boolean, damaged?: boolean, quarantined?: boolean, missingOnServer?: boolean, blocked?: boolean, conflict?: boolean, readOnly?: boolean }} item
+ * An item another account shares with the user is read only by nature: it says "Shared by <e-mail>" in place of "Read only";
+ * an own item the user shares says "Shared with N".
+ * @param {{ pending?: boolean, damaged?: boolean, quarantined?: boolean, missingOnServer?: boolean, blocked?: boolean, conflict?: boolean, readOnly?: boolean, shared?: { by: string } | null, sharedOut?: number }} item
  * @returns {string[]} mark names
  */
 export function marksOf(item) {
@@ -133,9 +139,31 @@ export function marksOf(item) {
   if (item.missingOnServer) marks.push("missing");
   if (item.conflict) marks.push("conflict");
   else if (item.blocked) marks.push("blocked");
-  if (item.readOnly) marks.push("read_only");
+  if (isShared(item)) marks.push("shared");
+  else if (item.readOnly) marks.push("read_only");
   if (item.pending && !item.blocked) marks.push("pending");
+  if (!isShared(item) && Number.isSafeInteger(item.sharedOut) && /** @type {number} */ (item.sharedOut) > 0) marks.push("shared_out");
   return marks;
+}
+
+/**
+ * Whether the entry is an item another account shares with the user (the feed of shared items marks it).
+ * @param {unknown} item
+ * @returns {boolean}
+ */
+export function isShared(item) {
+  const shared = /** @type {any} */ (item)?.shared;
+  return shared !== null && typeof shared === "object" && typeof shared.by === "string";
+}
+
+/**
+ * The words of one mark of an item.
+ * @param {Translate} t @param {any} item @param {string} mark
+ */
+export function markText(t, item, mark) {
+  if (mark === "shared") return t("sharing.mark.shared_by", { email: String(item?.shared?.by ?? "") });
+  if (mark === "shared_out") return t("sharing.mark.shared_with", { count: Number(item?.sharedOut ?? 0) });
+  return t(`vault.mark.${mark}`);
 }
 
 /**
@@ -154,7 +182,7 @@ export function canChange(item) {
  */
 export function markBadges(t, item) {
   return marksOf(item).map((mark) =>
-    el("span", { class: `mark mark-${mark}`, "data-mark": mark }, t(`vault.mark.${mark}`)));
+    el("span", { class: `mark mark-${mark}`, "data-mark": mark }, markText(t, item, mark)));
 }
 
 // -------------------------------------------------------------------- time

@@ -60,19 +60,25 @@ const codeOf = (error) => /** @type {any} */ (error)?.code ?? "internal";
 const readOutgoing = ({ api }) => api.get(OUTGOING_PATH, { shape: "outgoing_res" });
 
 /**
+ * @typedef {{ shareId: string, itemId: string, recipient: { accountId: string, email: string, keyGeneration: number }, paused: boolean, createdAt: number }} OutgoingShare
+ */
+
+/** The shares of an outgoing list, one entry per item and person. @param {any} out @returns {OutgoingShare[]} */
+const sharesOf = (out) => out.shares.map((/** @type {any} */ s) => ({
+  shareId: s.share_id,
+  itemId: s.item_id,
+  recipient: { accountId: s.recipient_id, email: s.recipient_email, keyGeneration: s.key_generation },
+  paused: s.paused,
+  createdAt: s.created_at,
+}));
+
+/**
  * The user's shares: one entry per item and person.
  * @param {{ api: any }} env
- * @returns {Promise<Array<{ shareId: string, itemId: string, recipient: { accountId: string, email: string, keyGeneration: number }, paused: boolean, createdAt: number }>>}
+ * @returns {Promise<OutgoingShare[]>}
  */
 export async function outgoingShares(env) {
-  const out = await readOutgoing(env);
-  return out.shares.map((/** @type {any} */ s) => ({
-    shareId: s.share_id,
-    itemId: s.item_id,
-    recipient: { accountId: s.recipient_id, email: s.recipient_email, keyGeneration: s.key_generation },
-    paused: s.paused,
-    createdAt: s.created_at,
-  }));
+  return sharesOf(await readOutgoing(env));
 }
 
 /** The shares that stay, as the binding takes them. @param {any[]} shares */
@@ -273,7 +279,8 @@ export async function afterRestoreDone({ store, scope }, epoch) {
  * of this device (a "Keep mine" or a restore from the trash of the engine) is re-keyed when the item has active
  * shares, so they get the new key, and signed when it has none.
  * @param {ShareEnv & { own: { list(): Array<{ id: string, rev: number }> }, afterRestore?: string[], rekeyAll?: boolean }} env
- * @returns {Promise<{ signed: string[], rekeyed: string[], skipped: string[], ended: string[], items: string[] }>}
+ * @returns {Promise<{ signed: string[], rekeyed: string[], skipped: string[], ended: string[], items: string[], shares: OutgoingShare[] }>}
+ *   `shares` is the outgoing list as it was read at the start (as `outgoingShares` gives it), for the pages that show it
  */
 export async function maintainShares(env) {
   const { api, client, own } = env;
@@ -284,10 +291,11 @@ export async function maintainShares(env) {
   /** @type {Map<string, any>} */
   const items = new Map(out.items.map((/** @type {any} */ i) => [i.item_id, i]));
   for (const id of restoreSet) if (!items.has(id)) items.set(id, null); // shared before the backup, and the set lost the share
-  /** @type {{ signed: string[], rekeyed: string[], skipped: string[], ended: string[], items: string[] }} */
+  /** @type {{ signed: string[], rekeyed: string[], skipped: string[], ended: string[], items: string[], shares: OutgoingShare[] }} */
   const done = {
     signed: [], rekeyed: [], skipped: [], ended: [],
     items: [...new Set([...out.items.map((/** @type {any} */ i) => i.item_id), ...out.shares.map((/** @type {any} */ s) => s.item_id)])],
+    shares: sharesOf(out),
   };
   for (const [id, item] of items) {
     const rev = live.get(id);

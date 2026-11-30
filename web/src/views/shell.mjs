@@ -22,6 +22,7 @@ import { sidebarView } from "./sidebar.mjs";
 import { countItems } from "./sidebarModel.mjs";
 import { standbyView } from "./standby.mjs";
 import { isBannerCode, syncBanner } from "./syncBanner.mjs";
+import { sharedSourceOf, withShared } from "./sharedSource.mjs";
 import { unlockScreen } from "./unlock.mjs";
 import { THEME_KEY, createThemeChoice } from "../theme.mjs";
 import { createUiPrefs } from "../uiPrefs.mjs";
@@ -59,6 +60,7 @@ import { clearFolderLinks, tokenFor } from "./folderLinks.mjs";
  * @property {ReturnType<typeof createUiPrefs>} [prefs] what this device remembers about the menu
  * @property {ReturnType<typeof createThemeChoice>} [theme] the theme choice of the account menu (Light, Dark, System)
  * @property {readonly { id: string, name: string, parentId?: string | null }[]} [folders] the folders for the pinned ones; without it they are read from the engine's items (each with the token of its address as `id`)
+ * @property {{ paused(): number, on(fn: () => void): () => void } | null} [sharing] the user's shares, for the banner that says a restore paused some
  *
  * @typedef {object} LiveSource
  * @property {() => string} state
@@ -143,7 +145,7 @@ function trackLock(session, screen) {
  * takes the whole frame.
  * @param {ShellOptions} options
  */
-export function shellView({ t, engine, session, content, lock, touch, scope, onLocked, live, standby, accountPaths = [], router = { go() {} }, reminder, accountNotice, locale, routes = [], email = null, admin, signOut, prefs = createUiPrefs(), theme = createThemeChoice(), folders, win = /** @type {any} */ (globalThis).window }) {
+export function shellView({ t, engine, session, content, lock, touch, scope, onLocked, live, standby, accountPaths = [], router = { go() {} }, reminder, accountNotice, locale, routes = [], email = null, admin, signOut, prefs = createUiPrefs(), theme = createThemeChoice(), folders, sharing = null, win = /** @type {any} */ (globalThis).window }) {
   const root = el("div", { class: "vault-ui vault-shell", "data-role": "shell" });
   const status = el("span", { class: "pill sync-status", role: "status", "data-role": "sync-status" }, el("span", { class: "pill-text" }, t("sync.state.syncing")));
   const banners = el("div", { class: "banners", "data-role": "banners" });
@@ -178,7 +180,7 @@ export function shellView({ t, engine, session, content, lock, touch, scope, onL
   const main = el("main", { class: "vault-main", id: "vault-content", tabindex: "-1", "data-role": "content" }, content);
   // What the engine has found out about the server (warnings and stops) has its own banner, which follows the engine's
   // table of warnings. An engine without `health` (a stand-in in a test) has none.
-  const warnings = typeof engine.health === "function" ? syncBanner({ engine, router, t }) : null;
+  const warnings = typeof engine.health === "function" ? syncBanner({ engine, router, t, sharing }) : null;
   const body = el("div", { class: "vault-body" }, ...[warnings, banners, main].filter((node) => node !== null));
   // For a keyboard: the way past the menu, straight to the screen.
   const skip = el("button", { type: "button", class: "skip-link", "data-role": "skip" }, t("shell.skip"));
@@ -556,8 +558,13 @@ export async function enterVault(ctx) {
 
   const scope = createWipeScope();
   const touch = () => autoLock.touch();
+  // What the screens read: the own items and, beside them, the items other accounts share with this one.
+  const shared = sharedSourceOf(sync);
+  const reader = withShared(engine, shared);
   return {
     engine,
+    reader,
+    shared,
     sync,
     client: ctx.client,
     session,
@@ -570,7 +577,7 @@ export async function enterVault(ctx) {
     page: (content, options = {}) => {
       // A route that was still loading when the vault locked must not put a frame over the unlock screen.
       if (!session.current?.()) return lockedScreen();
-      return shellView({ t, engine, session, content, lock: () => autoLock.lock(), touch, scope, onLocked: lockedScreen, live: services.liveSync, router: { go: ctx.go },
+      return shellView({ t, engine: reader, sharing: shared, session, content, lock: () => autoLock.lock(), touch, scope, onLocked: lockedScreen, live: services.liveSync, router: { go: ctx.go },
         routes: ctx.routes ?? [], email: typeof open.email === "string" ? open.email : null,
         admin: adminWay(session, open.accountId),
         signOut: typeof session.signOut === "function" ? () => signOutAndLeave(session, go) : undefined,

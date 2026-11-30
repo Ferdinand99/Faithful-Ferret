@@ -190,3 +190,26 @@ test("keep_mine_of_a_shared_item_goes_through_the_real_seam", async (t) => {
   assert.ok(w.keysClient.state.sealedRecords > recordsBefore, "the record was stored after the re-key");
   assert.ok((await shared.record(await w.store.open(), { serverUrl: SERVER, accountId: ACCOUNT })) !== null);
 });
+
+test("replacing_the_sharing_keys_rekeys_every_share_and_the_pages_hear_of_it", async (t) => {
+  const w = await world();
+  t.after(() => w.service.stop());
+  await w.service.start(scope);
+  await run();
+  const before = w.service.sharing().keys.code;
+  assert.match(before ?? "", /^\d{5}( \d{5}){5}$/);
+  assert.deepEqual(w.service.outgoing(), [], "the outgoing list as the sharer's side read it");
+  let heard = 0;
+  const off = w.service.onSharing(() => {
+    heard += 1;
+  });
+  const { code } = await w.service.sharing().rotate();
+  await run();
+  assert.equal(w.server.account(ACCOUNT).keys.key_generation, 2, "new keys at the next generation");
+  assert.equal(w.service.sharing().keys.code, code);
+  assert.ok(heard > 0, "the pages were told");
+  assert.ok(w.server.log.filter(([, method, path]) => method === "GET" && path === "/api/sharing/outgoing").length >= 2, "the sharer's side ran again, with every share to re-key");
+  off();
+  w.service.stop();
+  assert.equal(w.service.outgoing(), null);
+});

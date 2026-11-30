@@ -71,8 +71,8 @@ test("the_planned_pages_are_entries_that_are_not_links", () => {
 
 test("the_counts_leave_out_the_unlock_manifest_and_count_the_favourites", () => {
   const items = [{ id: "a", favorite: true }, { id: "b" }, { id: "c", favorite: true }, { id: "m", favorite: true }];
-  assert.deepEqual(countItems(items, "m"), { all: 3, favorites: 2 });
-  assert.deepEqual(countItems([]), { all: 0, favorites: 0 });
+  assert.deepEqual(countItems(items, "m"), { all: 3, favorites: 2, shared: 0 });
+  assert.deepEqual(countItems([]), { all: 0, favorites: 0, shared: 0 });
 });
 
 const FOLDERS = [

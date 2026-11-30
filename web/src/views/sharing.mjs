@@ -1,0 +1,421 @@
+// `#/sharing`: the Sharing page (spec Fase 1 § 8.9 "The Sharing page, in both clients"; § 4.5 for the codes, the
+// states and the rotation).
+//
+//   - "Your sharing code": the user's own code, six groups, for the people who add her;
+//   - "Contacts": the people she confirmed, each with the code of the keys she confirmed, a warning where this
+//     device refuses the keys the book holds, "Compare again" and "Remove" (removing ends no share);
+//   - "Add contact": the e-mail, the lookup, then the comparison of all 30 digits ("All 30 digits match" or
+//     "They don't match", which adds nothing);
+//   - "Waiting for you": shares from people who are not confirmed (with "Confirm"), or whose key changed;
+//   - "Waiting for the sharing keys": the choices the vault holds until the user keys are open (a "Keep mine" or a
+//     restore from the trash of a shared item);
+//   - "You share": per item and person, "Stop sharing", and "Continue sharing" for a share a restore paused;
+//   - "Replace my sharing keys": a rotation.
+//
+// Notes at the top say what the feed found: the data of a sharer was restored, the server showed an older contact
+// book or older own keys (an attack or a restore this device did not accept: refused, never taken), the device's
+// record is full or could not be opened, a newer version of a shared item did not check out.
+//
+// Everything the page shows comes from the flows through `data` (sharing.route.mjs): e-mails, item names, finished
+// codes and states. It never sees a key.
+import { el, mount } from "../dom.mjs";
+import { askConfirm, formatMoment } from "./common.mjs";
+import { shareErrorText, stopDialog } from "./shareDialog.mjs";
+import { compareStep, sharingCodeView } from "./sharingCode.mjs";
+
+/** @typedef {import("./common.mjs").Translate} Translate */
+
+/**
+ * @typedef {object} SharingData what the page reads and does (see sharing.route.mjs)
+ * @property {() => { code: string | null, error: string | null }} own the own code, or why there is none yet
+ * @property {() => Promise<import("../flows/contacts.mjs").Contact[]>} contacts the book (read from the server when it can be)
+ * @property {(email: string) => Promise<any>} lookup `lookupContact`
+ * @property {(pending: any) => Promise<unknown>} confirm `confirmContact`
+ * @property {(accountId: string) => Promise<unknown>} remove `removeContact`
+ * @property {() => Array<{ shareId: string, sharerEmail: string, state: string, code: string | null }>} waiting the feed's waiting shares
+ * @property {() => Promise<import("../flows/share.mjs").OutgoingShare[]>} outgoing the user's shares
+ * @property {(itemId: string) => string | null} itemName the name of an own item on this device, or null
+ * @property {(itemId: string, shareIds: string[]) => Promise<{ ended: string[] }>} stop answers the e-mails whose share ended too
+ * @property {(shareId: string) => Promise<{ ended: string[] }>} resume answers the e-mails whose share ended first
+ * @property {() => Promise<{ code: string }>} rotate "Replace my sharing keys"
+ * @property {() => string[]} held the names of the choices that wait for the sharing keys
+ * @property {() => { restored: string[], bookCode: string | null, recordUnreadable: boolean, recordFull: boolean, refused: number, offline: boolean }} health
+ * @property {() => boolean} online
+ * @property {() => Promise<unknown>} refresh reads the feed again (after a confirmation)
+ * @property {(fn: () => void) => () => void} on calls `fn` when something above changed
+ */
+
+/** The refusals a contact or the own keys can meet, said as notes. */
+const KEY_NOTES = Object.freeze({ user_keys_older: "sharing.keys.user_keys_older" });
+
+/**
+ * @param {{
+ *   t: Translate, data: SharingData, go?: (path: string) => void, touch?: () => boolean,
+ *   scope?: { add(fn: () => void): () => void }, locale?: string,
+ * }} options
+ * @returns {HTMLElement}
+ */
+export function sharingView({ t, data, go = () => {}, touch = () => true, scope, locale }) {
+  const root = el("section", { class: "card sharing-page", "data-role": "sharing-page" });
+  const host = el("div", { class: "dialog-host", "data-role": "dialog-host" });
+  const notes = el("div", { class: "sharing-notes", "data-role": "sharing-notes" });
+  const message = el("p", { class: "status", role: "status", "data-role": "sharing-message" });
+  const ownBox = el("div", { "data-role": "sharing-own" });
+  const contactsList = el("ul", { class: "sharing-list", "data-role": "contacts-list" });
+  const addBox = el("div", { "data-role": "add-contact" });
+  const waitingBox = el("div", { "data-role": "waiting" });
+  const heldBox = el("div", { "data-role": "held" });
+  const outBox = el("div", { "data-role": "outgoing" });
+  const rotateBox = el("div", { "data-role": "rotate" });
+  let gone = false;
+  /** The contacts as last read, for the codes and the states. @type {import("../flows/contacts.mjs").Contact[]} */
+  let contacts = [];
+  /** @type {import("../flows/share.mjs").OutgoingShare[] | null} */
+  let outgoing = null;
+  let outgoingError = /** @type {unknown} */ (null);
+  /** A comparison is on the page: the lists it sits in are not drawn again under it (the feed may change meanwhile). */
+  let comparing = false;
+
+  /** @param {string} text */
+  const say = (text) => mount(message, document.createTextNode(text));
+
+  // ---------------------------------------------------------------- notes
+  function renderNotes() {
+    const health = data.health();
+    const own = data.own();
+    /** @type {HTMLElement[]} */
+    const out = [];
+    /** @param {string} kind @param {string} text */
+    const note = (kind, text) => out.push(el("p", { class: `notice notice-${kind}`, role: kind === "warning" ? "alert" : "status", "data-role": "sharing-note", "data-note": kind }, text));
+    for (const email of health.restored) note("restored", t("sharing.health.restored", { email }));
+    if (own.error !== null && Object.hasOwn(KEY_NOTES, own.error)) note("warning", t(KEY_NOTES[/** @type {keyof typeof KEY_NOTES} */ (own.error)]));
+    if (health.bookCode === "contacts_older") note("warning", t("sharing.health.contacts_older"));
+    if (health.recordUnreadable) note("info", t("sharing.health.record_unreadable"));
+    if (health.recordFull) note("info", t("sharing.health.record_full"));
+    if (health.refused > 0) note("info", t("sharing.health.refused"));
+    if (health.offline) note("info", t("sharing.health.offline"));
+    mount(notes, ...out);
+  }
+
+  // ------------------------------------------------------------ own code
+  function renderOwn() {
+    const own = data.own();
+    const body = own.code !== null
+      ? [sharingCodeView({ t, code: own.code, label: t("sharing.own.heading"), role: "own-code" }), el("p", { class: "help" }, t("sharing.own.help"))]
+      : [el("p", { "data-role": "own-code-waiting" }, t(own.error === null ? "sharing.own.waiting" : own.error === "user_keys_older" ? "sharing.own.refused" : "sharing.own.retrying"))];
+    mount(ownBox, el("h2", null, t("sharing.own.heading")), ...body);
+  }
+
+  // ------------------------------------------------------------ comparing
+  /**
+   * Looks `email` up and shows the comparison in `where`; on a match the contact is confirmed and the page read again.
+   * @param {string} email @param {HTMLElement} where @param {any} [opener]
+   */
+  async function compareWith(email, where, opener) {
+    if (!touch()) return;
+    if (!data.online()) {
+      say(shareErrorText(t, { code: "offline" }));
+      return;
+    }
+    say(t("sharing.dialog.looking"));
+    let found;
+    try {
+      found = await data.lookup(email);
+    } catch (error) {
+      say(shareErrorText(t, error, { email }));
+      return;
+    }
+    if (gone) return;
+    say("");
+    const close = () => {
+      comparing = false;
+      mount(where);
+      /** @type {any} */ (opener)?.focus?.();
+      redraw();
+    };
+    const step = compareStep({
+      t, email: found.email, theirs: found.code, own: data.own().code, changed: found.state === "changed",
+      onMatch: async () => {
+        if (!touch()) return;
+        step.busy(true);
+        try {
+          await data.confirm(found.pending);
+        } catch (error) {
+          step.busy(false);
+          say(shareErrorText(t, error, { email: found.email }));
+          return;
+        }
+        close();
+        say(t("sharing.compare.confirmed", { email: found.email }));
+        await reload();
+        void data.refresh();
+      },
+      onNoMatch: () => {
+        close();
+        say(t("sharing.compare.not_confirmed"));
+      },
+    });
+    const cancel = el("button", { type: "button", class: "btn btn-plain btn-sm", "data-role": "compare-cancel" }, t("sharing.dialog.cancel"));
+    cancel.addEventListener("click", close);
+    const already = found.state === "verified" ? [el("p", { "data-role": "compare-verified" }, t("sharing.add.verified_already", { email: found.email }))] : [];
+    comparing = true;
+    mount(where, ...already, step.root, cancel);
+    step.focus();
+  }
+
+  // ------------------------------------------------------------- contacts
+  function renderContacts() {
+    if (contacts.length === 0) {
+      mount(contactsList, el("li", { class: "help", "data-role": "contacts-empty" }, t("sharing.contacts.empty")));
+      return;
+    }
+    mount(contactsList, ...contacts.map((contact) => {
+      const slot = el("div", { "data-role": "contact-compare" });
+      const again = el("button", { type: "button", class: "btn btn-secondary btn-sm", "aria-label": t("sharing.contacts.compare_label", { email: contact.email }), "data-role": "contact-compare-again" }, t("sharing.contacts.compare_again"));
+      again.addEventListener("click", () => void compareWith(contact.email, slot, again));
+      const remove = el("button", { type: "button", class: "btn btn-secondary btn-sm", "aria-label": t("sharing.contacts.remove_label", { email: contact.email }), "data-role": "contact-remove" }, t("sharing.contacts.remove"));
+      remove.addEventListener("click", async () => {
+        if (!touch()) return;
+        const yes = await askConfirm({
+          t, host, title: "sharing.contacts.remove_title", body: "sharing.contacts.remove_body", confirm: "sharing.contacts.remove_confirm", cancel: "sharing.dialog.cancel", vars: { email: contact.email },
+        });
+        if (!yes) {
+          /** @type {any} */ (remove).focus?.();
+          return;
+        }
+        try {
+          await data.remove(contact.accountId);
+          say(t("sharing.contacts.removed", { email: contact.email }));
+          // The shares of that person wait for a new comparison from now on.
+          void data.refresh();
+        } catch (error) {
+          say(shareErrorText(t, error, { email: contact.email }));
+        }
+        await reload();
+      });
+      const since = formatMoment(contact.verifiedAt, locale);
+      return el("li", { class: "sharing-row", "data-role": "contact", "data-state": contact.refused ? "refused" : "verified" },
+        el("div", { class: "sharing-row-head" },
+          el("strong", { class: "sharing-email" }, contact.email),
+          el("span", { class: `mark ${contact.refused ? "mark-blocked" : "mark-verified"}`, "data-role": "contact-state" },
+            t(contact.refused ? "sharing.contacts.refused_mark" : "sharing.contacts.verified"))),
+        contact.refused ? el("p", { class: "sharing-warn", role: "note", "data-role": "contact-refused" }, t("sharing.contacts.refused", { email: contact.email })) : null,
+        sharingCodeView({ t, code: contact.code, label: t("sharing.contacts.code_label", { email: contact.email }), role: "contact-code" }),
+        since === null ? null : el("p", { class: "help" }, t("sharing.contacts.since", { time: since })),
+        el("div", { class: "actions" }, again, remove),
+        slot);
+    }));
+  }
+
+  // ---------------------------------------------------------- add contact
+  function renderAdd() {
+    const input = /** @type {HTMLInputElement} */ (el("input", { id: "sharing-add-email", type: "email", name: "email", autocomplete: "off", "aria-describedby": "sharing-add-help", "data-role": "add-email" }));
+    const lookup = el("button", { type: "submit", class: "btn btn-primary", "data-role": "add-lookup" }, t("sharing.add.lookup"));
+    const slot = el("div", { "data-role": "add-compare" });
+    const form = el("form", { class: "stack sharing-add-form", "data-role": "add-form" },
+      el("label", { for: "sharing-add-email" }, t("sharing.add.email")),
+      el("div", { class: "sharing-add-row" }, input, lookup),
+      el("p", { class: "help", id: "sharing-add-help" }, t("sharing.add.help")));
+    form.addEventListener("submit", (/** @type {any} */ event) => {
+      event?.preventDefault?.();
+      const email = input.value.trim();
+      if (!/^[^\s@]{1,64}@[^\s@]{1,253}$/.test(email)) {
+        say(shareErrorText(t, { code: "invalid_email" }));
+        return;
+      }
+      void compareWith(email, slot, input).then(() => {
+        input.value = "";
+      });
+    });
+    mount(addBox, el("h2", null, t("sharing.add.heading")), form, slot);
+  }
+
+  // ------------------------------------------------------------- waiting
+  function renderWaiting() {
+    const waiting = data.waiting();
+    /** @type {Map<string, { email: string, state: string, count: number }>} */
+    const groups = new Map();
+    for (const w of waiting) {
+      const key = `${w.state}\u0000${w.sharerEmail}`;
+      const group = groups.get(key) ?? { email: w.sharerEmail, state: w.state, count: 0 };
+      group.count += 1;
+      groups.set(key, group);
+    }
+    const rows = [...groups.values()].map((group) => {
+      const slot = el("div", { "data-role": "waiting-compare" });
+      /** @type {HTMLElement | null} */
+      let action = null;
+      // A share whose sharer is not confirmed, or whose key changed, waits for a comparison; older keys are refused, never offered.
+      if (group.state === "unverified" || group.state === "key_changed") {
+        const button = el("button", { type: "button", class: "btn btn-primary btn-sm", "aria-label": t("sharing.waiting.confirm_label", { email: group.email }), "data-role": "waiting-confirm" }, t("sharing.waiting.confirm"));
+        button.addEventListener("click", () => void compareWith(group.email, slot, button));
+        action = button;
+      }
+      const text = group.state === "unverified"
+        ? t(group.count === 1 ? "sharing.waiting.unverified_one" : "sharing.waiting.unverified_many", { email: group.email, count: group.count })
+        : t(`sharing.waiting.${["key_changed", "key_older"].includes(group.state) ? group.state : "refused"}`, { email: group.email });
+      return el("li", { class: "sharing-row", "data-role": "waiting-share", "data-state": group.state },
+        el("p", null, text), action === null ? null : el("div", { class: "actions" }, action), slot);
+    });
+    mount(waitingBox, el("h2", null, t("sharing.waiting.heading")),
+      rows.length === 0 ? el("p", { class: "help", "data-role": "waiting-empty" }, t("sharing.waiting.empty")) : el("ul", { class: "sharing-list" }, ...rows));
+  }
+
+  // ----------------------------------------------------------------- held
+  function renderHeld() {
+    const held = data.held();
+    heldBox.hidden = held.length === 0;
+    mount(heldBox, ...(held.length === 0 ? [] : [
+      el("h2", null, t("sharing.held.heading")),
+      el("p", { role: "status" }, t("sharing.held.body")),
+      el("ul", { class: "sharing-list", "data-role": "held-list" }, ...held.map((name) => el("li", { class: "sharing-row", "data-role": "held-choice" }, name === "" ? t("sharing.held.unnamed") : name)))]));
+  }
+
+  // ------------------------------------------------------------ you share
+  function renderOutgoing() {
+    const head = el("h2", null, t("sharing.out.heading"));
+    if (outgoing === null) {
+      mount(outBox, head, el("p", { class: "help", "data-role": "outgoing-state" }, t(outgoingError === null ? "sharing.out.loading" : "sharing.out.unreadable")));
+      return;
+    }
+    if (outgoing.length === 0) {
+      mount(outBox, head, el("p", { class: "help", "data-role": "outgoing-empty" }, t("sharing.out.empty")));
+      return;
+    }
+    /** @type {Map<string, import("../flows/share.mjs").OutgoingShare[]>} */
+    const byItem = new Map();
+    for (const share of outgoing) byItem.set(share.itemId, [...(byItem.get(share.itemId) ?? []), share]);
+    const items = [...byItem.entries()].map(([itemId, shares]) => {
+      const known = data.itemName(itemId);
+      const name = known === null ? t("sharing.out.unnamed_item") : known === "" ? t("vault.item.unnamed") : known;
+      return el("li", { class: "sharing-item", "data-role": "outgoing-item", "data-item": itemId },
+        known === null ? el("strong", null, name) : el("a", { href: `#/items/${itemId}`, class: "sharing-item-name", "data-role": "outgoing-item-link" }, name),
+        el("ul", { class: "sharing-list" }, ...shares.map((share) => {
+          const email = share.recipient.email;
+          const stop = el("button", { type: "button", class: "btn btn-danger btn-sm", "aria-label": t("sharing.out.stop_label", { name, email }), "data-role": "outgoing-stop" }, t("sharing.out.stop"));
+          stop.addEventListener("click", async () => {
+            if (!touch()) return;
+            if (!data.online()) {
+              say(shareErrorText(t, { code: "offline" }));
+              return;
+            }
+            await stopDialog({
+              t, host, name, email, opener: stop,
+              stop: () => data.stop(itemId, [share.shareId]),
+              changePassword: known === null ? null : () => go(`/items/${itemId}/edit?gen=1`),
+              onStopped: () => void reload(),
+            });
+          });
+          /** @type {HTMLElement | null} */
+          let resume = null;
+          if (share.paused) {
+            resume = el("button", { type: "button", class: "btn btn-primary btn-sm", "aria-label": t("sharing.out.resume_label", { name, email }), "data-role": "outgoing-resume" }, t("sharing.out.resume"));
+            resume.addEventListener("click", async () => {
+              if (!touch()) return;
+              if (!data.online()) {
+                say(shareErrorText(t, { code: "offline" }));
+                return;
+              }
+              say(t("sharing.out.resuming"));
+              try {
+                const { ended } = await data.resume(share.shareId);
+                say([t("sharing.out.resumed", { name, email }), ...ended.map((other) => t("sharing.stop.ended_too", { email: other }))].join(" "));
+              } catch (error) {
+                say(shareErrorText(t, error, { email }));
+              }
+              await reload();
+            });
+          }
+          return el("li", { class: "sharing-row", "data-role": "outgoing-share", "data-paused": share.paused ? "true" : "false" },
+            el("div", { class: "sharing-row-head" },
+              el("span", { class: "sharing-email" }, email),
+              share.paused ? el("span", { class: "mark mark-pending", "data-role": "outgoing-paused" }, t("sharing.out.paused")) : null),
+            el("div", { class: "actions" }, resume, stop));
+        })));
+    });
+    mount(outBox, head, el("ul", { class: "sharing-items" }, ...items));
+  }
+
+  // --------------------------------------------------------------- rotate
+  function renderRotate() {
+    const button = el("button", { type: "button", class: "btn btn-secondary", "data-role": "rotate-keys" }, t("sharing.rotate.button"));
+    button.addEventListener("click", async () => {
+      if (!touch()) return;
+      if (!data.online()) {
+        say(shareErrorText(t, { code: "offline" }));
+        return;
+      }
+      const yes = await askConfirm({ t, host, title: "sharing.rotate.title", body: "sharing.rotate.body", confirm: "sharing.rotate.confirm", cancel: "sharing.dialog.cancel" });
+      if (!yes) {
+        /** @type {any} */ (button).focus?.();
+        return;
+      }
+      say(t("sharing.rotate.busy"));
+      try {
+        await data.rotate();
+        say(t("sharing.rotate.done"));
+      } catch (error) {
+        say(shareErrorText(t, error));
+      }
+      renderOwn();
+      await reload();
+    });
+    mount(rotateBox, el("h2", null, t("sharing.rotate.heading")), el("p", null, t("sharing.rotate.body")), el("div", { class: "actions" }, button));
+  }
+
+  // ----------------------------------------------------------------- data
+  /** Reads the contacts and the shares again and draws what depends on them. */
+  async function reload() {
+    const [book, out] = await Promise.allSettled([data.contacts(), data.outgoing()]);
+    if (gone) return;
+    if (book.status === "fulfilled") contacts = book.value;
+    if (out.status === "fulfilled") {
+      outgoing = out.value;
+      outgoingError = null;
+    } else {
+      outgoingError = out.reason;
+    }
+    renderContacts();
+    renderOutgoing();
+  }
+
+  /** What follows the feed and the keys without the network. */
+  function redraw() {
+    if (gone) return;
+    renderNotes();
+    renderOwn();
+    if (!comparing) renderWaiting();
+    renderHeld();
+  }
+
+  mount(root,
+    el("h1", null, t("sharing.heading")),
+    el("p", { "data-role": "sharing-intro" }, t("sharing.intro")),
+    notes,
+    message,
+    ownBox,
+    el("div", { "data-role": "contacts" }, el("h2", null, t("sharing.contacts.heading")), contactsList),
+    addBox,
+    waitingBox,
+    heldBox,
+    outBox,
+    rotateBox,
+    host);
+  redraw();
+  renderContacts();
+  renderAdd();
+  renderOutgoing();
+  renderRotate();
+  const off = data.on(() => redraw());
+  // The lock wipes the page: no e-mail or item name stays on it.
+  scope?.add(() => {
+    gone = true;
+    off();
+    contacts = [];
+    outgoing = null;
+    mount(root);
+  });
+  const ready = reload();
+  /** @type {any} */ (root).ready = ready;
+  return root;
+}

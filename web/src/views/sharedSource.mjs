@@ -1,0 +1,252 @@
+// What the screens read about sharing, from the sync service: the items other accounts share with the user (the
+// feed, `sync/shared.mjs`), the user's own shares as the sharer's side last read them, and a way to hear when either
+// changed. Nothing here writes, and nothing holds a secret: the feed's summaries, e-mails and counts only.
+//
+// `withShared(engine, source)` is the engine as the list, the item view and the frame read it: its list holds the
+// shared items after the own ones (each own item the user shares carries `sharedOut`, how many people), its `open`
+// routes a shared id to the feed, and its "changed" event also comes when the feed or the shares changed. Every other
+// call goes to the engine, which refuses a write to an id that is not its own; the views offer none for a shared item.
+//
+// `sharingData` is what the Sharing page reads and does, over the flows of sharing (`flows/contacts.mjs`,
+// `flows/share.mjs`) and the sync service's `sharing()`.
+import { confirmContact, contactsOf, loadContacts, lookupContact, removeContact } from "../flows/contacts.mjs";
+import { outgoingShares, resumeShare, shareItem, stopSharing } from "../flows/share.mjs";
+
+/**
+ * @typedef {object} SharedSource
+ * @property {() => boolean} available whether the feed runs (the vault's client knows sharing, and the engine runs)
+ * @property {() => any[]} list the shared items (`SharedSummary` of `sync/shared.mjs`)
+ * @property {(id: string) => Promise<any>} open opens a shared item for a screen
+ * @property {() => import("../flows/share.mjs").OutgoingShare[] | null} outgoing the user's shares (null before they were read)
+ * @property {() => Map<string, import("../flows/share.mjs").OutgoingShare[]>} byItem the user's shares by item id
+ * @property {() => number} paused how many of the user's shares a restore paused
+ * @property {() => any} health what the feed knows about its state (`health()` of the feed), or null
+ * @property {(fn: () => void) => () => void} on calls `fn` when any of it changed; answers the function that stops it
+ */
+
+/**
+ * @param {any} sync the sync service (`sharedFeed`, `onFeed`, `outgoing`, `onSharing`); one without them shares nothing
+ * @returns {SharedSource}
+ */
+export function sharedSourceOf(sync) {
+  const feed = () => (typeof sync?.sharedFeed === "function" ? sync.sharedFeed() : null);
+  const outgoing = () => (typeof sync?.outgoing === "function" ? sync.outgoing() : null);
+  return {
+    available: () => feed() !== null,
+    list: () => feed()?.list() ?? [],
+    open: (id) => {
+      const now = feed();
+      if (now === null) return Promise.reject(Object.assign(new Error("not_found"), { code: "not_found" }));
+      return now.open(id);
+    },
+    outgoing,
+    byItem() {
+      /** @type {Map<string, import("../flows/share.mjs").OutgoingShare[]>} */
+      const out = new Map();
+      for (const share of outgoing() ?? []) out.set(share.itemId, [...(out.get(share.itemId) ?? []), share]);
+      return out;
+    },
+    paused: () => (outgoing() ?? []).filter((/** @type {import("../flows/share.mjs").OutgoingShare} */ share) => share.paused).length,
+    health: () => feed()?.health() ?? null,
+    on(fn) {
+      let offChange = feed()?.onChange(fn) ?? (() => {});
+      const offFeed = typeof sync?.onFeed === "function"
+        ? sync.onFeed((/** @type {any} */ next) => {
+          offChange();
+          offChange = next?.onChange(fn) ?? (() => {});
+          fn();
+        })
+        : () => {};
+      const offSharing = typeof sync?.onSharing === "function" ? sync.onSharing(fn) : () => {};
+      return () => {
+        offChange();
+        offFeed();
+        offSharing();
+      };
+    },
+  };
+}
+
+/**
+ * The engine as the screens read it, with the shared items in its list (see the top of this file).
+ * @param {any} engine
+ * @param {SharedSource} source
+ * @returns {any}
+ */
+export function withShared(engine, source) {
+  /** The ids of shared items the last "changed" event named, so that one that left is named once more. @type {Set<string>} */
+  let named = new Set();
+  const own = () => (typeof engine.list === "function" ? engine.list() : []);
+  const extra = {
+    list() {
+      const mine = own();
+      const ids = new Set(mine.map((/** @type {any} */ item) => item.id));
+      const counts = source.byItem();
+      const marked = counts.size === 0 ? mine : mine.map((/** @type {any} */ item) => {
+        const n = counts.get(item.id)?.length ?? 0;
+        return n > 0 ? { ...item, sharedOut: n } : item;
+      });
+      return [...marked, ...source.list().filter((item) => !ids.has(item.id))];
+    },
+    /** @param {string} id */
+    open(id) {
+      if (own().some((/** @type {any} */ item) => item.id === id)) return engine.open(id);
+      if (source.list().some((item) => item.id === id)) return source.open(id);
+      return engine.open(id);
+    },
+    /** @param {string} event @param {(payload: any) => void} fn */
+    on(event, fn) {
+      const offEngine = typeof engine.on === "function" ? engine.on(event, fn) : () => {};
+      if (event !== "changed") return offEngine;
+      const offShared = source.on(() => {
+        // The shared items that are there now, those that were there before, and the own items the user shares (their count).
+        const now = new Set([...source.list().map((item) => item.id), ...source.byItem().keys()]);
+        const ids = [...new Set([...named, ...now])];
+        named = now;
+        fn({ ids, shared: true });
+      });
+      return () => {
+        offEngine();
+        offShared();
+      };
+    },
+  };
+  // The engine may be frozen: the proxy stands over an object of its own and reads the engine for everything but the three above.
+  return new Proxy(Object.create(null), {
+    get(_target, key) {
+      if (Object.hasOwn(extra, key)) return /** @type {any} */ (extra)[key];
+      const value = engine[key];
+      return typeof value === "function" ? value.bind(engine) : value;
+    },
+    has: (_target, key) => Object.hasOwn(extra, key) || key in engine,
+  });
+}
+
+/** Whether the page can reach the server now, as far as the browser and the engine know. @param {any} engine */
+export function onlineNow(engine) {
+  if (/** @type {any} */ (globalThis).navigator?.onLine === false) return false;
+  return typeof engine?.status !== "function" || engine.status() !== "offline";
+}
+
+/**
+ * The e-mails of the shares `ids` in an outgoing list (an id the list does not name is left out).
+ * @param {import("../flows/share.mjs").OutgoingShare[]} list @param {string[]} ids
+ */
+const emailsOf = (list, ids) => ids.map((id) => list.find((share) => share.shareId === id)?.recipient.email).filter((email) => typeof email === "string");
+
+/**
+ * What the Sharing page reads and does, over the sync service's sharing (`sync.sharing()`) and the feed.
+ * @param {{ sync: any, engine: any, source?: import("../views/sharedSource.mjs").SharedSource }} vault
+ * @returns {import("../views/sharing.mjs").SharingData | null} null while the vault runs without sharing
+ */
+export function sharingData({ sync, engine, source = sharedSourceOf(sync) }) {
+  const env = () => (typeof sync?.sharing === "function" ? sync.sharing() : null);
+  if (env() === null) return null;
+  const need = () => {
+    const now = env();
+    if (now === null) throw Object.assign(new Error("sharing_keys"), { code: "sharing_keys" });
+    return now;
+  };
+  /** @param {string} id */
+  const nameOf = (id) => {
+    const item = engine.list().find((/** @type {any} */ i) => i.id === id);
+    return item === undefined ? null : String(item.name ?? "");
+  };
+  return {
+    own: () => {
+      const now = env();
+      return now === null ? { code: null, error: null } : { code: now.keys.code, error: now.keys.error };
+    },
+    contacts: async () => {
+      const now = need();
+      try {
+        return (await loadContacts(now)).contacts;
+      } catch {
+        // Offline, or the server's book was refused: the book this device has open.
+        try {
+          return await contactsOf(now);
+        } catch {
+          return [];
+        }
+      }
+    },
+    lookup: (email) => lookupContact(need(), email),
+    confirm: (pending) => confirmContact(need(), pending),
+    remove: (accountId) => removeContact(need(), accountId),
+    waiting: () => source.health()?.waiting ?? [],
+    outgoing: () => outgoingShares(need()),
+    itemName: nameOf,
+    stop: async (itemId, shareIds) => {
+      const now = need();
+      const before = await outgoingShares(now);
+      const { ended } = await stopSharing(now, itemId, shareIds);
+      void now.maintain();
+      return { ended: emailsOf(before, ended) };
+    },
+    resume: async (shareId) => {
+      const now = need();
+      const before = await outgoingShares(now);
+      const { ended } = await resumeShare(now, shareId);
+      void now.maintain();
+      return { ended: emailsOf(before, ended) };
+    },
+    rotate: () => need().rotate(),
+    // A held choice is a "Keep mine" or a restore from the trash: its item may not be in the list (a deleted one has no name here).
+    held: () => (env()?.held() ?? []).map((/** @type {string} */ id) => nameOf(id) ?? ""),
+    health: () => {
+      const health = source.health();
+      const sharers = [...new Set(source.list().map((item) => String(item.shared?.by ?? "")).filter((email) => email !== ""))];
+      return {
+        restored: health?.restored === true ? sharers : [],
+        bookCode: health?.bookCode ?? null,
+        recordUnreadable: health?.recordUnreadable === true,
+        recordFull: health?.recordFull === true,
+        refused: Array.isArray(health?.refused) ? health.refused.length : 0,
+        offline: health?.offline === true,
+      };
+    },
+    online: () => onlineNow(engine),
+    refresh: () => Promise.resolve(sync.sharedFeed?.()?.refresh()),
+    on: (fn) => source.on(fn),
+  };
+}
+
+/**
+ * What the view of an own item needs for sharing ("Share", the people it is shared with, "Stop sharing").
+ * @param {{ sync: any, engine: any, source: SharedSource }} vault `engine` is the sync engine (the item is opened there to be sealed)
+ * @returns {import("./item.mjs").ItemSharing}
+ */
+export function itemSharing({ sync, engine, source }) {
+  const env = () => (typeof sync?.sharing === "function" ? sync.sharing() : null);
+  const need = () => {
+    const now = env();
+    if (now === null || now.keys.code === null) throw Object.assign(new Error("sharing_keys"), { code: "sharing_keys" });
+    return now;
+  };
+  return {
+    available: () => source.available() && typeof env()?.keys.code === "string",
+    online: () => onlineNow(engine),
+    own: () => env()?.keys.code ?? null,
+    recipients: (itemId) => source.byItem().get(itemId) ?? [],
+    lookup: (email) => lookupContact(need(), email),
+    confirm: (pending) => confirmContact(need(), pending),
+    share: async (itemId, recipient) => {
+      const now = need();
+      const opened = await engine.open(itemId);
+      try {
+        await shareItem(now, opened.handle, itemId, recipient);
+      } finally {
+        await opened.close();
+      }
+      // The sharer's side reads the outgoing list again: the item's page then lists the person.
+      await now.maintain();
+    },
+    stop: async (itemId, shareIds) => {
+      const now = need();
+      const before = await outgoingShares(now);
+      const { ended } = await stopSharing(now, itemId, shareIds);
+      void now.maintain();
+      return { ended: emailsOf(before, ended) };
+    },
+  };
+}

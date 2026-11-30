@@ -37,7 +37,7 @@ import { serverKey } from "../store/idb.mjs";
 import { createSyncEngine, SyncError } from "../sync/engine.mjs";
 import { memoryStore, unavailableMemory } from "../sync/memory.mjs";
 import { createOwner, ownerName } from "../sync/owner.mjs";
-import { ensureUserKeys } from "../flows/userKeys.mjs";
+import { ensureUserKeys, rotateUserKeys } from "../flows/userKeys.mjs";
 import { afterRestoreDone, afterRestoreItems, maintainShares } from "../flows/share.mjs";
 import { createSharedFeed, mergedItems } from "../sync/shared.mjs";
 
@@ -111,10 +111,22 @@ export default {
      *   keys: { code: string | null, error: string | null }, keysRunning: Promise<void> | null, keysTimer: any, keysWait: number,
      *   keysRetryAfter: number | null, keysNotBefore: number,
      *   sharedIds: Set<string> | null, lastError: string | null,
+     *   outgoing: import("../flows/share.mjs").OutgoingShare[] | null, rekeyAll: boolean,
      *   off: () => void, offFeed: () => void, timer: any, running: Promise<void> | null,
      * } | null}
      */
     let sharing = null;
+    /** Who is told when the outgoing list, the own keys or the sharer's side changed (the pages of sharing, the pause banner). @type {Set<() => void>} */
+    const sharingListeners = new Set();
+    const announceSharing = () => {
+      for (const listener of [...sharingListeners]) {
+        try {
+          listener();
+        } catch {
+          // A listener that throws must not stop the others.
+        }
+      }
+    };
     /** @type {Set<(feed: ReturnType<typeof createSharedFeed> | null) => void>} */
     const feedListeners = new Set();
     /** @param {ReturnType<typeof createSharedFeed> | null} next */
@@ -139,6 +151,7 @@ export default {
       if (old.keysTimer !== null) clock().clearTimeout(old.keysTimer);
       old.feed.stop();
       announceFeed(null);
+      announceSharing();
     }
 
     /** @param {unknown} error */
@@ -157,8 +170,12 @@ export default {
           const info = one.feed.recordInfo();
           const restoreItems = await afterRestoreItems(one.env, info);
           if (sharing !== one) return;
-          const done = await maintainShares({ ...one.env, own: { list: () => one.engine.list() }, afterRestore: restoreItems });
+          const rekeyAll = one.rekeyAll;
+          const done = await maintainShares({ ...one.env, own: { list: () => one.engine.list() }, afterRestore: restoreItems, rekeyAll });
           one.sharedIds = new Set([...done.items, ...info.items.map((i) => hex16.encode(i.item_id))]);
+          one.outgoing = done.shares;
+          // After a rotation every shared item is re-keyed under the new keys; one with a change waiting is done at a later run.
+          if (rekeyAll && done.skipped.length === 0) one.rekeyAll = false;
           if (restoreItems.length > 0 && !done.skipped.some((id) => restoreItems.includes(id))) await afterRestoreDone(one.env, info.restoreEpoch);
           one.lastError = null;
         } catch (error) {
@@ -166,6 +183,7 @@ export default {
           one.lastError = codeOfError(error);
         } finally {
           one.running = null;
+          if (sharing === one) announceSharing();
         }
       })();
       return one.running;
@@ -204,6 +222,7 @@ export default {
           one.keysRunning = null;
         }
         if (sharing !== one) return;
+        announceSharing();
         if (one.keys.code !== null) {
           one.keysWait = KEYS_FIRST_MS;
           await maintain(one);
@@ -222,6 +241,24 @@ export default {
         }, wait);
       })();
       return one.keysRunning;
+    }
+
+    /**
+     * "Replace my sharing keys": new keys at the next generation, then every item the user shares is re-keyed under them
+     * (the sharer's side with `rekeyAll`, again at later runs until none was left out). Answers the new own code.
+     * @param {NonNullable<typeof sharing>} one
+     * @returns {Promise<{ code: string }>}
+     */
+    async function rotate(one) {
+      if (sharing !== one || one.keys.code === null) throw new SyncError("sharing_keys");
+      if (one.running !== null) await one.running.catch(() => {});
+      const { code } = await rotateUserKeys(one.env);
+      if (sharing !== one) return { code };
+      one.keys = { code, error: null };
+      one.rekeyAll = true;
+      announceSharing();
+      await maintain(one);
+      return { code };
     }
 
     /**
@@ -303,7 +340,7 @@ export default {
       const one = {
         engine: made, feed, env, keys: { code: null, error: null }, keysRunning: null, keysTimer: null, keysWait: KEYS_FIRST_MS,
         keysRetryAfter: null, keysNotBefore: 0,
-        sharedIds: null, lastError: null, off: () => {}, offFeed: () => {}, timer: null, running: null,
+        sharedIds: null, lastError: null, outgoing: null, rekeyAll: false, off: () => {}, offFeed: () => {}, timer: null, running: null,
       };
       sharing = one;
       if (typeof made.on === "function") {
@@ -811,7 +848,29 @@ export default {
       sharing() {
         const one = sharing;
         if (one === null) return null;
-        return { ...one.env, active: one.feed.activeShares(), keys: { ...one.keys }, lastError: one.lastError, maintain: () => maintain(one) };
+        return {
+          ...one.env, active: one.feed.activeShares(), keys: { ...one.keys }, lastError: one.lastError, maintain: () => maintain(one),
+          rotate: () => rotate(one),
+          held: () => (typeof one.engine.heldChoices === "function" ? one.engine.heldChoices() : []),
+        };
+      },
+      /**
+       * The user's shares as the sharer's side last read them (`OutgoingShare` of `flows/share.mjs`), or null before that (or
+       * while no feed runs). Read again after each change of the vault, and after a stop, a resume or a rotation.
+       * @returns {import("../flows/share.mjs").OutgoingShare[] | null}
+       */
+      outgoing() {
+        return sharing?.outgoing ?? null;
+      },
+      /**
+       * Calls `listener` when the outgoing list, the own keys or the state of the sharer's side may have changed. Returns the
+       * function that removes it.
+       * @param {() => void} listener
+       * @returns {() => void}
+       */
+      onSharing(listener) {
+        sharingListeners.add(listener);
+        return () => void sharingListeners.delete(listener);
       },
       /**
        * Checks that the session of the browser profile is still the account an engine runs for (the live channel asks
