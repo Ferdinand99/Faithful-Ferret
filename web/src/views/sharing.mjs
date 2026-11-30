@@ -43,8 +43,9 @@ import { compareStep, sharingCodeView } from "./sharingCode.mjs";
  * @property {(shareId: string) => Promise<{ ended: string[] }>} resume answers the e-mails whose share ended first
  * @property {() => Promise<{ code: string, ended: string[] }>} rotate "Replace my sharing keys"; `ended`: the e-mails whose share the re-keys ended
  * @property {(shareId: string) => void} dismissEnded the user has read the note of an ended share
- * @property {(contacts: import("../flows/contacts.mjs").Contact[], outgoing?: import("../flows/share.mjs").OutgoingShare[] | null) => Promise<Map<string, "verified" | "changed" | "refused">>} [contactStates]
- *   how each contact stands against the keys the server shows now (a contact left out is shown as confirmed)
+ * @property {(contacts: import("../flows/contacts.mjs").Contact[], outgoing?: import("../flows/share.mjs").OutgoingShare[] | null, options?: { stop?: () => boolean }) => Promise<Map<string, "verified" | "changed" | "refused">>} [contactStates]
+ *   how each contact stands against the keys the server shows now (a contact left out is shown as confirmed); `stop` ends
+ *   the check early (a comparison was opened). The page asks once per visit.
  * @property {() => string[]} held the names of the choices that wait for the sharing keys
  * @property {() => {
  *   restored: string[], bookCode: string | null, recordUnreadable: boolean, recordFull: boolean, refused: number, offline: boolean,
@@ -79,6 +80,8 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
   const rotateBox = el("section", { class: "sharing-section", "data-role": "rotate" });
   /** How each contact stands against the keys the server shows now (`contactStates`); a contact not in it is confirmed. @type {Map<string, string>} */
   let states = new Map();
+  /** The states were asked for in this visit (once: the look-ups they make share the server's limit with the user's own). */
+  let statesAsked = false;
   /**
    * What each part of the page was last drawn from. The feed and the sharer's side tell the page about every round, most of
    * which change nothing here: a part is drawn again only when what it shows changed, so a button under the pointer or the
@@ -104,6 +107,16 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
 
   /** @param {string} text */
   const say = (text) => mount(message, document.createTextNode(text));
+  /** The page's heading: it takes the focus when the control that had it goes. */
+  const heading = el("h1", { tabindex: "-1", "data-role": "sharing-heading" }, t("sharing.heading"));
+  /** Every element below `node`. @param {any} node @returns {Generator<any>} */
+  function* walkOf(node) {
+    for (const child of node.childNodes ?? []) {
+      if (child.nodeType !== 1) continue;
+      yield child;
+      yield* walkOf(child);
+    }
+  }
 
   // ---------------------------------------------------------------- notes
   function renderNotes() {
@@ -129,7 +142,9 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
         if (!touch()) return;
         data.dismissEnded(ended.shareId);
         renderNotes();
-        /** @type {any} */ (message).focus?.();
+        // The focus goes to the next note's Dismiss, or to the page's heading.
+        const next = [...walkOf(notes)].find((n) => n.getAttribute?.("data-role") === "ended-dismiss");
+        /** @type {any} */ (next ?? heading).focus?.();
       });
       out.push(el("div", { class: "notice notice-warning", role: "status", "data-role": "sharing-note", "data-note": "ended", "data-share": ended.shareId },
         el("p", null, t("sharing.health.ended", { name, email: ended.email })), el("div", { class: "actions" }, dismiss)));
@@ -168,6 +183,8 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     }
     if (gone) return;
     say("");
+    // What the look-up found is the contact's state for the rest of the visit (no check of its own is made for it).
+    if (found.state === "changed") states = new Map([...states, [found.accountId, "changed"]]);
     const close = () => {
       comparing = false;
       mount(where);
@@ -186,6 +203,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
           say(shareErrorText(t, error, { email: found.email }));
           return;
         }
+        states = new Map([...states, [found.accountId, "verified"]]);
         close();
         say(t("sharing.compare.confirmed", { email: found.email }));
         await reload();
@@ -423,10 +441,14 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     }
     if (!comparing) renderContacts();
     renderOutgoing();
-    // How each contact stands against the keys the server shows now: a contact who replaced her keys is "Key changed".
-    if (typeof data.contactStates === "function" && contacts.length > 0) {
+    // How each contact stands against the keys the server shows now: a contact who replaced her keys is "Key changed". Once
+    // per visit, and never while a comparison is open (its candidate must stay valid): a later reload or "Compare codes again"
+    // does not ask again; a visit whose first reload met a comparison asks at the next one.
+    if (typeof data.contactStates === "function" && contacts.length > 0 && !statesAsked && !comparing) {
+      statesAsked = true;
       try {
-        states = await data.contactStates(contacts, outgoing);
+        const found = await data.contactStates(contacts, outgoing, { stop: () => comparing || gone });
+        states = new Map([...found, ...states]); // what a comparison of this visit found stays
       } catch {
         return;
       }
@@ -447,7 +469,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
   }
 
   mount(root,
-    el("h1", null, t("sharing.heading")),
+    heading,
     el("p", { "data-role": "sharing-intro" }, t("sharing.intro")),
     notes,
     message,

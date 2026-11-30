@@ -138,8 +138,14 @@ export function onlineNow(engine) {
  */
 const emailsOf = (list, ids) => ids.map((id) => list.find((share) => share.shareId === id)?.recipient.email).filter((email) => typeof email === "string");
 
-/** A Sharing page looks up at most this many contacts that no share shows the keys of (the server limits look-ups). */
-export const MAX_STATE_LOOKUPS = 10;
+/**
+ * How much one visit of the Sharing page may spend on the states of the contacts. The server allows 20 look-ups a minute
+ * per account, shared with the extension, and the user's own look-ups need most of them. The core keeps at most 16
+ * candidates for a comparison and drops them all at the 17th, so the check stays well below that (a look-up makes a
+ * candidate too).
+ */
+export const MAX_STATE_LOOKUPS = 5;
+export const MAX_STATE_CANDIDATES = 8;
 
 /**
  * What the Sharing page reads and does, over the sync service's sharing (`sync.sharing()`) and the feed.
@@ -202,7 +208,7 @@ export function sharingData({ sync, engine, source = sharedSourceOf(sync) }) {
       return { code, ended: (ended ?? []).map((/** @type {any} */ e) => e.email) };
     },
     dismissEnded: (shareId) => env()?.dismissEnded(shareId),
-    contactStates: async (contacts, outgoing = null) => {
+    contactStates: async (contacts, outgoing = null, { stop = () => false } = {}) => {
       const now = need();
       /** @type {Map<string, "verified" | "changed" | "refused">} */
       const states = new Map();
@@ -218,10 +224,14 @@ export function sharingData({ sync, engine, source = sharedSourceOf(sync) }) {
         if (share.recipient.keys) shown.set(share.recipient.accountId, { email: share.recipient.email, keys: share.recipient.keys });
       }
       let lookups = 0;
+      let candidates = 0;
       for (const contact of contacts) {
+        // A comparison the user opened meanwhile keeps its candidate: the check stops.
+        if (stop() || candidates >= MAX_STATE_CANDIDATES) break;
         if (states.has(contact.accountId) || contact.refused) continue;
         const known = shown.get(contact.accountId);
         if (!known && lookups >= MAX_STATE_LOOKUPS) continue;
+        candidates += 1;
         try {
           let state;
           if (known) {
@@ -235,7 +245,7 @@ export function sharingData({ sync, engine, source = sharedSourceOf(sync) }) {
           const code = /** @type {any} */ (error)?.code;
           const status = /** @type {any} */ (error)?.status;
           if (code === "contact_key_older") states.set(contact.accountId, "refused");
-          else if (status === 429 || status === 0) lookups = MAX_STATE_LOOKUPS; // throttled or offline: no more look-ups now
+          else if (status === 429 || status === 0) break; // throttled or offline: the check ends here, and says nothing
         }
       }
       return states;

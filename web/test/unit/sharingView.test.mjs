@@ -10,9 +10,10 @@ import { createI18n } from "../../src/i18n.mjs";
 import { sharingView } from "../../src/views/sharing.mjs";
 import { codeGroups, spokenCode } from "../../src/views/sharingCode.mjs";
 import route from "../../src/routes/sharing.route.mjs";
-import { MAX_STATE_LOOKUPS, sharingData } from "../../src/views/sharedSource.mjs";
+import { MAX_STATE_CANDIDATES, MAX_STATE_LOOKUPS, sharingData } from "../../src/views/sharedSource.mjs";
+import { ApiError } from "../../src/api.mjs";
 import { web } from "./helpers.mjs";
-import { all, click, find, settle, submit, textOf, withDom } from "./vaultHelpers.mjs";
+import { all, click, FakeElement, find, settle, submit, textOf, withDom } from "./vaultHelpers.mjs";
 
 /** Every catalog of a language, merged as the build does. */
 function catalog(lang) {
@@ -283,4 +284,138 @@ test("contact_states_come_from_the_keys_the_server_shows_and_a_few_lookups", asy
   assert.equal(states.get(ola.accountId), "verified", "another contact is looked up");
   assert.ok(!looked.includes(kari.email) && !looked.includes(per.email), "no look-up where the keys are known");
   assert.equal(looked.length, MAX_STATE_LOOKUPS, "at most a few look-ups per visit");
+});
+
+test("the_states_are_asked_once_per_visit_and_never_while_comparing", async () => {
+  await withDom(async () => {
+    // Once per visit: a reload after a confirmation asks no more.
+    const asked = [];
+    const { root } = await page({ contactStates: async (contacts) => {
+      asked.push(contacts.length);
+      return new Map();
+    } });
+    await settle();
+    assert.equal(asked.length, 1, "the visit asked once");
+    find(root, "add-email").value = "ingrid@example.test";
+    await submit(find(root, "add-form"));
+    await settle();
+    await click(find(root, "compare-match"));
+    await settle();
+    assert.ok(textOf(find(root, "sharing-message")).includes("ingrid@example.test is confirmed."));
+    assert.equal(asked.length, 1, "the reload after the confirmation asked nothing");
+
+    // A check still running when the user opens a comparison is told to stop, so the comparison's candidate stays.
+    let options = null;
+    let finish = () => {};
+    // (Built here, not with `page()`: the page's first reload waits for this check.)
+    const second = { root: sharingView({ t, data: fakeData({ contactStates: (_contacts, _outgoing, opts) => {
+      options = opts;
+      return new Promise((resolve) => {
+        finish = () => resolve(new Map());
+      });
+    } }), locale: "en" }) };
+    await settle();
+    assert.equal(options.stop(), false);
+    find(second.root, "add-email").value = "ingrid@example.test";
+    await submit(find(second.root, "add-form"));
+    await settle();
+    assert.ok(find(second.root, "compare-step"));
+    assert.equal(options.stop(), true, "a comparison is open: the check stops");
+    finish();
+    await settle();
+    assert.ok(find(second.root, "compare-step"), "and the comparison is still there");
+  });
+});
+
+test("dismiss_moves_the_focus_to_the_next_note_or_the_heading", async () => {
+  await withDom(async () => {
+    let ended = [{ shareId: "e1", email: "ingrid@example.test", name: "Netflix" }, { shareId: "e2", email: "kari@example.test", name: "Bank" }];
+    const { root } = await page({
+      health: () => ({ restored: [], bookCode: null, recordUnreadable: false, recordFull: false, refused: 0, offline: false, ended }),
+      dismissEnded: (id) => {
+        ended = ended.filter((e) => e.shareId !== id);
+      },
+    });
+    let focused = null;
+    const saved = FakeElement.prototype.focus;
+    FakeElement.prototype.focus = function focus() {
+      focused = this;
+    };
+    try {
+      await click(all(root, "ended-dismiss")[0]);
+      assert.equal(focused?.getAttribute("data-role"), "ended-dismiss", "the next note's Dismiss");
+      assert.ok(textOf(focused.parentNode.parentNode).includes("kari@example.test"));
+      await click(find(root, "ended-dismiss"));
+      assert.equal(focused?.getAttribute("data-role"), "sharing-heading", "then the heading");
+      assert.equal(focused.getAttribute("tabindex"), "-1", "which can take the focus");
+    } finally {
+      if (saved === undefined) delete FakeElement.prototype.focus;
+      else FakeElement.prototype.focus = saved;
+    }
+  });
+});
+
+test("a_visit_s_state_check_leaves_the_user_s_lookup_and_comparison_alone", async () => {
+  const contact = (id, email) => ({ accountId: id, email, keyGeneration: 1, verifiedAt: 1, code: OWN, here: true, refused: false });
+  const keys = { key_generation: 2, sign_public: "AA", seal_public: "AA", self_sig: "AA" };
+  /** A server that allows 20 look-ups a minute, and a core that keeps 16 candidates and drops them all at the 17th. */
+  function world({ throttleFirst = false } = {}) {
+    let budget = 20;
+    let throttled = throttleFirst;
+    const candidates = new Map();
+    let next = 1;
+    const looked = [];
+    const env = {
+      api: {
+        post: async (_path, body) => {
+          const { email } = JSON.parse(typeof body === "string" ? body : new TextDecoder().decode(body));
+          if (throttled || budget === 0) {
+            throttled = false;
+            throw new ApiError(429, "throttled", 60);
+          }
+          budget -= 1;
+          looked.push(email);
+          return { account_id: "9".repeat(32), email, keys };
+        },
+      },
+      client: {
+        vault: {
+          contact_candidate: async (_pub, email) => {
+            if (candidates.size >= 16) candidates.clear();
+            const pending = next++;
+            candidates.set(pending, email);
+            return { code: OWN, state: "verified", pending };
+          },
+        },
+      },
+    };
+    const sync = { sharing: () => env, sharedFeed: () => ({ list: () => [], health: () => ({ waiting: [] }), onChange: () => () => {} }), outgoing: () => null };
+    return { env, data: sharingData({ sync, engine: { list: () => [] } }), candidates, looked, budget: () => budget };
+  }
+  const shown = Array.from({ length: 12 }, (_, i) => contact(`5${String(i).padStart(31, "0")}`, `shown${i}@example.test`));
+  const others = Array.from({ length: 12 }, (_, i) => contact(`6${String(i).padStart(31, "0")}`, `other${i}@example.test`));
+  const outgoing = shown.map((c, i) => ({ shareId: `s${i}`, itemId: "i", paused: false, createdAt: 1, recipient: { accountId: c.accountId, email: c.email, keyGeneration: 1, keys } }));
+
+  // The user has a comparison open; the visit's check runs; the comparison's candidate is still there, and her next look-up works.
+  const w = world();
+  const mine = await w.data.lookup("ingrid@example.test");
+  await w.data.contactStates([...shown, ...others], outgoing);
+  assert.ok(w.candidates.has(mine.pending.number), "the open comparison's candidate survives the check");
+  assert.ok(w.candidates.size <= 1 + MAX_STATE_CANDIDATES, "the check made at most a few candidates");
+  assert.ok(w.looked.length - 1 <= MAX_STATE_LOOKUPS, "and at most a few look-ups");
+  assert.ok(w.budget() >= 20 - 1 - MAX_STATE_LOOKUPS);
+  const again = await w.data.lookup("per@example.test");
+  assert.equal(again.email, "per@example.test", "the user's own look-up right after the visit works");
+
+  // A 429 to the check's look-ups ends it quietly: no error, no more look-ups.
+  const t2 = world({ throttleFirst: true });
+  const states = await t2.data.contactStates(others, null);
+  assert.equal(states.size, 0);
+  assert.deepEqual(t2.looked, [], "nothing more was asked after the 429");
+
+  // `stop` ends the check at once.
+  const t3 = world();
+  let left = 2;
+  await t3.data.contactStates(others, null, { stop: () => left-- <= 0 });
+  assert.equal(t3.looked.length, 2);
 });

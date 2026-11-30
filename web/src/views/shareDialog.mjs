@@ -65,25 +65,42 @@ function focusables(root) {
 
 /**
  * Makes everything in the vault's frame outside `node` inert (not clickable, not focusable, hidden from assistive
- * technology), as a modal dialog needs; answers the function that undoes it. Only what this call made inert is given back.
+ * technology), as a modal dialog needs; what it marked is given back by `release`, and only that.
  * It stops at the frame (`data-role="shell"`): what a lock or a new screen puts in place of the frame's content starts
  * fresh, so nothing outside the frame can stay inert when a dialog is left open.
  * @param {any} node
- * @returns {() => void}
+ * @returns {{ refresh: () => void, release: () => void }} `refresh` marks what was drawn since; `release` gives it all back
  */
 function inertAround(node) {
-  /** @type {any[]} */
-  const made = [];
+  /** @type {Set<any>} */
+  const made = new Set();
   const top = /** @type {any} */ (globalThis).document?.body ?? null;
-  for (let at = node; at?.parentNode && at !== top && at.getAttribute?.("data-role") !== "shell"; at = at.parentNode) {
-    for (const sibling of at.parentNode.childNodes ?? []) {
-      if (sibling === at || sibling.nodeType !== 1 || sibling.getAttribute?.("inert") !== null) continue;
-      sibling.setAttribute("inert", "");
-      made.push(sibling);
+  /** The frame the dialog is in (where a redraw happens), or the page. */
+  let frame = null;
+  /** Marks what is outside the dialog now: also what a redraw of the page behind it put there since. */
+  const mark = () => {
+    for (let at = node; at?.parentNode && at !== top && at.getAttribute?.("data-role") !== "shell"; at = at.parentNode) {
+      frame = at.parentNode;
+      for (const sibling of at.parentNode.childNodes ?? []) {
+        if (sibling === at || sibling.nodeType !== 1 || sibling.getAttribute?.("inert") !== null) continue;
+        sibling.setAttribute("inert", "");
+        made.add(sibling);
+      }
     }
-  }
-  return () => {
-    for (const sibling of made) sibling.removeAttribute?.("inert");
+  };
+  mark();
+  // The page behind the dialog may be drawn again while it is open (the item page after a share or a stop, the Sharing page's
+  // lists): what comes in is made inert too.
+  const Observer = /** @type {any} */ (globalThis).MutationObserver;
+  const watch = typeof Observer === "function" && frame !== null ? new Observer(() => mark()) : null;
+  watch?.observe(frame, { childList: true, subtree: true });
+  return {
+    refresh: mark,
+    release: () => {
+      watch?.disconnect();
+      for (const sibling of made) sibling.removeAttribute?.("inert");
+      made.clear();
+    },
   };
 }
 
@@ -107,7 +124,7 @@ export function openDialog({ t, host, title, opener = null, fallback, role = "sh
   const finish = () => {
     if (!open) return;
     open = false;
-    release();
+    inert.release();
     root.remove();
     for (const fn of closing) fn();
     // The opener may have been drawn again meanwhile (the page follows the shares): then the fallback takes the focus.
@@ -136,7 +153,7 @@ export function openDialog({ t, host, title, opener = null, fallback, role = "sh
     }
   });
   host.appendChild(root);
-  const release = inertAround(root);
+  const inert = inertAround(root);
   return {
     root,
     body,
@@ -147,7 +164,10 @@ export function openDialog({ t, host, title, opener = null, fallback, role = "sh
     /** @param {() => void} fn */
     onClose: (fn) => void closing.add(fn),
     /** @param {...Node | null} nodes */
-    show: (...nodes) => mount(body, ...nodes.filter((n) => n !== null)),
+    show: (...nodes) => {
+      mount(body, ...nodes.filter((n) => n !== null));
+      inert.refresh();
+    },
   };
 }
 

@@ -259,3 +259,23 @@ test("the_core_s_refusals_and_keys_that_are_not_open_have_their_own_texts", () =
     assert.ok(!text.includes("kept"));
   }
 });
+
+test("what_the_page_draws_again_behind_an_open_dialog_is_inert_too", async () => {
+  await withDom(async () => {
+    const page = globalThis.document.createElement("div");
+    const host = globalThis.document.createElement("div");
+    page.appendChild(host);
+    const made = shareDialog({
+      t, host, name: "Netflix", own: () => OWN, online: () => true,
+      lookup: async () => ({}), confirm: async () => {}, share: async () => {},
+    });
+    // The page behind is drawn again (a card comes in) while the dialog is open, and the dialog moves to its next step.
+    const card = globalThis.document.createElement("section");
+    card.removeAttribute = (name) => card.attributes.delete(name);
+    page.appendChild(card);
+    made.show(globalThis.document.createElement("p"));
+    assert.equal(card.getAttribute("inert"), "", "the new card cannot be used either");
+    made.close();
+    assert.equal(card.getAttribute("inert"), null, "and is given back when the dialog closes");
+  });
+});
