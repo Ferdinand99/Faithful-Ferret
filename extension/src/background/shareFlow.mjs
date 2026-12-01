@@ -12,8 +12,8 @@
 //   share_stop_preview  what a stop would do, also whose share ends too
 //   share_stop          "Stop sharing", once
 //   share_resume        "Continue sharing" a paused share
-//   sharing_overview    the Sharing page's contacts (with a reference each), the choices that wait for the sharing keys, and
-//                       the shares a re-key ended
+//   sharing_overview    the Sharing page's contacts (with a reference each), the choices that wait for the sharing keys, the
+//                       shares a re-key ended, and whether the server showed an older contact book (refused)
 //   sharing_remove      "Remove" on a contact: also the way back when a person restored a backup and the server shows keys
 //                       older than the book's (after a removal a new comparison of all 30 digits takes them)
 //   sharing_dismiss     "Dismiss" on the note of a share a re-key ended
@@ -581,7 +581,9 @@ export function createShareFlow({
 
   /**
    * The Sharing page's contacts with a reference each (the same one the share dialog gives the same person), the choices the
-   * engine holds until the sharing keys open, and the shares a re-key ended. It reads what this device holds: no request.
+   * engine holds until the sharing keys open, the shares a re-key ended, and whether the feed's last round refused an older
+   * contact book from the server (`contacts_older`: an attack warning; the newer book stays in use). It reads what this device
+   * holds: no request.
    * @param {any} args
    */
   function sharingOverview(args) {
@@ -608,6 +610,7 @@ export function createShareFlow({
           .slice(0, MAX_NOTED)
           .map((e) => ({ ended_ref: issue(session, { kind: "ended", shareId: e.shareId }, e.shareId), item_name: cut(names.get(e.itemId) ?? "", NAME_MAX), email: e.email })),
         unlock: epoch % 1_000_000,
+        book_older: env.health()?.bookCode === "contacts_older",
       };
     });
   }

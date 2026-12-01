@@ -76,6 +76,7 @@
   "sharing.error.throttled": "Too many look-ups. Wait a moment and try again.",
   "sharing.error.unknown": "Something went wrong. Nothing more was changed.",
   "sharing.error.vault_locked": "The vault is locked. Unlock it and try again.",
+  "sharing.health.contacts_older": "The server shows an older contact book than this device has seen. It was refused, and the newer one stays in use.",
   "sharing.health.dismiss": "Dismiss",
   "sharing.health.ended": "The share of “{name}” with {email} ended: their key has changed. Compare the codes again to share it again.",
   "sharing.health.ended_dismiss_label": "Dismiss the note about “{name}” and {email}",

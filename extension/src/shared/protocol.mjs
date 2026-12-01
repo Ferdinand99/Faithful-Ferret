@@ -1061,8 +1061,11 @@ export const UI_TYPES = defineTypes({
         ended: array(object({ ended_ref: sharingRef, item_name: sharedName, email }), { max: 100 }),
         // Which unlock this was read in: a page that drew from another one draws again (its references are void).
         unlock: count,
+        // The server showed an older contact book than this device has seen: it was refused (an attack warning), and the newer
+        // one stays in use.
+        book_older: boolean(),
       },
-      { optional: ["reason", "contacts", "held", "ended", "unlock"] },
+      { optional: ["reason", "contacts", "held", "ended", "unlock", "book_older"] },
     ),
   },
   // "Remove" on a contact: the book without the person, uploaded (no share ends by it; her shares wait for a new

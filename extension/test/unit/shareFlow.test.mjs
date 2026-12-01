@@ -616,6 +616,21 @@ test("the_overview_lists_contacts_with_references_held_choices_and_ended_shares"
   assert.equal(dialog.contacts.find((/** @type {any} */ c) => c.email === "per@example.test").contact_id, reply.contacts[1].contact_id);
 });
 
+test("the_overview_says_when_the_server_showed_an_older_contact_book", async () => {
+  const w = await shareWorld();
+  assert.equal((await w.call("sharing_overview", {})).book_older, false);
+  // The feed's last round refused the book the server showed: older than the one this device has seen (an attack warning).
+  /** @type {any} */ (w.state).bookCode = "contacts_older";
+  const reply = await w.call("sharing_overview", { automatic: true });
+  assert.equal(reply.book_older, true);
+  // The reply passes its schema.
+  const { load } = await (await import("./sessionHelpers.mjs")).pkg();
+  const { encode, decode, UI_TYPES } = await load("shared/protocol.mjs");
+  assert.deepEqual(decode(encode("sharing_overview", reply, { id: "a".repeat(16), reply: true }), UI_TYPES, { reply: true }).body, reply);
+  /** @type {any} */ (w.state).bookCode = "decrypt";
+  assert.equal((await w.call("sharing_overview", {})).book_older, false, "only an older book is that warning");
+});
+
 test("removing_a_contact_lets_a_new_comparison_take_older_keys", async () => {
   const w = await shareWorld();
   // Kari was confirmed at her second generation; she restored her account from a backup, so the server shows her first keys.

@@ -178,6 +178,18 @@ test("the_item_view_says_a_recipient_is_no_longer_a_contact_and_a_received_item_
   ]);
 });
 
+test("the_sharing_page_warns_when_the_server_showed_an_older_contact_book", async () => {
+  const u = await uiWorld();
+  const p = await u.sharingPage();
+  assert.equal(p.all("sharing-note").filter((n) => n.getAttribute("data-note") === "contacts_older").length, 0);
+  /** @type {any} */ (u.w.state).bookCode = "contacts_older";
+  const again = await u.sharingPage();
+  const note = again.all("sharing-note").find((n) => n.getAttribute("data-note") === "contacts_older");
+  assert.ok(note, "the attack warning is on the page");
+  assert.equal(note.textContent, u.texts.t("sharing.health.contacts_older"));
+  assert.equal(note.getAttribute("role"), "alert");
+});
+
 test("removing_a_contact_asks_first_and_is_the_way_back_after_a_restore", async () => {
   const u = await uiWorld();
   // Kari was confirmed at her second keys; she restored her account from a backup, so the server shows her first keys.

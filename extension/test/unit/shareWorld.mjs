@@ -214,7 +214,7 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
     keys: () => ({ ...state.keys }),
     online: () => state.online,
     active: () => [],
-    health: () => ({ offline: !state.online, waiting: state.waiting, refused: [] }),
+    health: () => ({ offline: !state.online, waiting: state.waiting, refused: [], bookCode: /** @type {any} */ (state).bookCode ?? null }),
     received: () => received,
     own: () => own,
     refresh: async () => void (state.refreshes += 1),

@@ -335,9 +335,13 @@ export function createSharingSection(flow, texts, options = {}) {
     ]));
   }
 
-  /** @param {Array<{ ended_ref: string, item_name: string, email: string }>} ended */
-  function drawNotes(ended) {
-    mount(notes, ...ended.map((e) => {
+  /** @param {Array<{ ended_ref: string, item_name: string, email: string }>} ended @param {boolean} [bookOlder] the server showed an older contact book (refused) */
+  function drawNotes(ended, bookOlder = false) {
+    // The server showed an older contact book than this device has seen: refused, and said (an attack warning).
+    const book = bookOlder
+      ? [el("p", { class: "ff-sharing-note ff-sharing-warn", role: "alert", "data-role": "sharing-note", "data-note": "contacts_older" }, t("sharing.health.contacts_older"))]
+      : [];
+    mount(notes, ...book, ...ended.map((e) => {
       const name = e.item_name === "" ? t("sharing.out.unnamed_item") : e.item_name;
       const dismiss = el("button", { type: "button", class: "ff-button ff-small", "aria-label": t("sharing.health.ended_dismiss_label", { name, email: e.email }), "data-role": "ended-dismiss" }, t("sharing.health.dismiss"));
       dismiss.addEventListener("click", async () => {
@@ -475,7 +479,7 @@ export function createSharingSection(flow, texts, options = {}) {
       if (add.childNodes.length === 0) drawAdd();
     }
     if (overview !== null && overview.ok) {
-      drawNotes(overview.ended ?? []);
+      drawNotes(overview.ended ?? [], overview.book_older === true);
       drawHeld(overview.held ?? []);
     }
     if (out !== null) drawOutgoing(out);
@@ -484,7 +488,7 @@ export function createSharingSection(flow, texts, options = {}) {
     if (count !== null) summary.textContent = t("settings.sharing.summary", { count });
     if (overview !== null && overview.ok) {
       drawnUnlock = typeof overview.unlock === "number" ? overview.unlock : null;
-      drawnFrom.set("notes", JSON.stringify(overview.ended ?? []));
+      drawnFrom.set("notes", JSON.stringify([overview.ended ?? [], overview.book_older === true]));
       drawnFrom.set("held", JSON.stringify(overview.held ?? []));
       drawnFrom.set("contacts", JSON.stringify((overview.contacts ?? []).map((/** @type {any} */ c) => ({ email: c.email, code: c.sharing_code, state: c.state, contactId: c.contact_id }))));
     }
@@ -517,7 +521,7 @@ export function createSharingSection(flow, texts, options = {}) {
       reopened();
       return;
     }
-    if (changedPart("notes", overview.ended ?? [])) drawNotes(overview.ended ?? []);
+    if (changedPart("notes", [overview.ended ?? [], overview.book_older === true])) drawNotes(overview.ended ?? [], overview.book_older === true);
     if (changedPart("held", overview.held ?? [])) drawHeld(overview.held ?? []);
     const list = (overview.contacts ?? []).map((/** @type {any} */ c) => ({ email: c.email, code: c.sharing_code, state: c.state, contactId: c.contact_id }));
     if (!comparing && changedPart("contacts", list)) drawContacts(list);

@@ -76,6 +76,7 @@
   "sharing.error.throttled": "For mange oppslag. Vent litt og prøv igjen.",
   "sharing.error.unknown": "Noe gikk galt. Ingenting mer ble endret.",
   "sharing.error.vault_locked": "Hvelvet er låst. Lås det opp og prøv igjen.",
+  "sharing.health.contacts_older": "Serveren viser en eldre kontaktbok enn denne enheten har sett. Den ble avvist, og den nyere brukes fortsatt.",
   "sharing.health.dismiss": "Skjul",
   "sharing.health.ended": "Delingen av «{name}» med {email} er avsluttet: nøkkelen deres er endret. Sammenlign kodene på nytt for å dele den igjen.",
   "sharing.health.ended_dismiss_label": "Skjul merknaden om «{name}» og {email}",
