@@ -618,8 +618,11 @@ m3_phase() {
 # one table says what each did. The exit code is 1 when any of them failed.
 parallel_gate() { # step
   local step="$1" engine index=0 logs subnets=() subnet title start now pid engines=() pids=() subnets_used=() rcs=() ends=() failed_total=0 running=1
-  local oks fails verdict elapsed
+  local oks fails verdict elapsed child_extension
   logs="${FERRET_E2E_PARALLEL_LOGS:-test-results/out/parallel}"
+  # Step l2: the extension's part runs once, after every browser has ended (below), not once per browser.
+  child_extension="${FERRET_L2_EXTENSION:-1}"
+  [ "$step" != l2 ] || child_extension=0
   # shellcheck disable=SC2206
   subnets=(${FERRET_E2E_PARALLEL_SUBNETS:-172.30.241 172.30.242 172.30.243})
   # shellcheck disable=SC2206
@@ -645,9 +648,7 @@ parallel_gate() { # step
         unset DEV_RUN DEV_TITLE
       fi
       # shellcheck disable=SC2086
-      # Step l2: the extension's part runs once, after every browser has ended (below), not once per browser.
-      [ "$step" != l2 ] || export FERRET_L2_EXTENSION=0
-      exec ${FERRET_E2E_PARALLEL_WRAP:-} bash "$0" "$step" > "$logs/$engine.log" 2>&1
+      FERRET_L2_EXTENSION="$child_extension" exec ${FERRET_E2E_PARALLEL_WRAP:-} bash "$0" "$step" > "$logs/$engine.log" 2>&1
     ) &
     pids+=($!)
     rcs+=("")
