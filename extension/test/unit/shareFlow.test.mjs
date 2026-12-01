@@ -716,6 +716,31 @@ test("the_item_marks_warn_of_a_changed_or_refused_key_both_ways", async () => {
   assert.deepEqual(decode(encode("item", reply, { id: "a".repeat(16), reply: true }), UI_TYPES, { reply: true }).body, reply);
 });
 
+test("the_item_marks_name_a_recipient_no_longer_a_contact_and_a_received_item_s_last_good_copy", async () => {
+  const w = await shareWorld();
+  await sharedWithTwo(w);
+  w.state.outgoing = await (await import("./sessionHelpers.mjs")).pkg().then(({ load }) => load("shared/flows/share.mjs")).then((m) => m.outgoingShares(w.env));
+  // Per is removed from the book: the next stop or new share of the item ends his share, so the item says so.
+  w.core.book.delete(PER);
+  assert.deepEqual(await w.flow.marks(ITEM), { shareable: true, shared_out: 2, key_warnings: [{ email: "per@example.test", why: "unverified" }] });
+  // The other way: the feed shows the last good copy of an item Ada shares, because what the server shows now did not check
+  // out; her key changed as well.
+  w.core.book.set(ADA, { email: "ada@example.test", keys: keysOf(ADA, 1), here: true });
+  w.received[0].shared = { by: "ada@example.test", verified: true, refused: "key_changed" };
+  assert.deepEqual(await w.flow.marks(RECEIVED), {
+    shareable: false, key_warnings: [{ email: "ada@example.test", why: "changed" }, { email: "ada@example.test", why: "kept" }],
+  });
+  w.received[0].shared = { by: "ada@example.test", verified: true, refused: "refused" };
+  assert.deepEqual(await w.flow.marks(RECEIVED), { shareable: false, key_warnings: [{ email: "ada@example.test", why: "kept" }] });
+  // Both pass the item reply's schema.
+  const { load } = await (await import("./sessionHelpers.mjs")).pkg();
+  const { encode, decode, UI_TYPES } = await load("shared/protocol.mjs");
+  for (const id of [ITEM, RECEIVED]) {
+    const reply = { ok: true, name: "Netflix", type: "login", favorite: false, urls: [], copyable: ["password"], ...(await w.flow.marks(id)) };
+    assert.deepEqual(decode(encode("item", reply, { id: "a".repeat(16), reply: true }), UI_TYPES, { reply: true }).body, reply);
+  }
+});
+
 test("the_overview_names_the_unlock_it_was_read_in", async () => {
   const w = await shareWorld();
   const first = await w.call("sharing_overview", {});

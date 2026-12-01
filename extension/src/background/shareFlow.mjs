@@ -36,7 +36,7 @@
 // changed, or who is not confirmed, ends too, and is named), and it is refused with `sync_pending` while the item has a
 // change waiting, a refused change or a conflict on this device. Every one of them is online only.
 import { ApiError } from "../shared/api.mjs";
-import { confirmContact, contactsOf, LOOKUP_PATH, publicOf, removeContact } from "../shared/flows/contacts.mjs";
+import { confirmContact, contactsOf, keyWarnings, LOOKUP_PATH, publicOf, removeContact } from "../shared/flows/contacts.mjs";
 import { outgoingShares, resumeShare, shareItem, stopSharing } from "../shared/flows/share.mjs";
 import { INBOX_PATH } from "../shared/sync/shared.mjs";
 import { CONTACT_STATES, EDIT_REASONS } from "../shared/protocol.mjs";
@@ -136,6 +136,7 @@ export class ShareFlowError extends Error {
  *   dismissEnded?: (shareId: string) => boolean,
  * }} SharingEnv `held`: the items whose "Keep mine" or restore the engine holds until the sharing keys open; `ended` and
  *   `dismissEnded`: the shares a re-key of the sharer's side ended, named until dismissed
+ * @typedef {import("../shared/flows/contacts.mjs").KeyWarning} KeyWarning
  * @typedef {{ kind: "candidate", pending: any, accountId: string }
  *   | { kind: "sender", sharerId: string, email: string, keys: Record<string, any> }
  *   | { kind: "contact", accountId: string, email: string }
@@ -844,56 +845,51 @@ export function createShareFlow({
   }
 
   /**
-   * The people of `people` whose key changed (a look-up of this unlock, the feed's waiting shares, or another generation than the
-   * book's) or whose keys this device refuses, as the item view names them. Judged from the book, without the core.
-   * @param {SharingEnv} env @param {Array<{ accountId: string, email: string, keys?: Record<string, any> | null }>} people
-   * @returns {Promise<Array<{ email: string, why: "changed" | "refused" }>>}
+   * The key warnings of an item, both ways, as the web vault's item view judges them (`keyWarnings` of flows/contacts.mjs, from
+   * the book and without the core): an own item's people whose key changed (a look-up of this unlock, the feed's waiting shares,
+   * or another generation than the book's), whose keys this device refuses, or who are no longer contacts (the next stop or new
+   * share of the item ends their share); or the person who shares an item with the user, and whether the item shows its last
+   * good copy because what the server shows now did not check out.
+   * @param {SharingEnv} env
+   * @param {{ received?: { sharerId: string, email: string, refused?: string } | null, recipients?: Array<{ accountId: string, email: string, keys?: Record<string, any> | null }> }} of
+   * @returns {Promise<KeyWarning[]>}
    */
-  async function warningsOf(env, people) {
-    if (people.length === 0) return [];
+  async function warningsOf(env, { received = null, recipients = [] }) {
+    if (received === null && recipients.length === 0) return [];
+    if (received !== null && !emailOk(received.email)) return [];
     const book = await bookOf(env);
-    const sharers = keyChangedSharers(env);
-    /** @type {Array<{ email: string, why: "changed" | "refused" }>} */
-    const out = [];
-    for (const p of people) {
-      if (!emailOk(p.email) || out.some((o) => o.email === p.email)) continue;
-      const contact = book.find((c) => c.accountId === p.accountId);
-      /** @type {"changed" | "refused" | null} */
-      let why = null;
-      if (contact?.refused === true) why = "refused";
-      else if (changed.has(p.accountId) || sharers.has(p.accountId)) why = "changed";
-      else if (contact !== undefined && p.keys && p.keys.key_generation !== contact.keyGeneration) why = "changed";
-      if (why !== null) out.push({ email: p.email, why });
-    }
-    return out.slice(0, MAX_RECIPIENTS);
+    const changedNow = new Set([...changed, ...keyChangedSharers(env)]);
+    return keyWarnings(book, { received, recipients: recipients.filter((p) => emailOk(p.email)), changed: changedNow }).slice(0, MAX_RECIPIENTS);
   }
 
   /**
-   * The marks of the popup's item view: whether it may offer "Share", how many people the user shares it with now, and whose
-   * key changed, both ways (the people an own item is shared with, or the person who shares an item with the user). Nothing
-   * while sharing does not run.
+   * The marks of the popup's item view: whether it may offer "Share", how many people the user shares it with now, and the key
+   * warnings, both ways (`warningsOf`). Nothing while sharing does not run.
    * @param {string} itemId
-   * @returns {Promise<{ shareable?: boolean, shared_out?: number, key_warnings?: Array<{ email: string, why: "changed" | "refused" }> }>}
+   * @returns {Promise<{ shareable?: boolean, shared_out?: number, key_warnings?: KeyWarning[] }>}
    */
   async function marks(itemId) {
     const env = sharing();
     if (env === null || typeof itemId !== "string") return {};
-    /** @param {Array<{ email: string, why: "changed" | "refused" }>} warn */
+    /** @param {KeyWarning[]} warn */
     const warned = (warn) => (warn.length > 0 ? { key_warnings: warn } : {});
     if (receivedHas(env, itemId)) {
       const shared = env.received().find((s) => s?.id === itemId || s?.itemId === itemId);
-      const by = typeof shared?.sharerId === "string" ? [{ accountId: shared.sharerId, email: String(shared.shared?.by ?? "") }] : [];
-      return { shareable: false, ...warned(await warningsOf(env, by).catch(() => [])) };
+      const refused = shared?.shared?.refused;
+      const received = typeof shared?.sharerId === "string"
+        ? { sharerId: shared.sharerId, email: String(shared.shared?.by ?? ""), ...(typeof refused === "string" ? { refused } : {}) }
+        : null;
+      return { shareable: false, ...warned(received === null ? [] : await warningsOf(env, { received }).catch(() => [])) };
     }
     const summary = ownOf(env, itemId);
     if (summary === undefined) return { shareable: false };
     const list = env.outgoing();
     const mine = list === null ? null : list.filter((s) => s.itemId === itemId);
-    const people = (mine ?? []).map((s) => ({ accountId: s.recipient.accountId, email: s.recipient.email, keys: s.recipient.keys ?? null }));
+    const recipients = (mine ?? []).map((s) => ({ accountId: s.recipient.accountId, email: s.recipient.email, keys: s.recipient.keys ?? null }));
     return {
       shareable: gate(summary) && env.keys().code !== null,
       ...(mine !== null ? { shared_out: Math.min(mine.length, MAX_RECIPIENTS) } : {}),
-      ...warned(await warningsOf(env, people).catch(() => [])),
+      ...warned(await warningsOf(env, { recipients }).catch(() => [])),
     };
   }
 

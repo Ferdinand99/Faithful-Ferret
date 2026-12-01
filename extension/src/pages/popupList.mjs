@@ -750,15 +750,17 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
 
   /**
    * A key that changed, on the item, both ways (`key_warnings`): on an own item, each person it is shared with whose key
-   * changed or is refused (the next stop or share of the item ends their share); on an item shared with the user, the person
-   * who shares it (compare the codes again on the Sharing page).
+   * changed or is refused, or who is no longer a contact (the next stop or share of the item ends their share); on an item
+   * shared with the user, the person who shares it (compare the codes again on the Sharing page), and whether the item shows
+   * its last good copy because what the server shows now did not check out.
    * @param {any} view
    */
   function keyWarnings(view) {
     const own = typeof view?.shared_by !== "string";
+    const whys = own ? ["changed", "refused", "unverified"] : ["changed", "refused", "kept"];
     const list = Array.isArray(view?.key_warnings) ? view.key_warnings.slice(0, 10) : [];
     return list
-      .filter((/** @type {any} */ w) => typeof w?.email === "string" && (w.why === "changed" || w.why === "refused"))
+      .filter((/** @type {any} */ w) => typeof w?.email === "string" && whys.includes(w.why))
       .map((/** @type {any} */ w) => el("p", { class: "ff-sharing-warn", "data-role": "item-key-warning", "data-why": w.why },
         t(`sharing.item.key_${w.why}_${own ? "out" : "in"}`, { email: w.email })));
   }

@@ -93,6 +93,9 @@ import { frameChainShown, injectFill } from "./inject.mjs";
  * @typedef {{ shareable?: boolean, shared_out?: number, key_warnings?: Array<{ email: string, why: string }> }} ShareMarks
  */
 
+/** The reasons of a key warning the item reply carries (protocol.mjs `item`). */
+const KEY_WARNING_WHY = Object.freeze(["changed", "refused", "unverified", "kept"]);
+
 /** What a reference was made for. */
 export const PURPOSES = Object.freeze(["fill", "copy"]);
 
@@ -582,7 +585,7 @@ export function createFillHost({
       got = null;
     }
     const warnings = Array.isArray(got?.key_warnings)
-      ? got.key_warnings.filter((w) => typeof w?.email === "string" && (w.why === "changed" || w.why === "refused")).slice(0, 10).map((w) => ({ email: w.email, why: w.why }))
+      ? got.key_warnings.filter((w) => typeof w?.email === "string" && KEY_WARNING_WHY.includes(w.why)).slice(0, 10).map((w) => ({ email: w.email, why: w.why }))
       : [];
     return {
       ...(typeof got?.shareable === "boolean" ? { shareable: got.shareable } : {}),

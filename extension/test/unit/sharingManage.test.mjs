@@ -156,6 +156,28 @@ test("a_key_change_warning_shows_on_the_page_the_dialog_and_the_item", async () 
   assert.deepEqual(received.all("item-key-warning").map((n) => n.textContent), [u.texts.t("sharing.item.key_changed_in", { email: "ada@example.test" })]);
 });
 
+test("the_item_view_says_a_recipient_is_no_longer_a_contact_and_a_received_item_shows_its_last_good_copy", async () => {
+  const u = await uiWorld();
+  const own = await u.popup(async () => ({
+    ok: true, name: "Netflix", type: "login", favorite: false, urls: [], copyable: ["password"], editable: true, shared_out: 1,
+    key_warnings: [{ email: "per@example.test", why: "unverified" }, { email: "kari@example.test", why: "kept" }],
+  }));
+  await click(own.el("menu-view"));
+  // A "kept" warning belongs to a received item only: an own item never shows it.
+  assert.deepEqual(own.all("item-key-warning").map((n) => [n.getAttribute("data-why"), n.textContent]), [
+    ["unverified", u.texts.t("sharing.item.key_unverified_out", { email: "per@example.test" })],
+  ]);
+  const received = await u.popup(async () => ({
+    ok: true, name: "From Ada", type: "login", favorite: false, urls: [], copyable: ["password"], shared_by: "ada@example.test",
+    key_warnings: [{ email: "ada@example.test", why: "changed" }, { email: "ada@example.test", why: "kept" }, { email: "ada@example.test", why: "unverified" }],
+  }));
+  await click(received.el("menu-view"));
+  assert.deepEqual(received.all("item-key-warning").map((n) => [n.getAttribute("data-why"), n.textContent]), [
+    ["changed", u.texts.t("sharing.item.key_changed_in", { email: "ada@example.test" })],
+    ["kept", u.texts.t("sharing.item.key_kept_in", { email: "ada@example.test" })],
+  ]);
+});
+
 test("removing_a_contact_asks_first_and_is_the_way_back_after_a_restore", async () => {
   const u = await uiWorld();
   // Kari was confirmed at her second keys; she restored her account from a backup, so the server shows her first keys.

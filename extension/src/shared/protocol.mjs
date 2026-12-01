@@ -761,8 +761,10 @@ export const UI_TYPES = defineTypes({
         shareable: boolean(),
         shared_out: integer({ min: 0, max: 10 }),
         // A key that changed, both ways (spec Fase 1 § 8.9 "on the item"): on an own item, the people it is shared with whose key
-        // changed or whose keys this device refuses; on an item shared with the user, the person who shares it.
-        key_warnings: array(object({ email, why: string({ max: 8, oneOf: ["changed", "refused"] }) }), { max: 10 }),
+        // changed, whose keys this device refuses, or who are no longer contacts (`unverified`); on an item shared with the
+        // user, the person who shares it, and `kept` when the item shows its last good copy (what the server shows now did not
+        // check out).
+        key_warnings: array(object({ email, why: string({ max: 10, oneOf: ["changed", "refused", "unverified", "kept"] }) }), { max: 10 }),
       },
       { optional: ["reason", "name", "username", "type", "favorite", "urls", "copyable", "editable", "edit_reason", "shared_by", "shareable", "shared_out", "key_warnings"] },
     ),
