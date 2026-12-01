@@ -1418,6 +1418,26 @@ fn strings_of(value: &Value, out: &mut Vec<String>) {
     }
 }
 
+/// Every array of a JSON document whose items are all integers 0 to 255, as
+/// bytes, at any depth: how serde writes a `[u8; N]` or a `Vec<u8>` by
+/// default.
+fn byte_arrays_of(value: &Value, out: &mut Vec<Vec<u8>>) {
+    match value {
+        Value::Array(items) => {
+            let bytes: Option<Vec<u8>> = items
+                .iter()
+                .map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
+                .collect();
+            match bytes {
+                Some(bytes) if !bytes.is_empty() => out.push(bytes),
+                _ => items.iter().for_each(|v| byte_arrays_of(v, out)),
+            }
+        }
+        Value::Object(map) => map.values().for_each(|v| byte_arrays_of(v, out)),
+        _ => {}
+    }
+}
+
 /// What a string decodes to as hex, base64url or standard base64 (with or
 /// without padding), for each of those it parses as.
 fn decodings(text: &str) -> Vec<Vec<u8>> {
@@ -1444,8 +1464,9 @@ fn contains(hay: &[u8], needle: &[u8]) -> bool {
     !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
 }
 
-/// Whether `body` holds `bytes`: in the text in any of its [`forms`], or
-/// inside the decoding of any string of the JSON answer, at any byte offset
+/// Whether `body` holds `bytes`: in the text in any of its [`forms`], inside
+/// any array of numbers 0 to 255 of the JSON answer, or inside the decoding of
+/// any string of it, at any byte offset
 /// (a key embedded in a larger value, after a 32-byte `enc` for example,
 /// has no base64 form of its own).
 fn holds(body: &[u8], bytes: &[u8]) -> bool {
@@ -1457,9 +1478,12 @@ fn holds(body: &[u8], bytes: &[u8]) -> bool {
     };
     let mut texts = Vec::new();
     strings_of(&json, &mut texts);
+    let mut arrays = Vec::new();
+    byte_arrays_of(&json, &mut arrays);
     texts
         .iter()
         .flat_map(|text| decodings(text))
+        .chain(arrays)
         .any(|decoded| contains(&decoded, bytes))
 }
 
@@ -1950,6 +1974,22 @@ async fn the_only_key_material_on_the_wire_is_ik_seals_and_public_keys() {
                     "the control: a canary at offset {offset} inside a value is found"
                 );
             }
+        }
+        // As serde writes bytes by default, an array of numbers: alone, inside a
+        // larger array, at the top level and nested.
+        let numbers = |v: &[u8]| Value::Array(v.iter().map(|b| json!(b)).collect());
+        let mut inside = vec![7u8, 8];
+        inside.extend_from_slice(key);
+        inside.push(9);
+        for body in [
+            numbers(key),
+            json!({ "vk": numbers(key) }),
+            json!({ "keys": [{ "wrap": numbers(&inside) }] }),
+        ] {
+            assert!(
+                holds(body.to_string().as_bytes(), key),
+                "the control: a canary as an array of numbers is found: {body}"
+            );
         }
         // And nothing is found where it is not.
         let body = json!({ "x": b64url::encode(&[0x33u8; 80]) }).to_string();
