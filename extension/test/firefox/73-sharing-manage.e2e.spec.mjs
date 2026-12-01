@@ -608,6 +608,7 @@ test("a_swapped_key_shows_another_code_in_the_extension_too", async () => {
       assert.equal(before.code, codeD);
       // The server shows keys it made for D, at a higher generation (as after a rotation): the comparison shows a code D
       // does not have.
+      const lied = await lieCounts();
       await evil("swap_user_keys", { email: d.email, bump: 1 });
       try {
         await addContact(w, d.email);
@@ -621,6 +622,7 @@ test("a_swapped_key_shows_another_code_in_the_extension_too", async () => {
         await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === say("sharing.compare.not_confirmed"), 20_000, "the answer");
         const after = await w.session.waitFor(() => contactRow(w, d.email), 30_000, "D in C's contacts");
         assert.equal(after.code, codeD, `${channel}: the confirmed code stays`);
+        await assertLied(lied, "swap_user_keys", channel);
       } finally {
         await evil("honest");
       }
@@ -807,6 +809,33 @@ async function evil(mode, params = {}) {
   assert.equal(response.ok, true, `the lying server answered ${response.status} for ${mode}: ${await response.text()}`);
 }
 
+/** How many answers each mode of the lying server reshaped, and could not tell its lie in. */
+async function lieCounts() {
+  const response = await fetch(`${process.env.FERRET_E2E_EVIL_URL ?? ""}/recorded`);
+  const body = await response.json();
+  return { reshaped: /** @type {Record<string, number>} */ (body.reshaped ?? {}), unserved: /** @type {Record<string, number>} */ (body.unserved ?? {}) };
+}
+
+/**
+ * The lie `mode` was told since `before`: at least one answer reshaped, none left untold. Without it a test whose lie never
+ * reached the extension would pass on the honest state alone.
+ * @param {Awaited<ReturnType<typeof lieCounts>>} before @param {string} mode @param {string} channel
+ */
+async function assertLied(before, mode, channel) {
+  const after = await lieCounts();
+  assert.ok((after.reshaped[mode] ?? 0) > (before.reshaped[mode] ?? 0), `${channel}: the lying server told its ${mode} lie`);
+  assert.equal(after.unserved[mode] ?? 0, before.unserved[mode] ?? 0, `${channel}: ${mode} never failed to tell its lie`);
+}
+
+/** Marks the Remove button of `email`'s row on the Sharing page and clicks it. @param {any} w @param {string} email */
+async function removeContactOf(w, email) {
+  await w.session.content((/** @type {string} */ wanted) => {
+    const li = [...document.querySelectorAll('[data-role="sharing-contact"]')].find((n) => n.textContent?.includes(wanted));
+    li?.querySelector('[data-role="contact-remove"]')?.setAttribute("data-e2e-remove", "1");
+  }, email);
+  await w.page.click('[data-e2e-remove="1"]');
+}
+
 test("remove_and_compare_again_after_older_keys", async () => {
   for (const channel of channels()) {
     const d = await fourthAccount(channel);
@@ -834,6 +863,7 @@ test("remove_and_compare_again_after_older_keys", async () => {
         await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === `${d.email} is confirmed.`, 30_000, "the confirmation of the new keys");
         // The server now shows D's first keys (as after a restore of D's account that only C sees): the lying server serves
         // the oldest keys of D it saw. Refused, never offered for a comparison, with the way out.
+        const lied = await lieCounts();
         await evil("older_user_keys", { email: d.email });
         try {
           await addContact(w, d.email);
@@ -841,12 +871,9 @@ test("remove_and_compare_again_after_older_keys", async () => {
           await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-error"]')) === refused, SLOW, "the refusal of older keys");
           assert.equal(await w.page.visible('[data-role="compare-step"]'), false, `${channel}: older keys are never offered for a comparison`);
           await shots(w, channel, "older-keys-refused");
+          await assertLied(lied, "older_user_keys", channel);
           // "Remove": asked first, with the restore explained; then the comparison of all 30 digits takes the first keys.
-          await w.session.content((/** @type {string} */ email) => {
-            const li = [...document.querySelectorAll('[data-role="sharing-contact"]')].find((n) => n.textContent?.includes(email));
-            li?.querySelector('[data-role="contact-remove"]')?.setAttribute("data-e2e-remove", "1");
-          }, d.email);
-          await w.page.click('[data-e2e-remove="1"]');
+          await removeContactOf(w, d.email);
           await w.page.waitVisible('[data-role="confirm-dialog"]', 20_000);
           assert.ok((await w.page.text('[data-role="confirm-dialog"]')).includes(say("sharing.contacts.remove_restored", { email: d.email })));
           await shots(w, channel, "remove-contact");
@@ -857,11 +884,8 @@ test("remove_and_compare_again_after_older_keys", async () => {
           assert.equal(await attr(w, '[data-role="compare-theirs"]', "data-code"), d.firstCode, `${channel}: the comparison shows the code of D's first keys`);
           await w.page.click('[data-role="compare-match"]');
           await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === `${d.email} is confirmed.`, 30_000, "the confirmation of the first keys");
-          const row = await w.session.waitFor(() => w.session.content((/** @type {string} */ email) => {
-            const li = [...document.querySelectorAll('[data-role="sharing-contact"]')].find((n) => n.textContent?.includes(email));
-            return li ? li.querySelector('[data-role="sharing-contact-code"]')?.getAttribute("data-code") : null;
-          }, d.email), 30_000, "the contact in the list");
-          assert.equal(row, d.firstCode);
+          const row = await w.session.waitFor(() => contactRow(w, d.email), 30_000, "the contact in the list");
+          assert.equal(row.code, d.firstCode);
         } finally {
           await evil("honest");
         }
@@ -894,13 +918,10 @@ test("a_rolled_back_contact_book_never_confirms_again_in_the_extension", async (
       await w.session.waitFor(() => contactRow(w, d.email), 30_000, "D in C's contacts");
       // From now on the server answers C's book with that revision. C removes D: the book C wrote is newer than the one the
       // server shows, so the extension refuses it, and D is not confirmed again by it.
+      const lied = await lieCounts();
       await evil("rollback_contacts", { rev: before });
       try {
-        await w.session.content((/** @type {string} */ email) => {
-          const li = [...document.querySelectorAll('[data-role="sharing-contact"]')].find((n) => n.textContent?.includes(email));
-          li?.querySelector('[data-role="contact-remove"]')?.setAttribute("data-e2e-remove", "1");
-        }, d.email);
-        await w.page.click('[data-e2e-remove="1"]');
+        await removeContactOf(w, d.email);
         await w.page.waitVisible('[data-role="confirm-dialog"]', 20_000);
         await w.page.click('[data-role="confirm-yes"]');
         await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === `${d.email} was removed from your contacts.`, 30_000, "the removal");
@@ -912,6 +933,8 @@ test("a_rolled_back_contact_book_never_confirms_again_in_the_extension", async (
           assert.equal(await contactRow(w, d.email), null, `${channel}: the older book does not confirm D again`);
           await again.close();
         }
+        // The extension was shown the older book (the refusal is not on its pages yet), so D's absence is the refusal's doing.
+        await assertLied(lied, "rollback_contacts", channel);
       } finally {
         await evil("honest");
       }
