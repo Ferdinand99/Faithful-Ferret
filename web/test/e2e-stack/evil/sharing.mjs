@@ -500,8 +500,6 @@ export function shapeSharing(active, memory, recorder, req, status, json, random
       }
       if (req.kind !== "s_inbox" || status !== 200 || !Array.isArray(json.shares)) return null;
       if (p.sid !== undefined && !whoMatches(req.who, p.sid)) return null;
-      // The book is at or below the revision asked for already: there is nothing older to show, and nothing to lie about.
-      if (p.rev !== undefined && json.rev <= p.rev) return null;
       const accountId = memory.accountOf(p.email);
       const seen = memory.keysOf(p.email);
       if (accountId === null || seen.length === 0) return null;

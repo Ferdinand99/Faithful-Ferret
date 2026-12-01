@@ -472,8 +472,10 @@ test("a_rolled_back_contact_book_unverifies_and_never_verifies", async ({ browse
 
   // A device of B with no floor of its own (a fresh browser) shown the book of the moment A was removed: A is not confirmed
   // there, and A's shares wait. A rollback can take a confirmation away; it never adds one.
-  // The fresh browser's session is not known before it signs in, so the lie is aimed at every reader: A's book has no older
-  // revision, and A's page gets the lying server's 502 meanwhile (counted as unserved, allowed here).
+  // The fresh browser's session is not known before it signs in, so the lie is aimed at every reader. B's main page (whose
+  // book is newer than that revision) is lied to as well, so the counter only shows that the lie was told to someone; that
+  // the fresh browser got it is shown by what it says below: A not confirmed there, where the honest book has A confirmed. A
+  // reader whose book is newer but has no older one of that revision would be unserved; `others` allows that.
   await liar("rollback_contacts", { rev: removedRev }, { others: true });
   const context = await freshContext(browser);
   try {
