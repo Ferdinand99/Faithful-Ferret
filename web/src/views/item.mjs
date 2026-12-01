@@ -41,6 +41,8 @@ import { codeTicker, realClock } from "./totpTicker.mjs";
  * @property {() => boolean} online
  * @property {() => string | null} own the user's own sharing code
  * @property {(itemId: string) => import("../flows/share.mjs").OutgoingShare[]} recipients the shares of the item
+ * @property {(itemId: string, entry: any) => Promise<import("../flows/contacts.mjs").KeyWarning[]>} [warnings] the key warnings of
+ *   the item, both ways: on an item shared with the user, its sharer; on an own item, the people it is shared with
  * @property {(email: string) => Promise<any>} lookup
  * @property {(pending: any) => Promise<unknown>} confirm
  * @property {(itemId: string, recipient: { accountId: string, keys: Record<string, any> }) => Promise<unknown>} share
@@ -405,9 +407,15 @@ export async function itemView({
     const entry = engine.list().find((/** @type {any} */ i) => i.id === id) ?? {};
     const received = isShared(entry);
     const marks = markBadges(t, entry);
+    // A key that changed or is refused, on the item both ways: the person who shares it, or the people it is shared with.
+    /** @type {import("../flows/contacts.mjs").KeyWarning[]} */
+    const warnings = typeof sharing?.warnings === "function" ? await sharing.warnings(id, entry).catch(() => []) : [];
     /** @type {Node[]} */
     const notices = [];
     if (received) notices.push(notice("shared", t("sharing.notice.shared_by", { email: String(entry.shared.by) })));
+    if (received) {
+      for (const w of warnings) notices.push(notice(`key-${w.why}`, t(`sharing.item.key_${w.why}_in`, { email: w.email }), sharingLink()));
+    }
     if (entry.damaged) notices.push(notice("damaged", t("vault.notice.damaged"), keepMineButton("damaged")));
     if (entry.quarantined) notices.push(notice("quarantined", t("vault.notice.quarantined"), keepMineButton("quarantined")));
     if (entry.readOnly && !received) notices.push(notice("read_only", t("vault.notice.read_only")));
@@ -583,7 +591,7 @@ export async function itemView({
       const share = shareButton(name);
       mount(actions, edit, ...(share === null ? [] : [share]), del, el("span", { class: "item-more" }, more, menu));
     }
-    const recipients = received ? null : recipientsCard(name);
+    const recipients = received ? null : recipientsCard(name, warnings);
     if (recipients !== null) cards.unshift(recipients);
 
     const header = el("header", { class: "item-head", "data-role": "item-head" },
@@ -663,10 +671,11 @@ export async function itemView({
   /**
    * The people an own item is shared with, each with "Stop sharing" (and "Paused" for a share a restore paused); null when
    * it is shared with nobody.
-   * @param {string} name
+   * Each one whose key changed, whose keys this device refuses, or who is no longer a contact is marked, with what it means.
+   * @param {string} name @param {import("../flows/contacts.mjs").KeyWarning[]} warnings
    * @returns {HTMLElement | null}
    */
-  function recipientsCard(name) {
+  function recipientsCard(name, warnings) {
     if (sharing === null) return null;
     const share = /** @type {ItemSharing} */ (sharing);
     const shares = share.recipients(id);
@@ -675,6 +684,7 @@ export async function itemView({
       el("h2", null, t("sharing.item.recipients")),
       el("ul", { class: "sharing-list" }, ...shares.map((one) => {
         const email = one.recipient.email;
+        const warned = warnings.find((w) => w.email === email && w.why !== "kept") ?? null;
         const stop = el("button", { type: "button", class: "btn btn-secondary btn-sm", "aria-label": t("sharing.out.stop_label", { name, email }), "data-role": "stop-share" }, t("sharing.out.stop"));
         stop.addEventListener("click", async () => {
           if (!touch()) return;
@@ -690,11 +700,19 @@ export async function itemView({
             changePassword: () => go(`/items/${id}/edit?gen=1`),
           });
         });
-        return el("li", { class: "field-row sharing-recipient", "data-role": "recipient" },
+        return el("li", { class: "field-row sharing-recipient", "data-role": "recipient", ...(warned === null ? {} : { "data-key": warned.why }) },
           el("span", { class: "value sharing-email" }, email),
-          one.paused ? el("span", { class: "mark mark-pending", "data-role": "recipient-paused" }, t("sharing.out.paused")) : el("span"),
-          el("span", { class: "actions" }, stop));
+          one.paused ? el("span", { class: "mark mark-pending", "data-role": "recipient-paused" }, t("sharing.out.paused"))
+            : warned !== null ? el("span", { class: "mark mark-blocked", "data-role": "recipient-key" }, t(`sharing.item.mark_${warned.why}`)) : el("span"),
+          el("span", { class: "actions" }, stop),
+          warned === null ? null
+            : el("p", { class: "sharing-warn", role: "note", "data-role": "recipient-key-warning", "data-why": warned.why }, t(`sharing.item.key_${warned.why}_out`, { email }), " ", sharingLink()));
       })));
+  }
+
+  /** The way to the Sharing page, where the codes are compared again. */
+  function sharingLink() {
+    return el("a", { href: "#/sharing", "data-role": "to-sharing" }, t("sharing.item.to_sharing"));
   }
 
   /** @param {string} kind @param {string} text @param {Node | null} [action] */

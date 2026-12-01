@@ -14,7 +14,7 @@ import sharedRoute from "../../src/routes/shared.route.mjs";
 import { itemView } from "../../src/views/item.mjs";
 import { listView } from "../../src/views/list.mjs";
 import { applyFilters, menuPathOf, parseListQuery } from "../../src/views/listModel.mjs";
-import { sharedSourceOf, withShared } from "../../src/views/sharedSource.mjs";
+import { itemSharing, sharedSourceOf, withShared } from "../../src/views/sharedSource.mjs";
 import { countItems, sidebarModel } from "../../src/views/sidebarModel.mjs";
 import { syncBanner } from "../../src/views/syncBanner.mjs";
 import { web } from "./helpers.mjs";
@@ -211,5 +211,83 @@ test("the_paused_banner_links_to_sharing", async () => {
     sync.out = [share("04".repeat(16), false)];
     sync.emitSharing();
     assert.equal(find(root, "sharing-paused"), null, "it goes once no share waits");
+  });
+});
+
+/** The view of an item with sharing that answers `warnings` (and lists `recipients` of the own item). */
+async function viewWith(engine, id, { warnings = async () => [], recipients = () => [] } = {}) {
+  return itemView({
+    engine, sync: { discard: async () => {}, discardMissing: async () => {} }, client: fakeClient(engine), id, t, locale: "en",
+    sharing: {
+      available: () => true, online: () => true, own: () => null, recipients, warnings,
+      lookup: async () => ({}), confirm: async () => {}, share: async () => {}, stop: async () => ({ ended: [] }),
+    },
+  });
+}
+
+test("a_shared_item_that_shows_its_last_good_copy_says_so_in_the_list_and_on_its_page", async () => {
+  await withDom(async () => {
+    const engine = fakeEngine({ items: [OWN], views: { [OWN_ID]: OWN_VIEW } });
+    const sync = fakeSync();
+    sync.feed.items = [{ ...SHARED, shared: { by: "ingrid@example.test", verified: true, refused: "refused" } }];
+    const reader = withShared(engine, sharedSourceOf(sync));
+    const item = itemSharing({ sync: { ...sync, sharing: () => sharingEnv([]) }, engine, source: sharedSourceOf(sync) });
+    const root = await viewWith(reader, SHARE_ID, { warnings: item.warnings });
+    assert.ok(textOf(root).includes("Last version that checked out"), "the mark");
+    const kept = all(root, "notice").find((n) => n.getAttribute("data-notice") === "key-kept");
+    assert.ok(kept, "the page says why");
+    assert.ok(textOf(kept).includes("This is the last version that did"));
+    assert.equal(find(kept, "to-sharing").getAttribute("href"), "#/sharing");
+    const list = listView({ engine: reader, router: { go() {} }, t, locale: "en", prefs: { shows: () => true, setShown() {} } });
+    assert.ok(textOf(all(list, "item")[1]).includes("Last version that checked out"));
+  });
+});
+
+/** A sharing env whose book holds `contacts` (as the binding lists them). */
+function sharingEnv(contacts) {
+  const bytes = (hex) => Uint8Array.from(hex.match(/../g).map((b) => Number.parseInt(b, 16)));
+  return {
+    keys: { code: "1", error: null },
+    client: { vault: { contacts_list: async () => contacts.map((c) => ({ account_id: bytes(c.accountId), email: c.email, key_generation: c.keyGeneration, verified_at: 1, code: "x", here: true, refused: c.refused === true })) } },
+  };
+}
+
+test("the_item_view_warns_of_a_changed_or_refused_key_both_ways", async () => {
+  await withDom(async () => {
+    const KARI = "99".repeat(16);
+    const OLA = "aa".repeat(16);
+    const PER = "bb".repeat(16);
+    const outgoing = [
+      { shareId: "01".repeat(16), itemId: OWN_ID, recipient: { accountId: KARI, email: "kari@example.test", keyGeneration: 1, keys: { key_generation: 2 } }, paused: false, createdAt: 1 },
+      { shareId: "02".repeat(16), itemId: OWN_ID, recipient: { accountId: OLA, email: "ola@example.test", keyGeneration: 1, keys: { key_generation: 1 } }, paused: false, createdAt: 1 },
+      { shareId: "03".repeat(16), itemId: OWN_ID, recipient: { accountId: PER, email: "per@example.test", keyGeneration: 1, keys: { key_generation: 1 } }, paused: false, createdAt: 1 },
+      { shareId: "04".repeat(16), itemId: OWN_ID, recipient: { accountId: "cc".repeat(16), email: "eva@example.test", keyGeneration: 1, keys: { key_generation: 1 } }, paused: false, createdAt: 1 },
+    ];
+    const engine = fakeEngine({ items: [OWN], views: { [OWN_ID]: OWN_VIEW } });
+    const sync = fakeSync({ outgoing });
+    const source = sharedSourceOf(sync);
+    const reader = withShared(engine, source);
+    // Kari shows newer keys than the book holds; Ola's keys are refused by this device's pin; Per is no longer a contact; Eva is fine.
+    const book = [
+      { accountId: KARI, email: "kari@example.test", keyGeneration: 1 },
+      { accountId: OLA, email: "ola@example.test", keyGeneration: 1, refused: true },
+      { accountId: "cc".repeat(16), email: "eva@example.test", keyGeneration: 1 },
+      { accountId: SHARED.sharerId, email: "ingrid@example.test", keyGeneration: 1 },
+    ];
+    const item = itemSharing({ sync: { ...sync, sharing: () => sharingEnv(book) }, engine, source });
+    const own = await viewWith(reader, OWN_ID, { warnings: item.warnings, recipients: (id) => (id === OWN_ID ? sync.out : []) });
+    const rows = all(own, "recipient");
+    assert.deepEqual(rows.map((r) => r.getAttribute("data-key")), ["changed", "refused", "unverified", null]);
+    assert.deepEqual(rows.map((r) => (find(r, "recipient-key") === null ? "" : textOf(find(r, "recipient-key")).trim())), ["Key changed", "Key refused", "Not a contact", ""]);
+    assert.ok(textOf(find(rows[0], "recipient-key-warning")).includes("The key of kari@example.test has changed."));
+    assert.ok(textOf(find(rows[2], "recipient-key-warning")).includes("per@example.test is no longer one of your contacts"));
+    assert.equal(find(rows[3], "recipient-key-warning"), null);
+
+    // The other way: the person who shares an item with the user. Her other shares wait because her key changed.
+    sync.feed.health = () => ({ waiting: [{ shareId: "ff".repeat(16), sharerId: SHARED.sharerId, sharerEmail: "ingrid@example.test", state: "key_changed", code: "share_key_changed", kept: false }], refused: [] });
+    const received = await viewWith(reader, SHARE_ID, { warnings: item.warnings });
+    const notice = all(received, "notice").find((n) => n.getAttribute("data-notice") === "key-changed");
+    assert.ok(notice, "the sharer's key change is said on the item");
+    assert.ok(textOf(notice).includes("The key of ingrid@example.test, who shares this item with you, has changed."));
   });
 });

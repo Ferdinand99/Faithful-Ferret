@@ -216,3 +216,52 @@ export async function removeContact(env, accountId) {
   }
   throw new ApiError(409, "conflict");
 }
+
+/** The most warnings an item carries (an item is shared with at most 10 people). */
+export const MAX_KEY_WARNINGS = 10;
+
+/**
+ * @typedef {{ email: string, why: "changed" | "refused" | "unverified" | "kept" }} KeyWarning a warning on an item, both ways
+ *   (spec Fase 1 § 8.9 "on the item"): `changed` the person's key changed; `refused` this device refuses the keys the server
+ *   shows for them (older than it confirmed, or not what its pin holds); `unverified` a person the user shares the item with
+ *   who is no longer a contact (the next stop or new share of the item ends their share); `kept` an item shared with the
+ *   user shows its last good copy, because what the server shows now did not check out
+ */
+
+/**
+ * The key warnings of an item, judged from the book without a request, the same in the web vault and the extension. For an
+ * item shared with the user, `received` names its sharer (the e-mail from the book) and the feed's `refused` mark; for an own
+ * item, `recipients` are the people it is shared with (the keys the server shows for each, when the outgoing list gave
+ * them). `changed` holds the accounts whose key is known to have changed (the feed's waiting shares, a look-up).
+ * @param {Contact[]} book
+ * @param {{
+ *   received?: { sharerId: string, email: string, refused?: string } | null,
+ *   recipients?: Array<{ accountId: string, email: string, keys?: Record<string, any> | null }>,
+ *   changed?: Set<string>,
+ * }} of
+ * @returns {KeyWarning[]}
+ */
+export function keyWarnings(book, { received = null, recipients = [], changed = new Set() }) {
+  /** @type {KeyWarning[]} */
+  const out = [];
+  if (received !== null) {
+    if (typeof received.email !== "string" || received.email === "") return out;
+    const contact = book.find((c) => c.accountId === received.sharerId);
+    if (received.refused === "key_changed" || changed.has(received.sharerId)) out.push({ email: received.email, why: "changed" });
+    else if (received.refused === "key_older" || contact?.refused === true) out.push({ email: received.email, why: "refused" });
+    if (typeof received.refused === "string") out.push({ email: received.email, why: "kept" });
+    return out;
+  }
+  for (const person of recipients) {
+    if (typeof person?.email !== "string" || person.email === "" || out.some((o) => o.email === person.email)) continue;
+    const contact = book.find((c) => c.accountId === person.accountId);
+    /** @type {KeyWarning["why"] | null} */
+    let why = null;
+    if (contact === undefined) why = "unverified";
+    else if (contact.refused) why = "refused";
+    else if (changed.has(person.accountId)) why = "changed";
+    else if (person.keys && person.keys.key_generation !== contact.keyGeneration) why = "changed";
+    if (why !== null) out.push({ email: person.email, why });
+  }
+  return out.slice(0, MAX_KEY_WARNINGS);
+}

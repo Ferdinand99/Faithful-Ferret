@@ -9,7 +9,7 @@
 //
 // `sharingData` is what the Sharing page reads and does, over the flows of sharing (`flows/contacts.mjs`,
 // `flows/share.mjs`) and the sync service's `sharing()`.
-import { confirmContact, contactsOf, loadContacts, lookupContact, publicOf, removeContact } from "../flows/contacts.mjs";
+import { confirmContact, contactsOf, keyWarnings, loadContacts, lookupContact, publicOf, removeContact } from "../flows/contacts.mjs";
 import { outgoingShares, resumeShare, shareItem, stopSharing } from "../flows/share.mjs";
 
 /**
@@ -289,6 +289,19 @@ export function itemSharing({ sync, engine, source }) {
     online: () => onlineNow(engine),
     own: () => env()?.keys.code ?? null,
     recipients: (itemId) => source.byItem().get(itemId) ?? [],
+    warnings: async (itemId, entry) => {
+      const now = env();
+      if (now === null) return [];
+      const book = await contactsOf(now).catch(() => []);
+      // The sharers whose shares wait because their key changed (the feed found it at its last round).
+      const changed = new Set((source.health()?.waiting ?? []).filter((/** @type {any} */ w) => w.state === "key_changed").map((/** @type {any} */ w) => String(w.sharerId)));
+      const shared = /** @type {any} */ (entry)?.shared;
+      if (shared !== null && typeof shared === "object" && typeof shared.by === "string") {
+        return keyWarnings(book, { received: { sharerId: String(/** @type {any} */ (entry).sharerId ?? ""), email: shared.by, ...(typeof shared.refused === "string" ? { refused: shared.refused } : {}) }, changed });
+      }
+      const recipients = (source.byItem().get(itemId) ?? []).map((s) => ({ accountId: s.recipient.accountId, email: s.recipient.email, keys: s.recipient.keys ?? null }));
+      return keyWarnings(book, { recipients, changed });
+    },
     lookup: (email) => lookupContact(need(), email),
     confirm: (pending) => confirmContact(need(), pending),
     share: async (itemId, recipient) => {

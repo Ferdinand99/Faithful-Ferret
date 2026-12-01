@@ -202,6 +202,12 @@
   align-items: center;
 }
 
+/* What a key warning on a person means: under the row, across it. */
+.sharing-recipient > .sharing-warn {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
 /* The marks of sharing: "Shared by <e-mail>" on a received item, "Shared with N" on an own one. */
 .mark-shared,
 .mark-shared_out {
