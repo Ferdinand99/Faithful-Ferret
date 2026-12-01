@@ -327,13 +327,15 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
     const { pathname } = new URL(req.url ?? "/", "http://control.invalid");
     try {
       if (req.method === "GET" && pathname === "/health") return sendJson(res, 200, { ok: true });
-      if (req.method === "GET" && pathname === "/mode") return sendJson(res, 200, { mode: active.mode, params: active.params, since: active.since });
+      // The ids of a share that `inject_share` made up are named, so a test can look for them.
+      const shown = () => ({ mode: active.mode, params: active.params, since: active.since, ...(active.mode === "inject_share" ? { injected: active.sharing.injected } : {}) });
+      if (req.method === "GET" && pathname === "/mode") return sendJson(res, 200, shown());
       if (req.method === "GET" && pathname === "/recorded") return sendJson(res, 200, { ...recorder.summary(), sharing: sharing.summary() });
       if (req.method === "POST" && pathname === "/mode") {
         const parsed = parseMode(parseJson(await readBody(req, 64 * 1024)));
         active = activate(parsed, recorder, random);
         log(`mode ${active.mode}`);
-        return sendJson(res, 200, { mode: active.mode, params: active.params, since: active.since });
+        return sendJson(res, 200, shown());
       }
       if (req.method === "POST" && pathname === "/reset") {
         await readBody(req, 64 * 1024);

@@ -195,6 +195,9 @@ describe("evil sharing modes", () => {
     const shares = (await r.send("GET", "/api/sharing/inbox")).json.shares;
     assert.equal(shares.length, 2);
     const made = shares[1];
+    // The control port names the ids of the share it made up.
+    const named = /** @type {any} */ (await call(/** @type {any} */ (r.proxy).servers.control.address().port, "GET", "/mode"));
+    assert.deepEqual(JSON.parse(named.body.toString()).injected, { share_id: made.share_id, item_id: made.item_id });
     assert.equal(made.sharer_id, ACC_A);
     assert.equal(made.sharer_vault_id, VAULT_A);
     assert.deepEqual(made.sharer_keys, keys(1, 1), "the sharer's real keys by default");
