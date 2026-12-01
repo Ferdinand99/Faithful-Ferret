@@ -173,7 +173,32 @@ async function releaseTabReady() {
     await expect(sessionUnlock(page)).toHaveCount(0, { timeout: SLOW });
   }
   await openList(page);
+  // Still the release's code: no page of the new build ran in this tab (it would have raised the database).
+  expect(await vaultDatabase(page), "the release's tab still runs the release's web vault").toEqual(releaseDatabase);
 }
+
+/**
+ * The vault's IndexedDB as the page has it: its version and whether it has the store `shared`. Every vault page of the
+ * build with sharing raises the database to version 4 with that store when it loads; the release's pages never do.
+ * @param {import("@playwright/test").Page} page
+ * @returns {Promise<{ version: number, shared: boolean } | null>}
+ */
+const vaultDatabase = (page) =>
+  page.evaluate(async () => {
+    if (!(await indexedDB.databases()).some((d) => d.name === "ferret")) return null;
+    return new Promise((resolve, reject) => {
+      const open = indexedDB.open("ferret");
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result;
+        const out = { version: db.version, shared: db.objectStoreNames.contains("shared") };
+        db.close();
+        resolve(out);
+      };
+    });
+  });
+/** The release tab's database when it was opened on the release. @type {{ version: number, shared: boolean } | null} */
+let releaseDatabase = null;
 
 /** The release's client modules (web/src of the tag), which the extension of the release is built from. */
 async function releaseClient() {
@@ -332,6 +357,11 @@ test("the_release_gets_a_tab_of_its_web_vault_that_stays_open", async ({ browser
   await signInOn(page);
   await expect(await findRows(page, names.shared)).toHaveCount(1, { timeout: 30_000 });
   await openList(page);
+  // The release's database: a version below the one with sharing, and no store `shared` (checked again after the swap).
+  releaseDatabase = await vaultDatabase(page);
+  expect(releaseDatabase).not.toBeNull();
+  expect(releaseDatabase?.shared).toBe(false);
+  expect(releaseDatabase?.version).toBeLessThan(4);
 });
 
 test("the_host_makes_a_backup_with_the_release_and_upgrades_the_server", async ({ browserName }) => {
@@ -541,8 +571,10 @@ test("a_release_client_of_the_sharer_edits_and_deletes_a_shared_item_without_bre
   await openList(kept.page);
   await goTo(kept.page, "/sharing");
   await expect(kept.page.locator('[data-role="outgoing-share"]', { hasText: second.email })).toHaveCount(0, { timeout: 30_000 });
-  // The release's tab showed nothing wrong: no console error, and its sync is not stopped.
+  // The release's tab showed nothing wrong: no console error, and its sync is up to date or at work (not failed, halted,
+  // offline, retrying or signed out). It ran the release's code to the end.
   expect(findings.consoleErrors.slice(errorsBefore), "console errors of the release's tab and the other pages").toEqual([]);
-  await expect(page.locator('[data-role="sync-status"]')).not.toHaveAttribute("data-state", /^(failed|halted|unauthorized)$/);
+  await expect(page.locator('[data-role="sync-status"]')).toHaveAttribute("data-state", /^(idle|syncing)$/, { timeout: 30_000 });
+  expect(await vaultDatabase(page), "the release's tab still runs the release's web vault").toEqual(releaseDatabase);
   leave("upgrade-before", { passkey: "unlocked", devices: "renewed", shared: "edited and ended by the release's client" });
 });

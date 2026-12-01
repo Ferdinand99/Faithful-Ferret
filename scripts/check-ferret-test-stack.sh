@@ -275,13 +275,24 @@ for bad in main v0.12 'v0.12.1;x' ''; do
   printf '%s\n' "$drill_out" | grep -q '^upgrade-drill: the tag must be a release tag' || { echo "check-ferret-test-stack: upgrade-drill '$bad': $drill_out" >&2; exit 1; }
 done
 for bad in 'FERRET_E2E_SUFFIX=e2e:never runs on the stack of the suffix e2e' 'FERRET_WASM_SOURCE=tree:the candidate is a release build' \
-  'FERRET_UPGRADE_WASM_TREE=yes:FERRET_UPGRADE_WASM_TREE is 1 or not set'; do
+  'FERRET_UPGRADE_WASM_TREE=yes:FERRET_UPGRADE_WASM_TREE is 1 or not set' 'FERRET_UPGRADE_WASM_TREE=0:FERRET_UPGRADE_WASM_TREE is 1 or not set' \
+  'FERRET_UPGRADE_WASM_TREE=true:FERRET_UPGRADE_WASM_TREE is 1 or not set' 'FERRET_UPGRADE_WASM_TREE= 1:FERRET_UPGRADE_WASM_TREE is 1 or not set' \
+  'FERRET_UPGRADE_WASM_TREE=11:FERRET_UPGRADE_WASM_TREE is 1 or not set'; do
   if drill_out="$(env "${bad%%:*}" FERRET_DOCKER_ARGS="--context stub" bash scripts/lanbox-ferret-test.sh upgrade-drill v0.12.1 2>&1)"; then
     echo "check-ferret-test-stack: upgrade-drill ran with ${bad%%:*}" >&2
     exit 1
   fi
   printf '%s\n' "$drill_out" | grep -qF "${bad#*:}" || { echo "check-ferret-test-stack: upgrade-drill with ${bad%%:*}: $drill_out" >&2; exit 1; }
 done
+# FERRET_UPGRADE_WASM_TREE=1 is taken: the drill goes on to the cosign rule (no cosign and no image here), the next check
+# before docker, and says nothing of the flag's value.
+drill_out="$(env -u FERRET_COSIGN_IMAGE -u FERRET_UPGRADE_NO_COSIGN FERRET_UPGRADE_WASM_TREE=1 FERRET_DOCKER_ARGS="--context stub" \
+  bash scripts/lanbox-ferret-test.sh upgrade-drill v0.12.1 2>&1)" && { echo "check-ferret-test-stack: upgrade-drill ran with no cosign" >&2; exit 1; }
+if printf '%s\n' "$drill_out" | grep -qF "FERRET_UPGRADE_WASM_TREE is 1 or not set" \
+  || ! printf '%s\n' "$drill_out" | grep -qF "say so openly with FERRET_UPGRADE_NO_COSIGN=1"; then
+  echo "check-ferret-test-stack: upgrade-drill with FERRET_UPGRADE_WASM_TREE=1: $drill_out" >&2
+  exit 1
+fi
 # The drill checks the signature with cosign 3 or newer, decided before anything is pulled: an older cosign here (a stand-in
 # that says it is 2.4.1, or one whose version cannot be read) is refused, and so is a FERRET_COSIGN_IMAGE that is not
 # pinned by digest; with no cosign at all and no image it refuses unless FERRET_UPGRADE_NO_COSIGN=1.

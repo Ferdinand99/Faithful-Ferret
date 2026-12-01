@@ -96,7 +96,9 @@
 #                                          WebAssembly package; with FERRET_UPGRADE_WASM_TREE=1, said openly, the package
 #                                          of this commit from scripts/lanbox-wasm.sh --tree and no revision, for a branch
 #                                          whose web vault needs calls the locked package does not have yet, and the tests'
-#                                          device client runs that package too) on the same data while the browsers and the devices stay
+#                                          device client runs that package too; such a run is never the result of a gate:
+#                                          the gate runs the drill without the flag, on the lock, and the last line of a
+#                                          run says which package it had) on the same data while the browsers and the devices stay
 #                                          open, the first share and the release's clients on it, then
 #                                          phase-upgrade-after.spec.mjs in a fresh browser. The tests get the client sources
 #                                          of the tag (web/src, `git archive`, in .upgrade-release-<suffix>/ while the drill
@@ -1428,7 +1430,7 @@ upgrade_drill() { # release tag
     # Before a release of the WebAssembly package that a branch changed, its web vault can only run with the package of
     # its own commit (a web vault on the locked package has none of the branch's new calls). Said openly, as a choice.
     echo "upgrade-drill: WARNING: FERRET_UPGRADE_WASM_TREE=1: the candidate's web vault and the tests' device client run the" >&2
-    echo "upgrade-drill: WebAssembly package built from this commit, not the locked one; run the drill again on the lock once it is released." >&2
+    echo "upgrade-drill: WebAssembly package built from this commit, not the locked one. This run is not a gate result: the gate runs the drill on the lock, once it is released." >&2
     export FERRET_WASM_SOURCE=tree
     e2e_wasm_prepare
   fi
@@ -1474,7 +1476,13 @@ upgrade_drill() { # release tag
   if [ "$rc" != 0 ] || [ -z "$(upgrade_left "$after" upgrade-after)" ]; then
     upgrade_refuse "the second half failed or did not run (exit $rc); the stack is left as it is for a look"
   fi
-  echo "upgrade-drill: $upgrade_tag -> $(git rev-parse --short HEAD): passed. Remove the stack with: FERRET_E2E_SUFFIX=$e2e_suffix $0 e2e-down"
+  local package
+  if [ "$upgrade_wasm" = tree ]; then
+    package="WebAssembly package: tree of $FERRET_WASM_COMMIT (FERRET_UPGRADE_WASM_TREE=1), NOT a gate result"
+  else
+    package="WebAssembly package: lock"
+  fi
+  echo "upgrade-drill: $upgrade_tag -> $(git rev-parse --short HEAD): passed ($package). Remove the stack with: FERRET_E2E_SUFFIX=$e2e_suffix $0 e2e-down"
 }
 
 # --- Snapshot and restore of the stack behind Pangolin ---------------------------
