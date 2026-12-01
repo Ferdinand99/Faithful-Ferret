@@ -85,6 +85,7 @@
   "sharing.item.share": "Del",
   "sharing.keys.user_keys_older": "Serveren viser eldre eller andre delingsnøkler for deg enn denne enheten kjenner. De ble avvist, og delingen venter. Har ingen gjenopprettet serveren, kan den prøve å angre et bytte av nøklene dine.",
   "sharing.list.empty": "Ingenting er delt med deg ennå.",
+  "sharing.mark.kept": "Siste versjon som holdt kontrollen",
   "sharing.mark.shared_by": "Delt av {email}",
   "sharing.mark.shared_with": "Delt med {count}",
   "sharing.nav.shared": "Delt med meg",
@@ -134,8 +135,11 @@
   "sharing.waiting.empty": "Ingenting venter.",
   "sharing.waiting.heading": "Venter på deg",
   "sharing.waiting.key_changed": "Nøkkelen til {email} er endret. Sammenlign alle 30 sifrene på nytt for å se det de deler.",
+  "sharing.waiting.key_changed_kept": "Nøkkelen til {email} er endret. Den siste versjonen av det de deler som holdt kontrollen, vises fortsatt, merket. Sammenlign alle 30 sifrene på nytt for å se nyere versjoner.",
   "sharing.waiting.key_older": "Serveren viser eldre nøkler for {email} enn denne enheten har bekreftet. De delte elementene deres forblir skjult.",
+  "sharing.waiting.key_older_kept": "Serveren viser eldre nøkler for {email} enn denne enheten har bekreftet. Den siste versjonen av det de deler som holdt kontrollen, vises fortsatt, merket.",
   "sharing.waiting.refused": "En deling fra {email} kunne ikke kontrolleres og forblir skjult.",
+  "sharing.waiting.refused_kept": "En deling fra {email} holdt ikke kontrollen. Den siste versjonen av den som gjorde det, vises fortsatt, merket.",
   "sharing.waiting.unverified_many": "Bekreft {email} for å se {count} delte elementer",
   "sharing.waiting.unverified_one": "Bekreft {email} for å se 1 delt element"
 }

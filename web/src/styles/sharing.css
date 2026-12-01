@@ -210,6 +210,13 @@
   --status-fill: var(--brand-fill);
 }
 
+/* A received item that shows its last good copy: what the server shows now did not check out. */
+.mark-shared_kept {
+  --status: var(--warn);
+  --status-text: var(--warn-text);
+  --status-fill: var(--warn-fill);
+}
+
 /* On an item's page a long e-mail in the mark wraps instead of widening the page. */
 .vault-ui .item-sub .marks {
   min-width: 0;

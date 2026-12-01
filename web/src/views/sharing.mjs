@@ -38,7 +38,8 @@ import { compareStep, sharingCodeView } from "./sharingCode.mjs";
  * @property {(email: string) => Promise<any>} lookup `lookupContact`
  * @property {(pending: any) => Promise<unknown>} confirm `confirmContact`
  * @property {(accountId: string) => Promise<unknown>} remove `removeContact`
- * @property {() => Array<{ shareId: string, sharerEmail: string, state: string, code: string | null }>} waiting the feed's waiting shares
+ * @property {() => Array<{ shareId: string, sharerEmail: string, state: string, code: string | null, kept?: boolean }>} waiting the
+ *   feed's waiting shares; `kept`: the last good copy of the share is still shown, marked
  * @property {() => Promise<import("../flows/share.mjs").OutgoingShare[]>} outgoing the user's shares
  * @property {() => import("../flows/share.mjs").OutgoingShare[] | null} [outgoingNow] the user's shares as the sharer's side read
  *   them last (no request; null before its first read): the page follows it when `on` tells of a change, so a share that ended
@@ -305,11 +306,13 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
   function renderWaiting() {
     const waiting = data.waiting();
     if (!changed("waiting", waiting)) return;
-    /** @type {Map<string, { email: string, state: string, count: number }>} */
+    /** @type {Map<string, { email: string, state: string, count: number, kept: boolean }>} */
     const groups = new Map();
     for (const w of waiting) {
-      const key = `${w.state}\u0000${w.sharerEmail}`;
-      const group = groups.get(key) ?? { email: w.sharerEmail, state: w.state, count: 0 };
+      // `kept`: the last good copy of the share is still in the vault, marked (a refusal never removes an item).
+      const kept = w.kept === true;
+      const key = `${w.state}\u0000${w.sharerEmail}\u0000${kept}`;
+      const group = groups.get(key) ?? { email: w.sharerEmail, state: w.state, count: 0, kept };
       group.count += 1;
       groups.set(key, group);
     }
@@ -325,8 +328,8 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
       }
       const text = group.state === "unverified"
         ? t(group.count === 1 ? "sharing.waiting.unverified_one" : "sharing.waiting.unverified_many", { email: group.email, count: group.count })
-        : t(`sharing.waiting.${["key_changed", "key_older"].includes(group.state) ? group.state : "refused"}`, { email: group.email });
-      return el("li", { class: "sharing-row", "data-role": "waiting-share", "data-state": group.state },
+        : t(`sharing.waiting.${["key_changed", "key_older"].includes(group.state) ? group.state : "refused"}${group.kept ? "_kept" : ""}`, { email: group.email });
+      return el("li", { class: "sharing-row", "data-role": "waiting-share", "data-state": group.state, ...(group.kept ? { "data-kept": "true" } : {}) },
         el("p", null, text), action === null ? null : el("div", { class: "actions" }, action), slot);
     });
     mount(waitingBox, el("h2", null, t("sharing.waiting.heading")),

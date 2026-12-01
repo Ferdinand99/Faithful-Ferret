@@ -123,7 +123,7 @@ test("the_feed_opens_verified_shares_and_keeps_unverified_ones_out_of_the_list",
   assert.equal(list[0].source, "shared");
   assert.equal(list[0].itemId, item);
   // The share of a sender Bea has not confirmed waits under Sharing, with the server's e-mail and the reason.
-  assert.deepEqual(feed.health().waiting, [{ shareId: cidShare, sharerId: cid.id, sharerEmail: "cid@example.test", state: "unverified", code: "share_unverified" }]);
+  assert.deepEqual(feed.health().waiting, [{ shareId: cidShare, sharerId: cid.id, sharerEmail: "cid@example.test", state: "unverified", code: "share_unverified", kept: false }]);
   await assert.rejects(feed.open(cidShare), (e) => e.code === "not_found");
   // Only the verified share is kept in the store: its grant and the last good row, as ciphertext.
   const kept = await shared.list(await w.store.open(), w.scope);
@@ -197,7 +197,7 @@ test("a_lower_rev_is_refused_and_the_last_good_version_stays", async () => {
   feed.stop();
 });
 
-test("a_changed_sharer_key_hides_the_item_and_says_key_changed", async () => {
+test("a_changed_sharer_key_keeps_the_last_good_copy_marked_and_says_key_changed", async () => {
   const w = await world();
   const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
   w.write(item);
@@ -206,14 +206,86 @@ test("a_changed_sharer_key_hides_the_item_and_says_key_changed", async () => {
   await feed.start();
   await feed.refresh();
   assert.equal(feed.list().length, 1);
-  // The server shows other keys for Ada (a rotation, or a swap): sharing stops until Bea compares the code again.
+  assert.equal(feed.list()[0].shared.refused, undefined);
+  // The server shows other keys for Ada (a rotation, or a swap): nothing newer opens until Bea compares the code again, and
+  // the last version that checked out stays, marked (a refusal never removes an item).
   w.server.account(w.ada).keys = keysOf(w.ada, 2);
   await feed.refresh();
-  assert.deepEqual(feed.list(), [], "the item is hidden");
-  assert.deepEqual(feed.health().waiting.map((x) => [x.shareId, x.state, x.code]), [[shareId, "key_changed", "share_key_changed"]]);
-  assert.deepEqual(await shared.list(await w.store.open(), w.scope), [], "and gone from the store");
-  await assert.rejects(feed.open(shareId), (e) => e.code === "not_found");
+  assert.deepEqual(feed.list().map((i) => [i.id, i.name, i.shared.refused]), [[shareId, "Netflix", "key_changed"]]);
+  assert.deepEqual(feed.health().waiting.map((x) => [x.shareId, x.state, x.code, x.kept]), [[shareId, "key_changed", "share_key_changed", true]]);
+  assert.deepEqual((await shared.list(await w.store.open(), w.scope)).map((r) => [r.shareId, r.row.rev]), [[shareId, 1]], "the store keeps it");
+  const opened = await feed.open(shareId);
+  assert.equal(opened.view.name, "Netflix");
+  await opened.close();
+  // The next unlock opens the kept copy from the store; the server's other keys are refused again, and the copy stays.
   feed.stop();
+  const again = w.makeFeed();
+  await again.start();
+  await again.refresh();
+  assert.deepEqual(again.list().map((i) => [i.id, i.shared.refused]), [[shareId, "key_changed"]]);
+  // The server goes back to the keys of generation 1, older than the ones it showed: refused as older, the copy still stays.
+  w.server.account(w.ada).keys = keysOf(w.ada, 1);
+  await again.refresh();
+  assert.deepEqual(again.list().map((i) => [i.id, i.shared.refused]), [[shareId, "key_older"]]);
+  assert.deepEqual(again.health().waiting.map((x) => [x.state, x.kept]), [["key_older", true]]);
+  again.stop();
+});
+
+test("a_forged_grant_of_an_opened_share_never_makes_it_vanish", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const shareId = await w.share(item);
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  const honest = { ...w.server.shares.get(shareId) };
+  // The server swaps the seal and the signature of the grant: it does not verify, and the last good copy stays, marked.
+  Object.assign(w.server.shares.get(shareId), { ik_seal: b64u.encode(new Uint8Array(b64u.decode(honest.ik_seal).length)), grant_sig: b64u.encode(new Uint8Array(64)) });
+  await feed.refresh();
+  assert.deepEqual(feed.list().map((i) => [i.id, i.name, i.shared.refused]), [[shareId, "Netflix", "refused"]]);
+  assert.deepEqual(feed.health().waiting.map((x) => [x.shareId, x.state, x.kept]), [[shareId, "refused", true]]);
+  const kept = await shared.get(await w.store.open(), w.scope, shareId);
+  assert.equal(kept?.grant.grant_sig, honest.grant_sig, "the store keeps the grant that checked out, never the forged one");
+  // A restart of the feed: the kept copy opens from the store, and stays marked once the server lies again.
+  feed.stop();
+  const again = w.makeFeed();
+  await again.start();
+  await again.refresh();
+  assert.deepEqual(again.list().map((i) => [i.id, i.shared.refused]), [[shareId, "refused"]]);
+  // The honest grant again: the copy checks out, unmarked.
+  Object.assign(w.server.shares.get(shareId), { ik_seal: honest.ik_seal, grant_sig: honest.grant_sig });
+  await again.refresh();
+  assert.deepEqual(again.list().map((i) => [i.id, i.shared.refused]), [[shareId, undefined]]);
+  assert.deepEqual(again.health().waiting, []);
+  again.stop();
+  assert.equal(w.clients[w.bea].opened.size, 0, "the stop closes the kept copy's share too");
+});
+
+test("a_re_keyed_grant_whose_new_row_is_withheld_keeps_the_last_good_copy", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const shareId = await w.share(item);
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  const old = w.server.handle(w.bea, "GET", `/api/sharing/rows/${shareId}`).body;
+  // Ada re-keys the item (a new item key, Bea's grant sealed again); the server serves Bea the old row instead of the new one.
+  await stopSharing(w.adaEnv, item, []);
+  const real = w.server.handle.bind(w.server);
+  w.server.handle = (who, method, path, body) => (path === `/api/sharing/rows/${shareId}` ? { status: 200, body: old } : real(who, method, path, body));
+  await feed.refresh();
+  assert.deepEqual(feed.list().map((i) => [i.id, i.rev, i.name, i.shared.refused]), [[shareId, 1, "Netflix", "refused"]], "the old copy stays, marked");
+  assert.equal(feed.health().refused.length, 1);
+  assert.equal((await shared.get(await w.store.open(), w.scope, shareId))?.row.rev, 1);
+  // The server serves the new row: it opens through the new grant and replaces the kept copy.
+  w.server.handle = real;
+  await feed.refresh();
+  assert.deepEqual(feed.list().map((i) => [i.id, i.rev, i.shared.refused]), [[shareId, 2, undefined]]);
+  assert.deepEqual(feed.health().refused, []);
+  feed.stop();
+  assert.equal(w.clients[w.bea].opened.size, 0, "no share handle is left open");
 });
 
 test("the_shared_event_and_focus_refresh_the_feed", async () => {
@@ -334,7 +406,7 @@ test("a_grant_sealed_to_a_newer_generation_than_the_open_keys_waits_and_asks_for
   w.server.shares.get(shareId).key_generation = 2;
   await feed.refresh();
   assert.deepEqual(asked, [2], "the feed asks for the keys of that generation");
-  assert.deepEqual(feed.list(), [], "not shown until they are open");
+  assert.deepEqual(feed.list().map((i) => [i.id, i.shared.refused]), [[shareId, undefined]], "the last good copy stays meanwhile, unmarked");
   assert.deepEqual(feed.health().waiting, [], "not refused, not waiting for the user");
   assert.deepEqual((await shared.list(await w.store.open(), w.scope)).map((r) => r.shareId), [shareId], "kept in the store");
   feed.stop();
@@ -363,8 +435,8 @@ test("a_tampered_grant_claiming_a_newer_generation_is_refused_after_the_fresh_re
   // The keys read from the server are still of generation 1: the claim is not true, and the share shows as one that does not open.
   await feed.reopen({ fresh: true });
   assert.deepEqual(feed.health().waiting.map((x) => [x.shareId, x.state, x.code]), [[shareId, "refused", "decrypt"]]);
-  assert.deepEqual(feed.list(), []);
-  assert.deepEqual((await shared.list(await w.store.open(), w.scope)).map((r) => r.shareId), [], "taken off the store like any refused grant");
+  assert.deepEqual(feed.list().map((i) => [i.id, i.shared.refused]), [[shareId, "refused"]], "the last good copy stays, marked refused");
+  assert.deepEqual((await shared.list(await w.store.open(), w.scope)).map((r) => r.shareId), [shareId], "and stays in the store");
   // The next rounds keep the warning, and ask for no more reads of the same claim while the open keys stay at generation 1.
   await feed.refresh();
   await feed.refresh();

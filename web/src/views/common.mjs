@@ -127,8 +127,9 @@ export function describeError(t, error) {
  * matter. Each is a word the screen shows as text, never only a colour.
  * A conflict is a refused change that the user can settle, so it has its own mark in place of "refused".
  * An item another account shares with the user is read only by nature: it says "Shared by <e-mail>" in place of "Read only";
- * an own item the user shares says "Shared with N".
- * @param {{ pending?: boolean, damaged?: boolean, quarantined?: boolean, missingOnServer?: boolean, blocked?: boolean, conflict?: boolean, readOnly?: boolean, shared?: { by: string } | null, sharedOut?: number }} item
+ * an own item the user shares says "Shared with N", and a shared item that shows its last good copy (what the server shows now
+ * did not check out) says so too.
+ * @param {{ pending?: boolean, damaged?: boolean, quarantined?: boolean, missingOnServer?: boolean, blocked?: boolean, conflict?: boolean, readOnly?: boolean, shared?: { by: string, refused?: string } | null, sharedOut?: number }} item
  * @returns {string[]} mark names
  */
 export function marksOf(item) {
@@ -139,8 +140,10 @@ export function marksOf(item) {
   if (item.missingOnServer) marks.push("missing");
   if (item.conflict) marks.push("conflict");
   else if (item.blocked) marks.push("blocked");
-  if (isShared(item)) marks.push("shared");
-  else if (item.readOnly) marks.push("read_only");
+  if (isShared(item)) {
+    marks.push("shared");
+    if (typeof item.shared?.refused === "string") marks.push("shared_kept");
+  } else if (item.readOnly) marks.push("read_only");
   if (item.pending && !item.blocked) marks.push("pending");
   if (!isShared(item) && Number.isSafeInteger(item.sharedOut) && /** @type {number} */ (item.sharedOut) > 0) marks.push("shared_out");
   return marks;
@@ -163,6 +166,7 @@ export function isShared(item) {
 export function markText(t, item, mark) {
   if (mark === "shared") return t("sharing.mark.shared_by", { email: String(item?.shared?.by ?? "") });
   if (mark === "shared_out") return t("sharing.mark.shared_with", { count: Number(item?.sharedOut ?? 0) });
+  if (mark === "shared_kept") return t("sharing.mark.kept");
   return t(`vault.mark.${mark}`);
 }
 

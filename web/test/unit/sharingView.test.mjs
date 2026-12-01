@@ -494,3 +494,22 @@ test("the_sharing_data_follows_the_sharer_side_s_last_read", () => {
   });
   assert.equal(data?.outgoingNow?.(), list);
 });
+
+test("a_waiting_share_whose_last_good_copy_stays_says_so", async () => {
+  await withDom(async () => {
+    const { root } = await page({
+      waiting: () => [
+        { shareId: "s1", sharerEmail: "per@example.test", state: "key_changed", code: "share_key_changed", kept: true },
+        { shareId: "s2", sharerEmail: "ola@example.test", state: "refused", code: "decrypt", kept: true },
+        { shareId: "s3", sharerEmail: "ola@example.test", state: "refused", code: "decrypt", kept: false },
+      ],
+    });
+    const rows = all(root, "waiting-share");
+    assert.equal(rows.length, 3);
+    assert.equal(rows[0].getAttribute("data-kept"), "true");
+    assert.ok(textOf(rows[0]).includes("The last version of what they share that checked out is still shown, marked."));
+    assert.ok(find(rows[0], "waiting-confirm"), "a changed key can be compared again");
+    assert.ok(textOf(rows[1]).includes("The last version of it that did is still shown, marked."));
+    assert.ok(textOf(rows[2]).includes("could not be checked and stays hidden"), "a share that never opened stays hidden");
+  });
+});

@@ -85,6 +85,7 @@
   "sharing.item.share": "Share",
   "sharing.keys.user_keys_older": "The server shows older or other sharing keys for you than this device knows. They were refused, and sharing waits. If nobody restored the server, it may be trying to undo a change of your keys.",
   "sharing.list.empty": "Nothing is shared with you yet.",
+  "sharing.mark.kept": "Last version that checked out",
   "sharing.mark.shared_by": "Shared by {email}",
   "sharing.mark.shared_with": "Shared with {count}",
   "sharing.nav.shared": "Shared with me",
@@ -134,8 +135,11 @@
   "sharing.waiting.empty": "Nothing is waiting.",
   "sharing.waiting.heading": "Waiting for you",
   "sharing.waiting.key_changed": "The key of {email} has changed. Compare all 30 digits again to see what they share.",
+  "sharing.waiting.key_changed_kept": "The key of {email} has changed. The last version of what they share that checked out is still shown, marked. Compare all 30 digits again to see newer ones.",
   "sharing.waiting.key_older": "The server shows older keys for {email} than this device confirmed. Their shared items stay hidden.",
+  "sharing.waiting.key_older_kept": "The server shows older keys for {email} than this device confirmed. The last version of what they share that checked out is still shown, marked.",
   "sharing.waiting.refused": "A share from {email} could not be checked and stays hidden.",
+  "sharing.waiting.refused_kept": "A share from {email} did not check out. The last version of it that did is still shown, marked.",
   "sharing.waiting.unverified_many": "Confirm {email} to see {count} shared items",
   "sharing.waiting.unverified_one": "Confirm {email} to see 1 shared item"
 }

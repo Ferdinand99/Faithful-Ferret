@@ -10,12 +10,19 @@
 //   3. a share that is not in the inbox any more is closed and removed from the list, the open handles and the
 //      store `shared` in that same round (only its floor stays, in the book)
 //   4. each listed share is opened (`share_open`): the sharer must be confirmed with exactly the keys the
-//      inbox shows, and the grant must verify. A refused share is closed, removed from the store, and shown
-//      under Sharing with its code (`health().waiting`): never in the list
+//      inbox shows, and the grant must verify. A refused grant is shown under Sharing with its code
+//      (`health().waiting`). A share that never opened is never in the list, and nothing of it is stored
 //   5. where the inbox names a revision above the last good one, GET /api/sharing/rows/{id} and
 //      `open_shared_item`: a row that is unsigned, badly signed, under another item key or below the floor is
 //      refused and the last good version stays (`health().refused`); a good one is stored, and its floor goes
 //      into the book (or, when the book is full, into the device's own meta record)
+//
+// A refusal never removes an item (§ 8.9 "Refuse, keep the last good"): a share that opened before and whose grant or
+// newest row stops checking out keeps its last good copy, open in memory (`kept`: the grant it opened from, its share
+// handle, the row and its view) and in the store, and stays in the list marked `shared.refused`, so a lying server cannot
+// make a shared item vanish silently. The copy goes when a new grant and row check out (they replace it), when the server
+// no longer lists the share (it ended), or when the user removed the sharer from the contact book (the book is the user's
+// own act, sealed under VK: the share then waits for a new comparison, and leaves the list and the store).
 //
 // The store holds per share the grant and the last good row as the wire has them (ciphertext), never an item
 // key or plaintext, so a share opens offline from it. A grant needs the own user keys to open: until they are open
@@ -44,12 +51,18 @@ const GRANT_STATES = Object.freeze({
 
 /**
  * @typedef {import("./engine.mjs").ItemSummary & {
- *   shared: { by: string, verified: true }, readOnly: true, source: "shared", itemId: string, sharerId: string,
- * }} SharedSummary a shared item as the list shows it: `id` is the share id, `by` the e-mail from the contact book
+ *   shared: { by: string, verified: true, refused?: "key_changed" | "key_older" | "refused" }, readOnly: true, source: "shared",
+ *   itemId: string, sharerId: string,
+ * }} SharedSummary a shared item as the list shows it: `id` is the share id, `by` the e-mail from the contact book; `refused`:
+ *   this is the last good copy, because what the server shows now did not check out (the sharer's key changed, or is older
+ *   than this device confirmed, or a grant or the newest row was refused)
  *
  * @typedef {object} Entry what the feed holds of one share
  * @property {Record<string, any>} grant the share as the inbox listed it (wire form)
  * @property {number | null} share the binding's opened share, or null
+ * @property {Record<string, any> | null} [opened] the grant `share` was opened from
+ * @property {{ grant: Record<string, any>, share: number, row: Record<string, any>, view: any } | null} [kept] the last good copy,
+ *   held while the grant the inbox lists now, or its newest row, does not check out (see the top of this file)
  * @property {Record<string, any> | null} row the last good row (wire form)
  * @property {any} view the view of the last good row (no secret), for the list
  * @property {"open" | "keys" | "unverified" | "key_changed" | "key_older" | "refused"} state `keys`: the own user keys are not open yet
@@ -218,11 +231,8 @@ export function createSharedFeed({
     }
   }
 
-  /** @param {Entry} entry */
-  function closeEntry(entry) {
-    if (entry.share === null) return;
-    const share = entry.share;
-    entry.share = null;
+  /** @param {number} share */
+  function closeShare(share) {
     try {
       Promise.resolve(client.vault.share_close(share)).catch(() => {});
     } catch {
@@ -230,10 +240,83 @@ export function createSharedFeed({
     }
   }
 
+  /** Closes the share the entry opened from the grant listed now (a kept copy stays). @param {Entry} entry */
+  function closeEntry(entry) {
+    entry.opened = null;
+    if (entry.share === null) return;
+    const share = entry.share;
+    entry.share = null;
+    closeShare(share);
+  }
+
+  /** The kept copy goes. @param {Entry} entry */
+  function dropKept(entry) {
+    const kept = entry.kept ?? null;
+    entry.kept = null;
+    if (kept !== null) closeShare(kept.share);
+  }
+
+  /** Whether the entry's current copy checks out: its grant open, a row and its view. @param {Entry} entry */
+  const good = (entry) => entry.share !== null && entry.row !== null && entry.view !== null;
+
+  /**
+   * Before a grant is opened again: a current copy that checks out becomes the kept one (it stays until a new copy checks
+   * out); any other share is closed.
+   * @param {Entry} entry
+   */
+  function keepCurrent(entry) {
+    if (!good(entry) || !entry.opened) {
+      closeEntry(entry);
+      return;
+    }
+    dropKept(entry);
+    entry.kept = { grant: entry.opened, share: /** @type {number} */ (entry.share), row: /** @type {Record<string, any>} */ (entry.row), view: entry.view };
+    entry.share = null;
+    entry.opened = null;
+    entry.row = null;
+    entry.view = null;
+  }
+
+  /**
+   * After a grant opened: the kept copy's row is opened through it, and becomes the current copy when it checks out (the same
+   * item key, sealed anew or confirmed under other book keys). Answers whether it did.
+   * @param {Entry} entry
+   */
+  async function adoptKept(entry) {
+    const kept = entry.kept ?? null;
+    if (kept === null || entry.share === null || entry.row !== null) return false;
+    try {
+      entry.view = await viewOf(entry, kept.row);
+    } catch (error) {
+      if (isFatal(error)) throw error;
+      entry.view = null;
+      return false;
+    }
+    entry.row = kept.row;
+    dropKept(entry);
+    return true;
+  }
+
+  /**
+   * Whether a refused share keeps what it has: a copy that checked out before (in memory, or in the store) of a sharer who is
+   * still in the contact book. A sharer the user removed takes the copy along: the share waits for a new comparison.
+   * @param {Entry} entry
+   */
+  async function keepsCopy(entry) {
+    const stored = await shared.get(await store.open(), where, entry.grant.share_id);
+    const sharer = entry.kept?.grant.sharer_id ?? (stored?.row ? stored.grant?.sharer_id : null);
+    if (typeof sharer !== "string") return false;
+    const book = await client.vault.contacts_list();
+    return book.some((/** @type {any} */ c) => hex16.encode(c.account_id) === sharer);
+  }
+
   /** The share ends here: closed, out of the list and the store. Its floor stays in the book. @param {string} id */
   async function end(id) {
     const entry = entries.get(id);
-    if (entry) closeEntry(entry);
+    if (entry) {
+      closeEntry(entry);
+      dropKept(entry);
+    }
     entries.delete(id);
     await shared.remove(await store.open(), where, id);
   }
@@ -259,7 +342,8 @@ export function createSharedFeed({
   }
 
   /**
-   * Opens the grant of an entry. A refusal closes it and takes it off the store (it waits under Sharing).
+   * Opens the grant of an entry. A refusal shows it under Sharing; a copy that checked out before stays (kept, in the list
+   * and the store) unless its sharer is no longer in the book, and a share without one is taken off the store.
    * A grant sealed to a newer generation than the open keys waits for them (and the caller is told, to read the keys again);
    * once the keys were read from the server (`fresh`) and still do not open it, it is refused like any grant that does not
    * open (`decrypt`), and the same claim at the same open generation is refused at once from then on: a server cannot hide a
@@ -267,10 +351,11 @@ export function createSharedFeed({
    * @param {Entry} entry @param {{ fresh?: boolean }} [how] @returns {Promise<boolean>}
    */
   async function openGrant(entry, { fresh = false } = {}) {
-    closeEntry(entry);
+    keepCurrent(entry);
     const g = entry.grant;
     try {
       entry.share = await client.vault.share_open(grantOf(g), publicOf(g.sharer_id, g.sharer_keys));
+      entry.opened = g;
       entry.state = "open";
       entry.code = null;
       entry.bookRev = bookRev;
@@ -304,7 +389,10 @@ export function createSharedFeed({
       entry.state = /** @type {Entry["state"]} */ (GRANT_STATES[/** @type {keyof typeof GRANT_STATES} */ (code)] ?? "refused");
       entry.code = code;
       entry.view = null;
-      await shared.remove(await store.open(), where, g.share_id);
+      if (!(await keepsCopy(entry))) {
+        dropKept(entry);
+        await shared.remove(await store.open(), where, g.share_id);
+      }
       return false;
     }
   }
@@ -358,6 +446,7 @@ export function createSharedFeed({
     }
     entry.row = row;
     entry.rowCode = null;
+    dropKept(entry); // the new copy checked out: it replaces the kept one
     await shared.put(await store.open(), where, { shareId: entry.grant.share_id, grant: entry.grant, row });
     await raiseFloor(entry, row.rev);
   }
@@ -460,6 +549,8 @@ export function createSharedFeed({
             entry.row = null;
             entry.view = null;
           }
+        } else {
+          await adoptKept(entry);
         }
       }
       if (grant.rev > (entry.row?.rev ?? 0)) {
@@ -487,6 +578,31 @@ export function createSharedFeed({
   }
   /** @type {Map<string, string>} */
   let byAccount = new Map();
+
+  /**
+   * The copy of a share the list shows: the current one when it checks out, else the kept last good one, else none.
+   * @param {Entry} entry
+   * @returns {{ grant: Record<string, any>, share: number, row: Record<string, any>, view: any } | null}
+   */
+  function copyOf(entry) {
+    if (entry.state === "open" && good(entry)) {
+      return { grant: entry.grant, share: /** @type {number} */ (entry.share), row: /** @type {Record<string, any>} */ (entry.row), view: entry.view };
+    }
+    return entry.kept ?? null;
+  }
+
+  /**
+   * Why the list shows the last good copy of a share instead of what the server shows now: the sharer's key changed, or is
+   * older than this device confirmed, or a grant or the newest row was refused. Null when nothing was refused (also while a
+   * share waits for the own keys of a newer generation).
+   * @param {Entry} entry
+   * @returns {"key_changed" | "key_older" | "refused" | null}
+   */
+  function refusalOf(entry) {
+    if (entry.state === "open") return entry.rowCode !== null ? "refused" : null;
+    if (entry.state === "keys") return null;
+    return entry.state === "key_changed" || entry.state === "key_older" ? entry.state : "refused";
+  }
 
   const feed = {
     /**
@@ -531,7 +647,10 @@ export function createSharedFeed({
         }
       }
       handles.clear();
-      for (const entry of entries.values()) closeEntry(entry);
+      for (const entry of entries.values()) {
+        closeEntry(entry);
+        dropKept(entry);
+      }
       entries.clear();
       byAccount = new Map();
       inflight = null;
@@ -563,7 +682,13 @@ export function createSharedFeed({
           continue;
         }
         any = true;
-        if (row === null) continue;
+        if (row === null) {
+          // A copy kept from before the wait opens through the new grant when it can (the same item key, sealed anew).
+          if ((await adoptKept(entry)) && entry.row !== null) {
+            await shared.put(await store.open(), where, { shareId: entry.grant.share_id, grant: entry.grant, row: entry.row });
+          }
+          continue;
+        }
         const share = entry.share;
         try {
           entry.view = await viewOf(entry, row);
@@ -615,15 +740,17 @@ export function createSharedFeed({
       /** @type {SharedSummary[]} */
       const out = [];
       for (const [id, entry] of entries) {
-        if (entry.state !== "open" || entry.share === null || entry.row === null || entry.view === null) continue;
-        const by = byAccount.get(entry.grant.sharer_id);
+        const copy = copyOf(entry);
+        if (copy === null) continue;
+        const by = byAccount.get(copy.grant.sharer_id);
         if (typeof by !== "string" || by === "") continue; // only a confirmed sharer, named from the book
-        const v = entry.view;
+        const refused = refusalOf(entry);
+        const v = copy.view;
         out.push({
           id,
-          itemId: entry.grant.item_id,
-          sharerId: entry.grant.sharer_id,
-          rev: entry.row.rev,
+          itemId: copy.grant.item_id,
+          sharerId: copy.grant.sharer_id,
+          rev: copy.row.rev,
           type: String(v.item_type ?? ""),
           name: String(v.name ?? ""),
           favorite: false,
@@ -642,7 +769,7 @@ export function createSharedFeed({
           conflict: false,
           readOnly: true,
           folders: [],
-          shared: { by, verified: true },
+          shared: { by, verified: true, ...(refused === null ? {} : { refused }) },
           source: "shared",
         });
       }
@@ -657,10 +784,11 @@ export function createSharedFeed({
      */
     async open(id) {
       const entry = typeof id === "string" ? entries.get(id) : undefined;
-      if (!running || !entry || entry.state !== "open" || entry.share === null || entry.row === null || !byAccount.has(entry.grant.sharer_id)) {
+      const copy = entry ? copyOf(entry) : null;
+      if (!running || copy === null || !byAccount.has(copy.grant.sharer_id)) {
         throw Object.assign(new Error("not_found"), { code: "not_found" });
       }
-      const handle = await client.vault.open_shared_item(entry.share, rowOf(entry.row), await deviceFloor(entry.grant));
+      const handle = await client.vault.open_shared_item(copy.share, rowOf(copy.row), await deviceFloor(copy.grant));
       handles.add(handle);
       const close = async () => {
         if (!handles.delete(handle)) return;
@@ -685,7 +813,8 @@ export function createSharedFeed({
       for (const [id, entry] of entries) {
         // A share that waits for the device's own keys waits for nothing of the user's: the page says the keys wait.
         if (entry.state === "keys") continue;
-        if (entry.state !== "open") waiting.push({ shareId: id, sharerId: entry.grant.sharer_id, sharerEmail: entry.grant.sharer_email, state: entry.state, code: entry.code });
+        // `kept`: the last good copy of the share is still shown (marked), while it waits.
+        if (entry.state !== "open") waiting.push({ shareId: id, sharerId: entry.grant.sharer_id, sharerEmail: entry.grant.sharer_email, state: entry.state, code: entry.code, kept: (entry.kept ?? null) !== null });
         else if (entry.rowCode !== null) refused.push({ shareId: id, code: entry.rowCode });
       }
       return { offline, restored, recordUnreadable, recordFull, bookCode, lastRound, waiting, refused };
