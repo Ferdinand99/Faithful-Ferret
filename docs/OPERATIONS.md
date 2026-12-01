@@ -130,13 +130,16 @@ offer to accept the older state.
    Without `--yes` it changes nothing. Before anything is written it checks the set (the files, the fingerprint, a
    newer migration than this build knows, a trigger or view that the schema does not have) and refuses a set that does
    not pass; nothing has changed then. It prints the new restore epoch, how many sessions it ended, how many devices it
-   signed out, how many pending invitations it revoked, how many accounts got the restore in their log, and the folder
-   the old files went to, for example `restored 1 vault: restore epoch is now 1763640000, 4 sessions ended, 2 devices
-   signed out, 1 invitation revoked, the restore is in the log of 2 accounts, the files that were there are in
-   <data>/pre-restore-<time>`. If it warns that the epoch of the data that was there could not be read, follow the warning: bump again with
-   `--at-least` above any epoch clients may have seen, before you start the server.
+   signed out, how many pending invitations it revoked, how many shares it paused, how many accounts got the restore in
+   their log, and the folder the old files went to, for example `restored 2 vaults: restore epoch is now 1763640000, 4
+   sessions ended, 2 devices signed out, 1 invitation revoked, 3 shares paused, the restore is in the log of 2 accounts,
+   the files that were there are in <data>/pre-restore-<time>`. If it warns that the epoch of the data that was there
+   could not be read, follow the warning: bump again with `--at-least` above any epoch clients may have seen, before you
+   start the server.
 4. **Start the server** and ask the users to reload every open vault tab: a tab loaded before a deploy still runs the
-   old scripts, and those refuse the answers of a newer server.
+   old scripts, and those refuse the answers of a newer server. If the restore paused shares, ask the people who share
+   items to open **Sharing** in the web vault or the extension and go over them (see [sharing](#sharing-between-accounts)
+   below): nothing they shared is visible to the recipients again until they do.
 5. **Check the Users page** of the admin pages (below). The accounts are as the set had them: an account that was
    disabled after the set was made is **active again**, and an account that was deleted after it is back with its
    vault. Disable or delete them again. Every invitation that was open in the set is revoked by the restore (a link that
@@ -208,10 +211,11 @@ Do it with the server stopped:
    It uses the same rule as the restore (`--at-least <n>` works too) and ends everything that the copy brought back, exactly
    like `ferret backup restore`: every session, hand-over, login state and pending registration, every pending sign-in code,
    every pending invitation, every device token (the devices are revoked and their tokens deleted), and a raised
-   `session_version` for every user, all in the same transaction as the bump, which also writes the restore in the
-   log of every account. It prints the new epoch and what it ended, for example `restore epoch is now 1763640000 (1 vault
-   raised); 4 sessions ended, 2 sign-in codes revoked, 1 invitation revoked, 3 devices signed out; the restore is in the
-   log of 2 accounts`. Without `--yes` it changes nothing. After a restore by hand, a volume snapshot or a rollback
+   `session_version` for every user, and every share paused (as after a restore, see
+   [sharing](#sharing-between-accounts) below), all in the same transaction as the bump, which also writes the restore in
+   the log of every account. It prints the new epoch and what it ended, for example `restore epoch is now 1763640000 (2
+   vaults raised); 4 sessions ended, 2 sign-in codes revoked, 1 invitation revoked, 3 devices signed out, 3 shares
+   paused; the restore is in the log of 2 accounts`. Without `--yes` it changes nothing. After a restore by hand, a volume snapshot or a rollback
    (below), everyone therefore signs in again, every device with tokens signs in again with the master password, and a
    sign-in code or an invitation that was made before has to be made again. A bump right
    after `ferret backup restore` only logs everyone out once more (and writes the restore in the logs a second time), which
@@ -297,12 +301,56 @@ server can read or change a master password.
   **The account stays in the backup sets** that were made before the deletion, and in their encrypted copies, until
   those run out under the retention rules (`FERRET_BACKUP_KEEP_DAYS` and `FERRET_COPY_KEEP_DAYS`, 30 days by default;
   the three newest sets are kept in any case), and a restore of such a set brings it back. If the person asked for the
-  data to be gone, tell them it is gone from backups only when the last of those sets has run out.
+  data to be gone, tell them it is gone from backups only when the last of those sets has run out. Before the e-mail is
+  typed, the deletion step says what the account shares: "Sharing: it shares N items with M people, and has received K.
+  Deleting it ends these shares." (see [sharing](#sharing-between-accounts) below).
 * **The log.** Every action on another account is written in that account's log, in the same transaction as the change
   (a sign-in code right after it, see above), with the administrator's e-mail, and the person sees it on the
-  **Activity** page of the web vault. A deletion leaves no log (the log goes with the account); the server's own log has
-  one line with the administrator's and the account's ids and the time. No page and no route can change or delete a line
-  of the log.
+  **Activity** page of the web vault. A deletion leaves no log of the account (the log goes with it); the server's own
+  log has one line with the administrator's and the account's ids and the time, and each account that shared with it or
+  received from it gets "Shares ended" in its log (below). No page and no route can change or delete a line of the log.
+
+## Sharing between accounts
+
+A person can share an item of her vault with another account on the same server, in the web vault or in the browser
+extension. Both compare a 30-digit sharing code once (on a call or face to face), and the recipient sees the item, read
+only, beside her own, until the person who shares stops it. The item stays encrypted: the server stores the item key
+sealed to the recipient's public key and the signatures that let her check it, and it cannot open, change or redirect a
+share (the design is in `docs/design/phase-1-security-design.md`, § 4.4, § 4.5 and § 8.9).
+
+* **Sharing keys.** An account gets its sharing keys the first time it opens its vault in a client of this version (the
+  web vault, or an extension of the same version). Until then it cannot receive a share: the person who wants to share
+  with it is told that it "has no sharing keys yet" and gets them the next time it opens its vault. Nothing is needed on
+  the server for this.
+* **What you see as the administrator.** Nothing of the shares themselves: there is no action on shares, and the Users
+  page shows no share and no shared item. Only the deletion step shows the counts (above). Making, stopping and
+  continuing a share are the account's own.
+* **Disable** leaves the shares in place, both ways. A disabled recipient reads nothing until she is enabled (her sessions
+  and devices ended), and the items of a disabled person who shares stay shared at their last version. Nobody can start a
+  new share with a disabled account.
+* **Deleting an account ends its shares**, both ways, in the same step: its shares, its sharing keys and its contacts go
+  with it. Each account that shared items with it or received items from it gets "Shares ended: an account you shared
+  with was deleted" on its Activity page, with your e-mail. The items it shared leave its recipients' lists at their next
+  sync, and the client of a person who shared with it gives those items a new key at her next sync, so the deleted
+  account's old key opens nothing written afterwards. The shares stay in the backup sets made before the deletion, like the rest of the account.
+* **Backups hold the shares.** The sharing tables are in the database, so every backup set has them and nothing extra is
+  set up. A set made before the upgrade to this version restores into it with no shares.
+* **A restore pauses every share.** `ferret backup restore` and `restore-epoch bump` pause every share in the same step
+  that raises the restore epoch, and print how many (`3 shares paused`); the server's log says `the restore paused every
+  share`. A paused share is not shown to its recipient, so a share that was stopped after the set was made does not come
+  back to life. The person who shares sees "The server was restored. 3 shares wait: review them", and under **Sharing**
+  each paused share has "Continue sharing" and "Stop sharing". Both give the item a new key before anyone sees it again.
+  So after a restore, **ask the people who share to open Sharing and go over their shares**; there is nothing for you to
+  resume on the server. A set made before an account rotated its sharing keys, or before it had any, brings back the
+  older keys: its devices then make newer ones, and its contacts see "Key changed" and compare the codes again. That is
+  expected after a restore, and their contacts may also see "The data of <e-mail> was restored".
+* **Older clients.** The upgrade adds sharing beside what is there, and an older extension or an older tab that stays
+  open keeps working: it shows no shared item and nothing wrong. An older client of a person who shares can still edit
+  and delete her own shared item. An edit reaches the recipients when a client of this version of hers next syncs (it
+  signs the new version for them; until then they keep the last version she signed), and a deletion ends the share. Ask
+  everyone to update the extension, and to reload open vault tabs after the upgrade, as after any deploy.
+* **Limits.** At most 10 recipients per item, 1 000 shares out and 1 000 in per account, 100 contacts per account, and
+  20 lookups of an e-mail a minute per account. The e-mail of a lookup is never in an address or a log line.
 
 ## The stack for real data
 
@@ -449,6 +497,11 @@ that is older than this one the vault pages of that build cannot open the browse
 vault address is cleared in the browser, and clearing it removes the local cache, the changes that were not sent yet and
 the remembered state of the server. So roll the server back only together with a restore, ask users to send their
 changes first where you can, and tell them to clear the site data of the vault address afterwards.
+
+Sharing (`0011`) does the same once more: the vault page of that version creates the store `shared` (what the
+browser keeps of the items shared with the person) and raises the database version to 4. A rollback to a build before sharing therefore needs the
+same clearing of the site data, and the database itself refuses an older server build as above. A rollback also drops
+every share made since the copy was taken, and the restore that goes with it pauses the rest (above).
 
 ## The rule for unlocking with a PIN
 
