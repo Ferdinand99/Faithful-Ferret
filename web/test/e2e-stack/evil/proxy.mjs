@@ -126,6 +126,14 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
   const recorder = createRecorder({ now });
   const sharing = createSharingMemory({ now });
   let active = activate({ mode: "honest", params: {} }, recorder, random);
+  /** How many answers each mode reshaped (its lie was told), and how many it could not tell. @type {Record<string, number>} */
+  let reshaped = {};
+  /** @type {Record<string, number>} */
+  let unserved = {};
+  /** @param {Record<string, number>} counts */
+  const bump = (counts) => {
+    counts[active.mode] = (counts[active.mode] ?? 0) + 1;
+  };
 
   /**
    * Sends the request on to `upstream`. `onResponse` gets the real answer and
@@ -185,7 +193,10 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
     const shaped = kind === "changes" || kind === "items" || kind === "checkpoint";
     if (shaped) {
       const early = preempt(active, { route: kind, query: url.searchParams });
-      if (early) return sendJson(res, early.status, early.json);
+      if (early) {
+        bump(reshaped);
+        return sendJson(res, early.status, early.json);
+      }
     }
     /** @type {Buffer} */
     let body;
@@ -199,6 +210,7 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
       // The write reaches the real server and is kept there; its answer is read to the end and dropped on the way back, so the
       // client sees a broken connection and cannot know whether the write was taken.
       active.params.count -= 1;
+      bump(reshaped);
       log("mode drop_put_answer: dropped the answer to an item write");
       return forward(upstreamVault, req, res, body, (answer) => {
         answer.resume();
@@ -209,7 +221,10 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
     if (kind === "put_checkpoint") {
       // A forked session's checkpoint stays in its own branch and is not sent on.
       const kept = interceptCheckpointPut(active, { sid }, parseJson(body));
-      if (kept) return sendJson(res, kept.status, kept.json);
+      if (kept) {
+        bump(reshaped);
+        return sendJson(res, kept.status, kept.json);
+      }
     }
     // The answers that are read are not compressed, so that they can be parsed.
     forward(upstreamVault, req, res, body, (answer) => bufferedAnswer(kind, url, sid, body, res, answer), shaped ? (name) => name === "accept-encoding" : undefined);
@@ -240,6 +255,7 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
           if (lie !== null) {
             out = Buffer.from(JSON.stringify(lie.json));
             status = lie.status;
+            bump(reshaped);
             log(`mode ${active.mode}: reshaped ${kind}`);
             for (let i = headers.length - 2; i >= 0; i -= 2) if (["etag", "content-md5"].includes(headers[i].toLowerCase())) headers.splice(i, 2);
           }
@@ -276,6 +292,8 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
         const headers = pairs(answer.rawHeaders, (name) => name === "content-length");
         let out = raw;
         let status = answer.statusCode ?? 502;
+        // Every attempt to write user keys counts, whatever the answer.
+        if (kind === "s_keys_put") sharing.noteKeyWrite();
         const json = readableSharing(kind, status) && !answer.headers["content-encoding"] ? parseJson(raw) : undefined;
         if (json !== undefined) {
           const where = { kind, path: url.pathname, who };
@@ -285,7 +303,8 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
             if (lie !== null) {
               out = Buffer.from(JSON.stringify(lie.json));
               status = lie.status;
-              log(`mode ${active.mode}: reshaped ${kind}`);
+              bump(lie.unserved === true ? unserved : reshaped);
+              log(lie.unserved === true ? `mode ${active.mode}: COULD NOT tell its lie for ${kind}, answered ${status}` : `mode ${active.mode}: reshaped ${kind}`);
               for (let i = headers.length - 2; i >= 0; i -= 2) if (["etag", "content-md5"].includes(headers[i].toLowerCase())) headers.splice(i, 2);
             }
           }
@@ -330,7 +349,7 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
       // The ids of a share that `inject_share` made up are named, so a test can look for them.
       const shown = () => ({ mode: active.mode, params: active.params, since: active.since, ...(active.mode === "inject_share" ? { injected: active.sharing.injected } : {}) });
       if (req.method === "GET" && pathname === "/mode") return sendJson(res, 200, shown());
-      if (req.method === "GET" && pathname === "/recorded") return sendJson(res, 200, { ...recorder.summary(), sharing: sharing.summary() });
+      if (req.method === "GET" && pathname === "/recorded") return sendJson(res, 200, { ...recorder.summary(), sharing: sharing.summary(), reshaped, unserved });
       if (req.method === "POST" && pathname === "/mode") {
         const parsed = parseMode(parseJson(await readBody(req, 64 * 1024)));
         active = activate(parsed, recorder, random);
@@ -341,6 +360,8 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
         await readBody(req, 64 * 1024);
         recorder.clear();
         sharing.clear();
+        reshaped = {};
+        unserved = {};
         active = activate({ mode: "honest", params: {} }, recorder, random);
         log("reset");
         return sendJson(res, 200, { mode: active.mode, params: active.params, since: active.since });

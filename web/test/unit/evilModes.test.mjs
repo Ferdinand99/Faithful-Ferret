@@ -765,7 +765,7 @@ describe("evil modes", () => {
     // The summary is counts, never content: of sharing, counts and the ids of the shares that were made (no key, no body).
     await r.put(A, live(0, 1));
     const summary = JSON.parse((await call(r.ports.control, "GET", "/recorded")).body.toString("utf8"));
-    assert.deepEqual(Object.keys(summary).sort(), ["checkpoints", "items", "now", "sharing", "top_seq", "versions"]);
+    assert.deepEqual(Object.keys(summary).sort(), ["checkpoints", "items", "now", "reshaped", "sharing", "top_seq", "unserved", "versions"]);
     assert.deepEqual(Object.keys(summary.sharing).sort(), ["books", "grants", "key_writes", "shares_made"]);
     assert.equal(summary.items, 1);
   });

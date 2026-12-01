@@ -234,6 +234,7 @@ describe("evil sharing modes", () => {
     assert.deepEqual(stale, { ...row(SHARE_1, ITEM_1, 3), row_sig: row(SHARE_1, ITEM_1, 1).row_sig }, "the newest body with the oldest signature");
     await r.mode("hide_share", { share: SHARE_1 });
     assert.deepEqual((await r.send("GET", "/api/sharing/inbox")).json.shares.map((/** @type {any} */ s) => s.share_id), [SHARE_2]);
+    assert.equal((await r.recorded()).reshaped.replay_shared_old, 1, "one row was replayed");
     const hidden = await r.send("GET", `/api/sharing/rows/${SHARE_1}`);
     assert.deepEqual([hidden.status, hidden.json], [404, { error: "not_found" }]);
   });
@@ -271,24 +272,47 @@ describe("evil sharing modes", () => {
     await r.mode("rollback_contacts");
     r.up.answers.set("GET /api/sharing/contacts", [200, { rev: 2, blob: b64(300, 2) }]);
     assert.deepEqual((await r.send("GET", "/api/sharing/contacts", SID_A)).json, { rev: 1, blob: b64(300, 1) });
-    // B's book has no older revision: the real answer.
+    // B's book has no older revision: the lie cannot be told, and the answer says so loudly (never the real book as if lied).
     r.up.answers.set("GET /api/sharing/contacts", [200, { rev: 1, blob: b64(300, 9) }]);
-    assert.deepEqual((await r.send("GET", "/api/sharing/contacts", SID_B)).json, { rev: 1, blob: b64(300, 9) });
+    const none = await r.send("GET", "/api/sharing/contacts", SID_B);
+    assert.deepEqual([none.status, none.json], [502, { error: "evil_no_older_book" }]);
+    assert.equal((await r.recorded()).unserved.rollback_contacts, 1);
     // A renewed token (another who) that reads A's current book is still A.
     r.up.answers.set("GET /api/sharing/contacts", [200, { rev: 2, blob: b64(300, 2) }]);
     assert.deepEqual((await r.send("GET", "/api/sharing/contacts", "session-a-renewed-0000")).json, { rev: 1, blob: b64(300, 1) });
+    // The control port counts the answers the lie was told in.
+    assert.equal((await r.recorded()).reshaped.rollback_contacts, 2);
   });
 
   it("hide_own_keys_answers_404_to_one_session_and_key_writes_are_counted", async () => {
     const r = await rig();
     r.up.answers.set("GET /api/sharing/keys/self", [200, { ...keys(1, 1), keys_wrap: b64(104, 3), vk_epoch: 1 }]);
-    r.up.answers.set("PUT /api/sharing/keys/self", [201, {}]);
+    r.up.answers.set("PUT /api/sharing/keys/self", [409, { error: "conflict" }]);
     await r.mode("hide_own_keys", { sid: SID_B });
     assert.equal((await r.send("GET", "/api/sharing/keys/self", SID_B)).status, 404);
     assert.equal((await r.send("GET", "/api/sharing/keys/self", SID_A)).status, 200);
     assert.equal((await r.recorded()).sharing.key_writes, 0);
+    // An attempt counts whatever the server answers (here a 409).
     await r.send("PUT", "/api/sharing/keys/self", SID_A, { ...keys(1, 1), keys_wrap: b64(104, 3), vk_epoch: 1 });
     assert.equal((await r.recorded()).sharing.key_writes, 1);
+    assert.deepEqual((await r.recorded()).reshaped, { hide_own_keys: 1 });
+  });
+
+  it("sharing_modes_leave_the_sync_routes_alone_and_count_nothing_there", async () => {
+    const r = await rig();
+    const feed = '{"changes":[{"id":"' + ITEM_1 + '","rev":1,"seq":1,"deleted":false,"blob":"AA","tag":"BB"}],"latest_seq":1,"vk_epoch":1,"restore_epoch":0,"restore_seq":0,"has_more":false}';
+    r.up.answers.set("GET /api/sync/changes?since=0", [200, feed]);
+    const params = /** @type {Record<string, object>} */ ({
+      swap_user_keys: { email: "a@example.test" }, older_user_keys: { email: "a@example.test" }, forge_grant: {}, swap_seal: { a: SHARE_1, b: SHARE_2 },
+      inject_share: { email: "a@example.test" }, replay_shared_old: { share: SHARE_1 }, hide_share: { share: SHARE_1 }, hide_stop: { share: SHARE_1 },
+      forge_row: { share: SHARE_1 }, rollback_contacts: {}, hide_own_keys: { sid: SID_B },
+    });
+    for (const [mode, p] of Object.entries(params)) {
+      await r.mode(mode, p);
+      const got = /** @type {any} */ (await call(/** @type {any} */ (r.proxy).servers.vault.address().port, "GET", "/api/sync/changes?since=0", { headers: cookie(SID_B) }));
+      assert.equal(got.body.toString(), feed, mode);
+    }
+    assert.deepEqual((await r.recorded()).reshaped, {});
   });
 
   it("the_shares_made_are_listed_on_the_control_port", async () => {

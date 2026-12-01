@@ -33,7 +33,7 @@
 //                               signature of the oldest row seen
 //   rollback_contacts {rev?}    `GET /api/sharing/contacts` answers an older        contacts_older: refused, the newer book
 //                               revision of the caller's own book that the proxy   stays in use; a contact removed since is
-//                               saw (the oldest, or `rev`)                          never confirmed again by it
+//                               saw (the oldest, or `rev`); 502 when it saw none    never confirmed again by it
 //   hide_own_keys {sid}         `GET /api/sharing/keys/self` of the session         no new keys: a device that has its keys
 //                               answers 404                                         pinned refuses and warns
 //
@@ -355,11 +355,13 @@ export function createSharingMemory({ now = Date.now, maxPerList = 256 } = {}) {
         case "s_contacts_put":
           if (sent && isText(sent.blob)) noteBook(json.rev, sent.blob, req.who);
           return;
-        case "s_keys_put":
-          keyWrites += 1;
-          return;
         default:
       }
+    },
+
+    /** One attempt to write user keys (`PUT keys/self`), whatever the server answered. */
+    noteKeyWrite() {
+      keyWrites += 1;
     },
 
     /** The keys of `email` that were seen, oldest first. @param {string} email */
@@ -400,6 +402,7 @@ export function createSharingMemory({ now = Date.now, maxPerList = 256 } = {}) {
     /** For the control port: the shares that were made (ids only), and counts. */
     summary: () => ({
       shares_made: made.map((m) => ({ share_id: m.share_id, item_id: m.item_id, recipient_id: m.recipient_id, t: m.t })),
+      // Attempts, not only the ones the server took.
       key_writes: keyWrites,
       grants: grants.size,
       books: books.length,
@@ -433,7 +436,7 @@ const whoMatches = (who, sid) => who !== null && who.startsWith(sid);
  * @param {{ kind: string, path: string, who: string | null }} req
  * @param {number} status @param {any} json
  * @param {(n: number) => Uint8Array} [random]
- * @returns {{ status: number, json: any } | null}
+ * @returns {{ status: number, json: any, unserved?: boolean } | null} `unserved`: the mode could not tell its lie here
  */
 export function shapeSharing(active, memory, recorder, req, status, json, random = randomBytes) {
   const p = active.params;
@@ -551,7 +554,10 @@ export function shapeSharing(active, memory, recorder, req, status, json, random
       if (req.kind !== "s_contacts" || status !== 200 || !Number.isSafeInteger(json.rev) || !isText(json.blob)) return null;
       const older = memory.booksWith(json.rev, json.blob, req.who).filter((b) => b.rev < json.rev);
       const pick = p.rev === undefined ? older[0] : older.find((b) => b.rev === p.rev);
-      return pick ? ok({ rev: pick.rev, blob: pick.blob }) : null;
+      // No older book of this account was seen: the lie cannot be told, and the answer says so (a 502 the control port
+      // counts as unserved) rather than passing the real book through as if it were the lie.
+      if (!pick) return { status: 502, json: { error: "evil_no_older_book" }, unserved: true };
+      return ok({ rev: pick.rev, blob: pick.blob });
     }
     case "hide_own_keys":
       return req.kind === "s_keys" && status === 200 && whoMatches(req.who, p.sid) ? { status: 404, json: { error: "not_found" } } : null;
