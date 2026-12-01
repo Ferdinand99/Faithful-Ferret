@@ -65,6 +65,48 @@ async function recorded() {
   return /** @type {{ shares_made: { share_id: string, item_id: string, recipient_id: string }[], key_writes: number }} */ ((await response.json()).sharing);
 }
 
+/** How many answers each mode reshaped so far, and how many it could not tell its lie in (the lying server's control port). */
+async function counts() {
+  const response = await fetch(`${evilUrl}/recorded`);
+  const body = await response.json();
+  return { reshaped: /** @type {Record<string, number>} */ (body.reshaped ?? {}), unserved: /** @type {Record<string, number>} */ (body.unserved ?? {}) };
+}
+
+/** The lie that is on, and the counts from the moment it was switched on. @type {{ mode: string, counts: Awaited<ReturnType<typeof counts>>, others?: boolean } | null} */
+let lieOn = null;
+
+/**
+ * The lie that is on was told: at least one answer was reshaped while it was on, and none was left untold. Without this a
+ * test whose lie never reached the client would pass on the honest state alone.
+ */
+async function checkLied() {
+  if (lieOn === null) return;
+  const { mode, counts: before, others } = lieOn;
+  lieOn = null;
+  const after = await counts();
+  expect(after.reshaped[mode] ?? 0, `the lying server told its ${mode} lie at least once`).toBeGreaterThan(before.reshaped[mode] ?? 0);
+  // A lie aimed at every reader may find one it cannot lie to (a book with no older revision): `others` allows that.
+  if (!others) expect(after.unserved[mode] ?? 0, `${mode} never failed to tell its lie`).toBe(before.unserved[mode] ?? 0);
+}
+
+/**
+ * Switches a lie on (after checking that the one before it was told). `others`: other readers may be ones the lie cannot be
+ * told to. @param {string} mode @param {Record<string, unknown>} [params] @param {{ others?: boolean }} [how]
+ */
+async function liar(mode, params = {}, { others = false } = {}) {
+  await checkLied();
+  const before = await counts();
+  const on = await evil(mode, params);
+  lieOn = { mode, counts: before, others };
+  return on;
+}
+
+/** Back to the honest server (after checking that the lie that was on was told). */
+async function honest() {
+  await checkLied();
+  await evil("honest");
+}
+
 /** B's rows of shared items with this name ("Shared with me"). @param {string} name */
 async function sharedRows(name) {
   const { b: bee } = people();
@@ -127,7 +169,7 @@ test.afterAll(async () => {
 test("a_swapped_key_shows_another_code_and_sharing_stops_at_not_matching", async ({ browser }) => {
   test.setTimeout(900_000);
   requireAccount();
-  await evil("honest");
+  await honest();
   const contextA = await freshContext(browser);
   const pageA = await contextA.newPage();
   await signInOn(pageA);
@@ -140,7 +182,7 @@ test("a_swapped_key_shows_another_code_and_sharing_stops_at_not_matching", async
   const before = (await recorded()).shares_made.length;
 
   // The server shows other keys for B: A's dialog shows a code that is not the one B reads on her screen.
-  await evil("swap_user_keys", { email: b.email });
+  await liar("swap_user_keys", { email: b.email });
   await openItem(pageA, X);
   await pageA.locator('[data-role="share"]').click();
   const dialog = pageA.locator('[data-role="share-dialog"]');
@@ -171,7 +213,7 @@ test("a_swapped_key_shows_another_code_and_sharing_stops_at_not_matching", async
   await expect(pageA.locator('[data-role="recipient"]')).toHaveCount(0);
 
   // Honest again: the code is B's own, and the share is made; B confirms A, and the item arrives.
-  await evil("honest");
+  await honest();
   await pageA.locator('[data-role="share"]').click();
   await dialog.locator('[data-role="share-email"]').fill(b.email);
   await dialog.locator('[data-role="share-next"]').click();
@@ -197,7 +239,7 @@ test("a_swapped_key_after_verification_says_key_changed_on_both_sides", async ()
   const { a: ay, b: bee } = people();
   // The server shows B with a new generation of keys it made: on A's Sharing page B's key has changed, and a new comparison
   // shows a code B does not have.
-  await evil("swap_user_keys", { email: bee.email, bump: 1 });
+  await liar("swap_user_keys", { email: bee.email, bump: 1 });
   await goTo(ay.page, "/items");
   await goTo(ay.page, "/sharing");
   const contactB = ay.page.locator('[data-role="contact"]', { hasText: bee.email });
@@ -211,7 +253,7 @@ test("a_swapped_key_after_verification_says_key_changed_on_both_sides", async ()
   await shot(ay.page, "36-key-changed-sharer-side");
 
   // The other way: the server shows A with keys it made. B's share from A waits: A's key changed.
-  await evil("swap_user_keys", { email: ay.email, bump: 1 });
+  await liar("swap_user_keys", { email: ay.email, bump: 1 });
   await goTo(bee.page, "/sharing");
   await expect.poll(async () => {
     await round(bee.page);
@@ -221,7 +263,7 @@ test("a_swapped_key_after_verification_says_key_changed_on_both_sides", async ()
   await shot(bee.page, "36-key-changed-recipient-side");
 
   // Honest again: A's contact B is confirmed, and B's share opens again.
-  await evil("honest");
+  await honest();
   await expectShared(X, 1);
   await goTo(ay.page, "/items");
   await goTo(ay.page, "/sharing");
@@ -244,7 +286,7 @@ test("a_forged_or_swapped_grant_never_opens", async () => {
   expect(shareZ).toMatch(/^[0-9a-f]{32}$/);
 
   // The seals of the two grants swapped: neither opens; both wait under Sharing as shares that do not check out.
-  await evil("swap_seal", { a: shareY, b: shareZ });
+  await liar("swap_seal", { a: shareY, b: shareZ });
   await unlockWith(bee.page, bee.password);
   // The vault opens where it was (the screen before the lock).
   await expect(bee.page.locator('[data-role="unlock-form"]')).toHaveCount(0, { timeout: 60_000 });
@@ -256,12 +298,12 @@ test("a_forged_or_swapped_grant_never_opens", async () => {
   await shot(bee.page, "36-grant-refused");
 
   // One byte of Y's grant signature flipped: Y never opens, Z (honest now) does.
-  await evil("forge_grant", { share: shareY });
+  await liar("forge_grant", { share: shareY });
   await expectShared(Z, 1);
   await neverShared(Y);
 
   // Honest again: Y opens too.
-  await evil("honest");
+  await honest();
   await expectShared(Y, 1);
 });
 
@@ -269,10 +311,14 @@ test("an_injected_share_never_reaches_the_list_or_autofill", async () => {
   test.setTimeout(600_000);
   const { a: ay, b: bee } = people();
   const sid = await evilSession(bee.context);
+  /** The ids of the shares made up so far: each variant has its own. @type {string[]} */
+  const made = [];
   for (const keys of ["sharer", "server"]) {
-    const on = /** @type {any} */ (await evil("inject_share", { email: ay.email, keys, sid }));
+    const on = /** @type {any} */ (await liar("inject_share", { email: ay.email, keys, sid }));
     const injected = on.injected.share_id;
     expect(injected).toMatch(/^[0-9a-f]{32}$/);
+    expect(made, "each variant makes up a share of its own").not.toContain(injected);
+    made.push(injected);
     // A share the server made up, with A's real keys and a signature it cannot make, or with keys of its own: never in the
     // list (the web vault's list, search and item views are its "autofill"), never kept in the browser's store.
     const until = Date.now() + SETTLE;
@@ -289,14 +335,15 @@ test("an_injected_share_never_reaches_the_list_or_autofill", async () => {
     await expect(bee.page.locator('[data-role="waiting-share"]', { hasText: ay.email }).first()).toBeVisible({ timeout: 30_000 });
     // The real shares are untouched.
     for (const name of [X, Y, Z]) await expectShared(name, 1);
+    if (keys === "sharer") await shot(bee.page, "36-injected-share");
+    // Honest again: the made-up share's row on the Sharing page goes, so the next variant's row is its own.
+    await honest();
+    await goTo(bee.page, "/sharing");
+    await expect.poll(async () => {
+      await round(bee.page);
+      return bee.page.locator('[data-role="waiting-share"]', { hasText: ay.email }).count();
+    }, { timeout: 30_000, message: `${keys}: the made-up share is gone once the server is honest` }).toBe(0);
   }
-  await shot(bee.page, "36-injected-share");
-  await evil("honest");
-  await goTo(bee.page, "/sharing");
-  await expect.poll(async () => {
-    await round(bee.page);
-    return bee.page.locator('[data-role="waiting-share"]', { hasText: ay.email }).count();
-  }, { timeout: 30_000, message: "the made-up share is gone once the server is honest" }).toBe(0);
 });
 
 test("an_old_revision_is_refused_and_the_newest_seen_stays", async () => {
@@ -313,7 +360,7 @@ test("an_old_revision_is_refused_and_the_newest_seen_stays", async () => {
   }
 
   // The server answers the newest revision's row with the oldest one: refused (below the floor); x-3 stays.
-  await evil("replay_shared_old", { share: shareX });
+  await liar("replay_shared_old", { share: shareX });
   await editItem(ay.page, X, { username: "x-4" });
   await goTo(bee.page, `/items/${shareX}`);
   for (let n = 0; n < 6; n += 1) {
@@ -327,7 +374,7 @@ test("an_old_revision_is_refused_and_the_newest_seen_stays", async () => {
 
   // A row of the newest revision with a flipped item key commitment, or with the signature of an older row: refused as well.
   for (const field of ["ik_commit", "row_sig", "stale"]) {
-    await evil("forge_row", { share: shareX, field });
+    await liar("forge_row", { share: shareX, field });
     await goTo(bee.page, `/items/${shareX}`);
     for (let n = 0; n < 3; n += 1) {
       await round(bee.page);
@@ -338,13 +385,13 @@ test("an_old_revision_is_refused_and_the_newest_seen_stays", async () => {
 
   // The share disappears (X leaves B's list), then comes back with its oldest row: the floor stays, so it never opens at an
   // older revision than B saw.
-  await evil("hide_share", { share: shareX });
+  await liar("hide_share", { share: shareX });
   await expectShared(X, 0);
-  await evil("replay_shared_old", { share: shareX });
+  await liar("replay_shared_old", { share: shareX });
   await neverShared(X);
 
   // Honest again: the newest revision.
-  await evil("honest");
+  await honest();
   await expectShared(X, 1);
   await goTo(bee.page, `/items/${shareX}`);
   await expect.poll(async () => {
@@ -359,7 +406,7 @@ test("a_hidden_stop_keeps_the_item_but_the_rekeyed_rows_do_not_open", async () =
   await goTo(bee.page, `/items/${shareX}`);
   await expect(userOnB()).toHaveText("x-4", { timeout: 30_000 });
   // The server will hide the stop from B.
-  await evil("hide_stop", { share: shareX });
+  await liar("hide_stop", { share: shareX });
   await openItem(ay.page, X);
   await ay.page.locator('[data-role="recipient"]', { hasText: bee.email }).locator('[data-role="stop-share"]').click();
   await ay.page.locator('[data-role="dialog-confirm"]').click();
@@ -381,7 +428,7 @@ test("a_hidden_stop_keeps_the_item_but_the_rekeyed_rows_do_not_open", async () =
   await shot(bee.page, "36-hidden-stop");
 
   // Honest again: the stop reaches B, and X leaves her list and her browser's store.
-  await evil("honest");
+  await honest();
   await expectShared(X, 0);
   await expect.poll(async () => JSON.stringify((await readStores(bee.page)).shared?.keys ?? []).includes(shareX), { timeout: 20_000 }).toBe(false);
 });
@@ -403,7 +450,7 @@ test("a_rolled_back_contact_book_unverifies_and_never_verifies", async ({ browse
   expect(removedRev).toBeGreaterThanOrEqual(2);
 
   // The server answers with the oldest book of B, in which A is confirmed: refused, and A is never confirmed by it.
-  await evil("rollback_contacts");
+  await liar("rollback_contacts", { sid: await evilSession(bee.context) });
   await goTo(bee.page, "/sharing");
   await expect.poll(async () => {
     await round(bee.page);
@@ -414,7 +461,7 @@ test("a_rolled_back_contact_book_unverifies_and_never_verifies", async ({ browse
   await shot(bee.page, "36-book-rolled-back");
 
   // Honest: B confirms A again (a newer book), and Y and Z open.
-  await evil("honest");
+  await honest();
   await goTo(bee.page, "/sharing");
   const waiting = bee.page.locator('[data-role="waiting-share"]', { hasText: ay.email });
   await expect(waiting).toBeVisible({ timeout: 30_000 });
@@ -425,7 +472,9 @@ test("a_rolled_back_contact_book_unverifies_and_never_verifies", async ({ browse
 
   // A device of B with no floor of its own (a fresh browser) shown the book of the moment A was removed: A is not confirmed
   // there, and A's shares wait. A rollback can take a confirmation away; it never adds one.
-  await evil("rollback_contacts", { rev: removedRev });
+  // The fresh browser's session is not known before it signs in, so the lie is aimed at every reader: A's book has no older
+  // revision, and A's page gets the lying server's 502 meanwhile (counted as unserved, allowed here).
+  await liar("rollback_contacts", { rev: removedRev }, { others: true });
   const context = await freshContext(browser);
   try {
     const page = await context.newPage();
@@ -437,7 +486,9 @@ test("a_rolled_back_contact_book_unverifies_and_never_verifies", async ({ browse
     await goTo(page, "/items?sh=1");
     await expect(page.locator('[data-role="list"]')).toBeVisible();
     await expect(await findRows(page, Y)).toHaveCount(0);
+    await checkLied();
   } finally {
+    lieOn = null;
     await evil("honest");
     await context.close().catch(() => {});
   }
@@ -463,7 +514,7 @@ test("older_keys_are_refused_and_never_offered_for_a_comparison", async () => {
   await expect(ay.page.locator('[data-role="sharing-message"]')).toContainText(`${bee.email} is confirmed.`);
 
   // The server shows B's first keys again (a restore that only A sees): refused, and never offered for a comparison.
-  await evil("older_user_keys", { email: bee.email });
+  await liar("older_user_keys", { email: bee.email });
   await goTo(ay.page, "/items");
   await goTo(ay.page, "/sharing");
   await expect(ay.page.locator('[data-role="contact"]', { hasText: bee.email })).toHaveAttribute("data-state", "refused", { timeout: 30_000 });
@@ -483,7 +534,7 @@ test("older_keys_are_refused_and_never_offered_for_a_comparison", async () => {
   await expect(dialog.locator('[data-role="share-confirm"]')).toHaveCount(0);
   await ay.page.locator('[data-role="dialog-close"]').click();
 
-  await evil("honest");
+  await honest();
   await goTo(ay.page, "/items");
   await goTo(ay.page, "/sharing");
   await expect(ay.page.locator('[data-role="contact"]', { hasText: bee.email })).toHaveAttribute("data-state", "verified", { timeout: 30_000 });
@@ -494,7 +545,7 @@ test("a_fake_404_of_the_own_keys_makes_no_new_keys", async () => {
   const { a: ay } = people();
   const writes = (await recorded()).key_writes;
   // A's keys are pinned on this device: a server that says she has none is refused, and no new keys are made.
-  await evil("hide_own_keys", { sid: await evilSession(ay.context) });
+  await liar("hide_own_keys", { sid: await evilSession(ay.context) });
   await lockNow(ay.page);
   await expect(ay.page.locator('[data-role="unlock-form"]')).toBeVisible({ timeout: 30_000 });
   await unlockWith(ay.page, ay.password);
@@ -505,7 +556,7 @@ test("a_fake_404_of_the_own_keys_makes_no_new_keys", async () => {
   await settle();
   expect((await recorded()).key_writes, "no keys were written").toBe(writes);
   await shot(ay.page, "36-own-keys-hidden");
-  await evil("honest");
+  await honest();
   await lockNow(ay.page);
   await expect(ay.page.locator('[data-role="unlock-form"]')).toBeVisible({ timeout: 30_000 });
   await unlockWith(ay.page, ay.password);
