@@ -384,6 +384,7 @@ test("the_options_page_wipes_at_a_lock_and_unlock_between_its_looks_and_looks_wh
   const timers = { setInterval: (/** @type {() => void} */ fn) => (ticks.push(fn), ticks.length), clearInterval: () => {} };
   const p = await u.sharingPage({ poll: true, timers });
   assert.ok(p.el("outgoing-share"));
+  /** @type {any} */ (p.el("outgoing-stop")).focus();
   // The vault locks and opens again between two looks: the page's references are dead, so what it shows goes, and it says so.
   u.w.lock();
   ticks.at(-1)?.();
@@ -391,6 +392,8 @@ test("the_options_page_wipes_at_a_lock_and_unlock_between_its_looks_and_looks_wh
   assert.equal(p.el("outgoing-share"), null);
   assert.equal(p.el("sharing-own-code"), null);
   assert.equal(p.el("sharing-status").textContent, u.texts.t("sharing.reopened"));
+  // The focus was on the page (its Stop of a share, say) and goes to "Show again", never to nothing.
+  assert.equal(/** @type {any} */ (globalThis).document.activeElement, p.el("sharing-show-again"));
   // "Show again": read afresh, with references of this unlock.
   await click(p.el("sharing-show-again"));
   assert.ok(p.el("outgoing-share"));

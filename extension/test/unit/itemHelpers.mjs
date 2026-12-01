@@ -130,7 +130,7 @@ function viewOf(item) {
  *   `fillContext` is given to the fill flow; `generated` adds the generator (its handler, its operations, a core that
  *   makes passwords of the length it is asked for) and a store of offers that records what it is told
  */
-export async function itemWorld({ items = ITEMS, frames, source = true, reportTimeoutMs = 200, resultTimeoutMs = 200, fillContext = null, generated = false, totpSecret = null, shared = {}, gate = false } = {}) {
+export async function itemWorld({ items = ITEMS, frames, source = true, reportTimeoutMs = 200, resultTimeoutMs = 200, fillContext = null, generated = false, totpSecret = null, shared = {}, gate = false, shareMarks = null } = {}) {
   const { load } = await pkg();
   // The edit form's one gate (itemWrite.mjs), for a world that asks the view whether an item may be edited.
   const editGate = gate ? await load("background/itemWrite.mjs") : null;
@@ -502,6 +502,7 @@ export async function itemWorld({ items = ITEMS, frames, source = true, reportTi
     generator: generatorHost,
     offers: generated ? offers : null,
     ...(editGate ? { editableBy: editGate.editableBy, editReasonOf: editGate.editReasonOf } : {}),
+    ...(shareMarks !== null ? { shareMarks } : {}),
   });
   const probes = {
     unlock_probe: {

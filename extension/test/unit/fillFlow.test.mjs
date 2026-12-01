@@ -692,3 +692,26 @@ test("frame_unchecked_has_its_own_text", () => {
   assert.match(read("en", "frames")["frames.error.frame_unchecked"], /could not check/);
   assert.match(read("nb", "frames")["frames.error.frame_unchecked"], /kunne ikke sjekke/);
 });
+
+test("the_item_view_s_marks_of_sharing_are_read_while_no_item_is_open", async () => {
+  /** How many items were open each time the marks were read. @type {number[]} */
+  const openWhileMarked = [];
+  /** @type {any} */
+  let world = null;
+  world = await itemWorld({
+    shareMarks: async () => {
+      openWhileMarked.push(world.handles.size);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return { shareable: true, shared_out: 1, key_warnings: [{ email: "kari@example.test", why: "unverified" }] };
+    },
+  });
+  await world.open();
+  const popup = world.popup();
+  const [row] = (await popup.list.search({ query: "example" })).rows;
+  const view = await popup.list.item(row.ref);
+  // The decrypted item is not kept open while the marks read the book and the lists.
+  assert.deepEqual(openWhileMarked, [0]);
+  assert.equal(world.handles.size, 0, "and it is closed again");
+  assert.equal(view.shareable, true);
+  assert.deepEqual(view.key_warnings, [{ email: "kari@example.test", why: "unverified" }]);
+});

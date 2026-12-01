@@ -527,13 +527,26 @@ export function createSharingSection(flow, texts, options = {}) {
     if (!comparing && changedPart("contacts", list)) drawContacts(list);
   }
 
-  /** The vault was locked and opened again between two looks: the page is emptied, with "Show again" (a read the user asks for). */
+  /** Whether the focus is on this page (a control of it, or the page itself). */
+  function holdsFocus() {
+    for (let at = /** @type {any} */ (globalThis).document?.activeElement ?? null; at !== null && at !== undefined; at = at.parentNode) {
+      if (at === node) return true;
+    }
+    return false;
+  }
+
+  /**
+   * The vault was locked and opened again between two looks: the page is emptied, with "Show again" (a read the user asks for).
+   * A focus that was on the page goes to "Show again", never to the body with the control that held it.
+   */
   function reopened() {
+    const focused = holdsFocus();
     wipe();
     const again = el("button", { type: "button", class: "ff-button ff-small", "data-role": "sharing-show-again" }, t("sharing.show_again"));
     again.addEventListener("click", () => void refresh().then(() => pageTitle()?.focus?.()));
     status.textContent = t("sharing.reopened");
     mount(notes, el("div", { class: "ff-sharing-actions" }, again));
+    if (focused) again.focus?.();
   }
 
   /** The lock: every e-mail, code, name and reference on the page goes, and every dialog closes. */

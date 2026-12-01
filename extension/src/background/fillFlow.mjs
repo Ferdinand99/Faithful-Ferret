@@ -524,6 +524,8 @@ export function createFillHost({
   async function item({ session, ref }) {
     const entry = entryOf(sessionOf(session), ref, PURPOSES);
     if (entry === null) return { ok: false, reason: "not_offered" };
+    // The marks of sharing first: they read the book and the lists, and the item is not kept open while they do.
+    const shareMarks = await shareMarksOf(entry.itemId);
     return withItem(entry.itemId, async ({ view }) => {
       /** @type {any[]} */
       const fields = Array.isArray(view?.fields) ? view.fields : [];
@@ -547,7 +549,7 @@ export function createFillHost({
         urls,
         copyable,
         ...editMarks(entry.itemId, view),
-        ...(await shareMarksOf(entry.itemId)),
+        ...shareMarks,
       };
     });
   }

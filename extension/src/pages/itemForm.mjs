@@ -179,13 +179,19 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
     return masked;
   }
 
+  // After a stop of a share ("Change password now"): what the new password is for. It stands at the top of the form, where
+  // it is seen without scrolling, and the password field names it too.
+  const afterStop = generateAtOpen && !isNew;
+  const afterStopNote = afterStop
+    ? el("p", { class: "ff-notice", role: "note", id: idOf("after-stop"), "data-role": "edit-generated-note" }, t("edit.password.after_stop"))
+    : null;
   // The password: empty, whatever is stored (UK134).
   const passwordField = maskedField({
     key: "password",
     max: EDIT_LIMITS.password,
     show: t("edit.password.show"),
     placeholder: has.hasPassword ? t("edit.password.unchanged") : null,
-    hints: has.hasPassword ? [idOf("password-unchanged"), idOf("password-history")] : [],
+    hints: [...(afterStop ? [idOf("after-stop")] : []), ...(has.hasPassword ? [...(afterStop ? [] : [idOf("password-unchanged")]), idOf("password-history")] : [])],
   });
   const password = passwordField.input;
   const generateLabel = t(has.hasPassword ? "edit.password.generate_new" : "edit.password.generate");
@@ -195,9 +201,7 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
     { class: "ff-field ff-edit-field", "data-role": "edit-field-password" },
     el("label", { for: idOf("password"), class: "ff-label" }, t("edit.password")),
     el("div", { class: "ff-edit-line" }, password, passwordField.button, generate, passwordField.state),
-    // After a stop of a share ("Change password now"): what the new password is for.
-    generateAtOpen && !isNew ? el("p", { class: "ff-notice", role: "note", "data-role": "edit-generated-note" }, t("edit.password.after_stop")) : null,
-    has.hasPassword && !(generateAtOpen && !isNew) ? el("p", { class: "ff-hint", id: idOf("password-unchanged"), "data-role": "edit-password-unchanged" }, t("edit.password.unchanged_hint")) : null,
+    has.hasPassword && !afterStop ? el("p", { class: "ff-hint", id: idOf("password-unchanged"), "data-role": "edit-password-unchanged" }, t("edit.password.unchanged_hint")) : null,
     has.hasPassword ? el("p", { class: "ff-hint", id: idOf("password-history"), "data-role": "edit-password-history" }, t("edit.password.history")) : null,
   );
 
@@ -302,7 +306,7 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
   if (isNew) fields = [prefillNote, name.row, loginPart, notePart, cardPart];
   else if (type === "note") fields = [name.row, notes?.row ?? null];
   else if (type === "card") fields = [name.row, ...cardRows];
-  else fields = [passkeyNote, name.row, email.row, username.row, passwordRow, totpRow, url.row, notes?.row ?? null];
+  else fields = [afterStopNote, passkeyNote, name.row, email.row, username.row, passwordRow, totpRow, url.row, notes?.row ?? null];
   const form = el(
     "form",
     { class: "ff-edit", "data-role": "edit-form", "aria-labelledby": idOf("title"), autocomplete: "off" },

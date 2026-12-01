@@ -148,6 +148,11 @@ test("change_password_now_opens_the_edit_form_with_the_generator", async () => {
   assert.equal(popup.el("edit-password").value, "Generated-New-Password-7");
   // The form says what the new password is for: save it here, and change it at the service too.
   assert.equal(popup.el("edit-generated-note").textContent, u.texts.t("edit.password.after_stop"));
+  // It stands at the top of the form, before the first field, where it is seen without scrolling; the password field names it.
+  const shown = popup.el("edit-body").childNodes.filter((/** @type {any} */ n) => n.nodeType === 1 && !n.hidden && n.getAttribute("role") !== "status" && n.getAttribute("role") !== "alert");
+  assert.equal(shown[0].getAttribute("data-role"), "edit-generated-note");
+  const noteId = popup.el("edit-generated-note").getAttribute("id");
+  assert.ok(popup.el("edit-password").getAttribute("aria-describedby").split(" ").includes(noteId));
   assert.equal(JSON.stringify(u.replies).includes("PASSWORD-of-the-item"), false);
 
   // A build without the edit form: the stop offers the way to the web vault.
