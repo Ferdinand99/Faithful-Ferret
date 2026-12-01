@@ -33,9 +33,16 @@
 //   found (each scan with its control). The seeds and item keys never leave the extension's core and cannot be named from
 //   here; the unit tests' canaries cover them (shareFlow.test.mjs).
 // - remove_and_compare_again_after_older_keys: D rotates the sharing keys in the web vault; C confirms D's new keys; then the
-//   look-up shows D's first keys (this spec's stand-in for a restore from a backup: Firefox's network layer answers the look-up
-//   with D's earlier answer of the real server); the Sharing page refuses them and says to remove the contact; "Remove", and
-//   the comparison of all 30 digits takes the first keys.
+//   stack's lying server shows D's first keys (`older_user_keys`: a restore of D's account that only C sees); the Sharing page
+//   refuses them (contact_key_older), offers no comparison, and says to remove the contact; "Remove", and the comparison of all
+//   30 digits takes the first keys.
+//
+// The lying server (L2 task 11, web/test/e2e-stack/evil/sharing.mjs) against the extension:
+//
+// - a_swapped_key_shows_another_code_in_the_extension_too: the server shows keys it made for D (`swap_user_keys`); the
+//   comparison on C's Sharing page shows a code that is not D's own; "They don't match" keeps D's confirmed keys and code.
+// - a_rolled_back_contact_book_never_confirms_again_in_the_extension: C removes D, and the server answers with C's book from
+//   before the removal (`rollback_contacts`): the extension refuses the older book, and D stays removed.
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -326,7 +333,8 @@ const leaks = new Map();
 
 /**
  * D: made once per stack (the web vault makes its keys); `firstCode` is D's own code at its first keys, `firstLookup` the real
- * server's answer to a look-up of D at them (kept for the restore stand-in), `rotated` whether D replaced its keys since.
+ * server's answer to a look-up of D at them (the look-up also lets the stack's lying server see D's first keys, which
+ * `older_user_keys` serves later), `rotated` whether D replaced its keys since.
  * @param {string} channel
  */
 async function fourthAccount(channel) {
@@ -576,6 +584,53 @@ test("not_matching_in_the_extension_adds_no_contact_and_sharing_is_refused", asy
   }
 });
 
+/** D's row on the Sharing page (its state and code), or null. @param {any} w @param {string} email */
+const contactRow = (w, email) => w.session.content((/** @type {string} */ wanted) => {
+  const li = [...document.querySelectorAll('[data-role="sharing-contact"]')].find((n) => n.textContent?.includes(wanted));
+  return li ? { state: li.getAttribute("data-state"), code: li.querySelector('[data-role="sharing-contact-code"]')?.getAttribute("data-code") ?? null } : null;
+}, email);
+
+test("a_swapped_key_shows_another_code_in_the_extension_too", async () => {
+  for (const channel of channels()) {
+    const d = await fourthAccount(channel);
+    const browser = await chromiumBrowser();
+    let codeD = "";
+    try {
+      codeD = await codeOn(await vaultOf(await browser.newContext(), d));
+    } finally {
+      await browser.close().catch(() => {});
+    }
+    const { w } = await worldOfC(channel);
+    try {
+      const page = await sharingPage(w);
+      // C confirmed D in the first test of the pages: D is listed with D's own code.
+      const before = await w.session.waitFor(() => contactRow(w, d.email), 30_000, "D in C's contacts");
+      assert.equal(before.code, codeD);
+      // The server shows keys it made for D, at a higher generation (as after a rotation): the comparison shows a code D
+      // does not have.
+      await evil("swap_user_keys", { email: d.email, bump: 1 });
+      try {
+        await addContact(w, d.email);
+        await w.page.waitVisible('[data-role="compare-step"]', SLOW);
+        const shown = await attr(w, '[data-role="compare-theirs"]', "data-code");
+        assert.match(String(shown), /^[0-9]{5}( [0-9]{5}){5}$/);
+        assert.notEqual(shown, codeD, `${channel}: the code of the keys the server made is not D's`);
+        await shots(w, channel, "swapped-key-compare");
+        // "They don't match": nothing is stored; D keeps the confirmed keys and their code.
+        await w.page.click('[data-role="compare-no-match"]');
+        await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === say("sharing.compare.not_confirmed"), 20_000, "the answer");
+        const after = await w.session.waitFor(() => contactRow(w, d.email), 30_000, "D in C's contacts");
+        assert.equal(after.code, codeD, `${channel}: the confirmed code stays`);
+      } finally {
+        await evil("honest");
+      }
+      await page.close();
+    } finally {
+      await w.quit();
+    }
+  }
+});
+
 /**
  * Which of `needles` the extension's own storage holds as readable text: every IndexedDB database and store, storage.local and
  * storage.session, read in an extension page. `control` says whether `known` (stored in the clear: the server's host) was found.
@@ -742,54 +797,15 @@ test("leak_tap_finds_no_item_password_after_the_sharing_flows", () => {
 });
 
 /**
- * Firefox's network layer answers every look-up (`POST /api/sharing/lookup`) of the extension with `body` from now on (null: the
- * real server's answer again): this spec's stand-in for a server restored from a backup, which shows a person's earlier keys.
- * The body is an earlier answer of the real server, so its keys and their self-signature are real.
- * @param {any} w @param {string | null} body
+ * Switches the stack's lying server to a mode (web/test/e2e-stack/evil/sharing.mjs for the modes about sharing).
+ * @param {string} mode @param {Record<string, unknown>} [params]
  */
-const answerLookupWith = (w, body) => w.session.chrome((/** @type {string} */ text) => {
-  const g = /** @type {any} */ (globalThis);
-  const shared = g.Components.utils.getGlobalForObject(g.Services);
-  const Ci = g.Components.interfaces;
-  const Cc = g.Components.classes;
-  shared.__ferretLookupBody = text;
-  if (shared.__ferretLookupObserver) return;
-  shared.__ferretLookupObserver = {
-    observe(/** @type {any} */ subject) {
-      const body = shared.__ferretLookupBody;
-      if (typeof body !== "string" || body === "") return;
-      const channel = subject.QueryInterface(Ci.nsIHttpChannel);
-      if (channel.requestMethod !== "POST" || !channel.URI.pathQueryRef.endsWith("/api/sharing/lookup")) return;
-      const bytes = [...body].map((ch) => ch.charCodeAt(0) & 0xff);
-      const traceable = subject.QueryInterface(Ci.nsITraceableChannel);
-      /** @type {any} */
-      let original = null;
-      const listener = {
-        QueryInterface: g.ChromeUtils.generateQI(["nsIStreamListener", "nsIRequestObserver"]),
-        onStartRequest(/** @type {any} */ request) {
-          original.onStartRequest(request);
-        },
-        onDataAvailable(/** @type {any} */ _request, /** @type {any} */ stream, /** @type {number} */ _offset, /** @type {number} */ count) {
-          const sink = Cc["@mozilla.org/binaryinputstream;1"].createInstance(Ci.nsIBinaryInputStream);
-          sink.setInputStream(stream);
-          sink.readByteArray(count);
-        },
-        onStopRequest(/** @type {any} */ request, /** @type {number} */ status) {
-          const storage = Cc["@mozilla.org/storagestream;1"].createInstance(Ci.nsIStorageStream);
-          storage.init(8192, bytes.length);
-          const out = Cc["@mozilla.org/binaryoutputstream;1"].createInstance(Ci.nsIBinaryOutputStream);
-          out.setOutputStream(storage.getOutputStream(0));
-          out.writeByteArray(bytes);
-          out.close();
-          original.onDataAvailable(request, storage.newInputStream(0), 0, bytes.length);
-          original.onStopRequest(request, status);
-        },
-      };
-      original = traceable.setNewListener(listener);
-    },
-  };
-  g.Services.obs.addObserver(shared.__ferretLookupObserver, "http-on-examine-response");
-}, body ?? "");
+async function evil(mode, params = {}) {
+  const base = process.env.FERRET_E2E_EVIL_URL ?? "";
+  assert.ok(base, "FERRET_E2E_EVIL_URL is not set (run the specs in the e2e mode of the Firefox runner)");
+  const response = await fetch(`${base}/mode`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...params, mode }) });
+  assert.equal(response.ok, true, `the lying server answered ${response.status} for ${mode}: ${await response.text()}`);
+}
 
 test("remove_and_compare_again_after_older_keys", async () => {
   for (const channel of channels()) {
@@ -816,8 +832,9 @@ test("remove_and_compare_again_after_older_keys", async () => {
         assert.equal(await attr(w, '[data-role="compare-theirs"]', "data-code"), secondCode);
         await w.page.click('[data-role="compare-match"]');
         await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === `${d.email} is confirmed.`, 30_000, "the confirmation of the new keys");
-        // The server now shows D's first keys (D restored the account from a backup): refused, with the way out.
-        await answerLookupWith(w, d.firstLookup);
+        // The server now shows D's first keys (as after a restore of D's account that only C sees): the lying server serves
+        // the oldest keys of D it saw. Refused, never offered for a comparison, with the way out.
+        await evil("older_user_keys", { email: d.email });
         try {
           await addContact(w, d.email);
           const refused = `${say("sharing.error.contact_key_older", { email: d.email })} ${say("sharing.contacts.restored_hint", { email: d.email })}`;
@@ -846,7 +863,7 @@ test("remove_and_compare_again_after_older_keys", async () => {
           }, d.email), 30_000, "the contact in the list");
           assert.equal(row, d.firstCode);
         } finally {
-          await answerLookupWith(w, null);
+          await evil("honest");
         }
         await page.close();
       } finally {
@@ -854,6 +871,52 @@ test("remove_and_compare_again_after_older_keys", async () => {
       }
     } finally {
       await browser.close().catch(() => {});
+    }
+  }
+});
+
+test("a_rolled_back_contact_book_never_confirms_again_in_the_extension", async () => {
+  for (const channel of channels()) {
+    const d = await fourthAccount(channel);
+    const { w, account } = await worldOfC(channel);
+    try {
+      // The revision of C's book now, in which D is confirmed (the test before confirmed D's first keys).
+      const browser = await chromiumBrowser();
+      let before = 0;
+      try {
+        const cVault = await vaultOf(await browser.newContext(), account);
+        before = JSON.parse((await apiGet(cVault, "/api/sharing/contacts")).body).rev;
+      } finally {
+        await browser.close().catch(() => {});
+      }
+      assert.ok(Number.isSafeInteger(before) && before >= 1, `${channel}: C has a book`);
+      const page = await sharingPage(w);
+      await w.session.waitFor(() => contactRow(w, d.email), 30_000, "D in C's contacts");
+      // From now on the server answers C's book with that revision. C removes D: the book C wrote is newer than the one the
+      // server shows, so the extension refuses it, and D is not confirmed again by it.
+      await evil("rollback_contacts", { rev: before });
+      try {
+        await w.session.content((/** @type {string} */ email) => {
+          const li = [...document.querySelectorAll('[data-role="sharing-contact"]')].find((n) => n.textContent?.includes(email));
+          li?.querySelector('[data-role="contact-remove"]')?.setAttribute("data-e2e-remove", "1");
+        }, d.email);
+        await w.page.click('[data-e2e-remove="1"]');
+        await w.page.waitVisible('[data-role="confirm-dialog"]', 20_000);
+        await w.page.click('[data-role="confirm-yes"]');
+        await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === `${d.email} was removed from your contacts.`, 30_000, "the removal");
+        await page.close();
+        // The page read again (the extension read the book after the removal, and got the older one): D stays removed.
+        for (let n = 0; n < 3; n += 1) {
+          const again = await sharingPage(w);
+          await sleep(2_000);
+          assert.equal(await contactRow(w, d.email), null, `${channel}: the older book does not confirm D again`);
+          await again.close();
+        }
+      } finally {
+        await evil("honest");
+      }
+    } finally {
+      await w.quit();
     }
   }
 });
