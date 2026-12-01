@@ -1403,11 +1403,64 @@ fn forms(bytes: &[u8]) -> Vec<Vec<u8>> {
     ]
 }
 
-/// Whether `body` holds `bytes` in any of its [`forms`].
+/// Every string of a JSON document, values and keys alike, at any depth.
+fn strings_of(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(s) => out.push(s.clone()),
+        Value::Array(items) => items.iter().for_each(|v| strings_of(v, out)),
+        Value::Object(map) => {
+            for (k, v) in map {
+                out.push(k.clone());
+                strings_of(v, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What a string decodes to as hex, base64url or standard base64 (with or
+/// without padding), for each of those it parses as.
+fn decodings(text: &str) -> Vec<Vec<u8>> {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
+    let mut out = Vec::new();
+    if text.len().is_multiple_of(2) && text.bytes().all(|c| c.is_ascii_hexdigit()) {
+        let bytes: Option<Vec<u8>> = (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+            .collect();
+        out.extend(bytes);
+    }
+    for engine in [URL_SAFE_NO_PAD, URL_SAFE, STANDARD, STANDARD_NO_PAD] {
+        if let Ok(bytes) = engine.decode(text) {
+            out.push(bytes);
+        }
+    }
+    out
+}
+
+/// Whether `needle` is anywhere in `hay`.
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Whether `body` holds `bytes`: in the text in any of its [`forms`], or
+/// inside the decoding of any string of the JSON answer, at any byte offset
+/// (a key embedded in a larger value, after a 32-byte `enc` for example,
+/// has no base64 form of its own).
 fn holds(body: &[u8], bytes: &[u8]) -> bool {
-    forms(bytes)
+    if forms(bytes).iter().any(|form| contains(body, form)) {
+        return true;
+    }
+    let Ok(json) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    let mut texts = Vec::new();
+    strings_of(&json, &mut texts);
+    texts
         .iter()
-        .any(|form| body.windows(form.len()).any(|w| w == form.as_slice()))
+        .flat_map(|text| decodings(text))
+        .any(|decoded| contains(&decoded, bytes))
 }
 
 #[tokio::test]
@@ -1603,6 +1656,20 @@ async fn accounts_matrix_no_sharing_route_crosses_accounts() {
         );
         checked += 1;
     }
+    // B's own book at A's revision is refused above (409: B has none). B's
+    // first book, made of A's bytes, lands in B's row; A's row is compared
+    // below and has not moved.
+    let res = sh::send(
+        &app,
+        &bob.m,
+        By::Session,
+        Method::PUT,
+        sh::CONTACTS,
+        Some(&json!({ "base_rev": 0, "blob": b64url::encode(&book) })),
+    )
+    .await;
+    assert_eq!(res.json(), json!({ "rev": 1 }), "{}", said(&res));
+    checked += 1;
     // A's keys as B's: refused, by either credential.
     for res in [
         sh::put_keys_by_session(&app, &bob.m, put_body.clone()).await,
@@ -1616,7 +1683,7 @@ async fn accounts_matrix_no_sharing_route_crosses_accounts() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 28, "every case ran");
+    assert_eq!(checked, 29, "every case ran");
 
     // A and C are untouched, row for row, and A's shares still work for C.
     assert_eq!(rows_of(&app, &alice.m.client).await, a_rows);
@@ -1704,6 +1771,22 @@ async fn the_only_key_material_on_the_wire_is_ik_seals_and_public_keys() {
         ask!("A", alice, by, Method::GET, KEYS, None);
         ask!("B", bob, by, Method::GET, KEYS, None);
     }
+    // The answer to an upload of keys: C, with no keys yet, puts its first
+    // ones by its device's token. C's vault keys join the canaries.
+    let mut carol = sh::member(&app, 3).await;
+    let [vk, k_head, k_del, k_meta] = unlocked_vault_keys(&carol.client.vault);
+    for (name, key) in [
+        ("VK", vk),
+        ("K_head", k_head),
+        ("K_del", k_del),
+        ("K_meta", k_meta),
+    ] {
+        canaries.push((format!("C's {name}"), key.to_vec()));
+    }
+    let sealed = sh::new_keys(&mut carol.client, 1);
+    let res = sh::put_keys_by_device(&app, &carol, sh::bytes_of(&sh::keys_req(&sealed))).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", said(&res));
+    answers.push((format!("C {} {KEYS}", Method::PUT), res));
     let lookup_b = json!({ "email": sh::email(2) });
     let lookup_a = json!({ "email": sh::email(1) });
     ask!(
@@ -1847,6 +1930,30 @@ async fn the_only_key_material_on_the_wire_is_ik_seals_and_public_keys() {
             holds(&body, &canaries[0].1),
             "the control: a canary in a body is found"
         );
+    }
+    // A canary inside a larger value, at each byte offset modulo 3 (after a
+    // 32-byte `enc` it starts at offset 2), in every encoding, nested in the
+    // answer: found as well.
+    {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::STANDARD;
+        let key = &canaries[0].1;
+        for offset in [0usize, 1, 2, 32] {
+            let mut blob = vec![0x11u8; offset];
+            blob.extend_from_slice(key);
+            blob.extend_from_slice(&[0x22; 7]);
+            let hex: String = blob.iter().map(|b| format!("{b:02x}")).collect();
+            for text in [b64url::encode(&blob), STANDARD.encode(&blob), hex] {
+                let body = json!({ "shares": [{ "ik_seal": text }] }).to_string();
+                assert!(
+                    holds(body.as_bytes(), key),
+                    "the control: a canary at offset {offset} inside a value is found"
+                );
+            }
+        }
+        // And nothing is found where it is not.
+        let body = json!({ "x": b64url::encode(&[0x33u8; 80]) }).to_string();
+        assert!(!holds(body.as_bytes(), key), "the control: no false find");
     }
 
     assert!(answers.len() >= 25, "{} answers", answers.len());
