@@ -292,7 +292,8 @@ export function itemSharing({ sync, engine, source }) {
     warnings: async (itemId, entry) => {
       const now = env();
       if (now === null) return [];
-      const book = await contactsOf(now).catch(() => []);
+      // A book that cannot be read (none open yet, or the server's did not open) is not an empty book: nothing is judged from it.
+      const book = await contactsOf(now).catch(() => null);
       // The sharers whose shares wait because their key changed (the feed found it at its last round).
       const changed = new Set((source.health()?.waiting ?? []).filter((/** @type {any} */ w) => w.state === "key_changed").map((/** @type {any} */ w) => String(w.sharerId)));
       const shared = /** @type {any} */ (entry)?.shared;

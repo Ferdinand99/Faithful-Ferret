@@ -860,7 +860,16 @@ export function createShareFlow({
   async function warningsOf(env, { received = null, recipients = [] }) {
     if (received === null && recipients.length === 0) return [];
     if (received !== null && !emailOk(received.email)) return [];
-    const book = await bookOf(env);
+    // A book that cannot be read (none open yet, or the server's did not open) is not an empty book: nothing is judged from it,
+    // so no recipient is called "no longer a contact" for it. A vault that is gone goes on as an error.
+    /** @type {any[] | null} */
+    let book;
+    try {
+      book = await bookFlow(env);
+    } catch (error) {
+      if (VAULT_GONE.includes(codeOf(error))) throw error;
+      book = null;
+    }
     const changedNow = new Set([...changed, ...keyChangedSharers(env)]);
     return keyWarnings(book, { received, recipients: recipients.filter((p) => emailOk(p.email)), changed: changedNow }).slice(0, MAX_RECIPIENTS);
   }

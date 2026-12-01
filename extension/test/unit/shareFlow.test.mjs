@@ -756,6 +756,25 @@ test("the_item_marks_name_a_recipient_no_longer_a_contact_and_a_received_item_s_
   }
 });
 
+test("the_item_marks_judge_nothing_from_a_book_that_cannot_be_read", async () => {
+  let closed = false;
+  const { load } = await (await import("./sessionHelpers.mjs")).pkg();
+  const { SHARING_FLOWS } = await load("background/shareFlow.mjs");
+  const contactsOf = (/** @type {any} */ env) => {
+    if (closed) return Promise.reject(Object.assign(new Error("invalid_state"), { code: "invalid_state" }));
+    return SHARING_FLOWS.contactsOf(env);
+  };
+  const w = await shareWorld({ flows: { contactsOf } });
+  await sharedWithTwo(w);
+  w.state.outgoing = await load("shared/flows/share.mjs").then((m) => m.outgoingShares(w.env));
+  // No book is open (none read yet, or the server's did not open): nobody is "no longer a contact".
+  closed = true;
+  assert.deepEqual(await w.flow.marks(ITEM), { shareable: true, shared_out: 2 });
+  // What is known without the book is still said: the feed found Per's key changed.
+  w.state.waiting = [{ shareId: "e2".repeat(16), sharerId: PER, sharerEmail: "per@example.test", state: "key_changed", code: "share_key_changed" }];
+  assert.deepEqual(await w.flow.marks(ITEM), { shareable: true, shared_out: 2, key_warnings: [{ email: "per@example.test", why: "changed" }] });
+});
+
 test("the_overview_names_the_unlock_it_was_read_in", async () => {
   const w = await shareWorld();
   const first = await w.call("sharing_overview", {});

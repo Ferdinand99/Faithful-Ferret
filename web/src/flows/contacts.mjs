@@ -233,7 +233,10 @@ export const MAX_KEY_WARNINGS = 10;
  * item shared with the user, `received` names its sharer (the e-mail from the book) and the feed's `refused` mark; for an own
  * item, `recipients` are the people it is shared with (the keys the server shows for each, when the outgoing list gave
  * them). `changed` holds the accounts whose key is known to have changed (the feed's waiting shares, a look-up).
- * @param {Contact[]} book
+ * `book` is null when the book could not be read (none open yet, or the server's did not open): then nothing is judged from
+ * it. Without a book a recipient is never "no longer a contact", and no pin is known; only what is known without it is said
+ * (a key the feed or a look-up found changed, and a received item's last good copy).
+ * @param {Contact[] | null} book
  * @param {{
  *   received?: { sharerId: string, email: string, refused?: string } | null,
  *   recipients?: Array<{ accountId: string, email: string, keys?: Record<string, any> | null }>,
@@ -246,17 +249,22 @@ export function keyWarnings(book, { received = null, recipients = [], changed = 
   const out = [];
   if (received !== null) {
     if (typeof received.email !== "string" || received.email === "") return out;
-    const contact = book.find((c) => c.accountId === received.sharerId);
-    if (received.refused === "key_changed" || changed.has(received.sharerId)) out.push({ email: received.email, why: "changed" });
-    else if (received.refused === "key_older" || contact?.refused === true) out.push({ email: received.email, why: "refused" });
+    const contact = book?.find((c) => c.accountId === received.sharerId);
+    // A refused key is the stronger signal, and comes first, as for a recipient.
+    if (received.refused === "key_older" || contact?.refused === true) out.push({ email: received.email, why: "refused" });
+    else if (received.refused === "key_changed" || changed.has(received.sharerId)) out.push({ email: received.email, why: "changed" });
     if (typeof received.refused === "string") out.push({ email: received.email, why: "kept" });
     return out;
   }
   for (const person of recipients) {
     if (typeof person?.email !== "string" || person.email === "" || out.some((o) => o.email === person.email)) continue;
-    const contact = book.find((c) => c.accountId === person.accountId);
     /** @type {KeyWarning["why"] | null} */
     let why = null;
+    if (book === null) {
+      if (changed.has(person.accountId)) out.push({ email: person.email, why: "changed" });
+      continue;
+    }
+    const contact = book.find((c) => c.accountId === person.accountId);
     if (contact === undefined) why = "unverified";
     else if (contact.refused) why = "refused";
     else if (changed.has(person.accountId)) why = "changed";

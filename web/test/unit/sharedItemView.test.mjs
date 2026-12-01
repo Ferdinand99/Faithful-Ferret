@@ -291,3 +291,43 @@ test("the_item_view_warns_of_a_changed_or_refused_key_both_ways", async () => {
     assert.ok(textOf(notice).includes("The key of ingrid@example.test, who shares this item with you, has changed."));
   });
 });
+
+test("a_book_that_cannot_be_read_calls_no_recipient_no_longer_a_contact", async () => {
+  await withDom(async () => {
+    const KARI = "99".repeat(16);
+    const PER = "bb".repeat(16);
+    const outgoing = [
+      { shareId: "01".repeat(16), itemId: OWN_ID, recipient: { accountId: KARI, email: "kari@example.test", keyGeneration: 1, keys: { key_generation: 1 } }, paused: false, createdAt: 1 },
+      { shareId: "02".repeat(16), itemId: OWN_ID, recipient: { accountId: PER, email: "per@example.test", keyGeneration: 1, keys: { key_generation: 1 } }, paused: false, createdAt: 1 },
+    ];
+    const engine = fakeEngine({ items: [OWN], views: { [OWN_ID]: OWN_VIEW } });
+    const sync = fakeSync({ outgoing });
+    const source = sharedSourceOf(sync);
+    const reader = withShared(engine, source);
+    // No book is open (none was read yet, or the server's did not open): the core refuses to list it.
+    const closedBook = {
+      keys: { code: "1", error: null },
+      client: { vault: { contacts_list: async () => { throw Object.assign(new Error("invalid_state"), { code: "invalid_state" }); } } },
+    };
+    const item = itemSharing({ sync: { ...sync, sharing: () => closedBook }, engine, source });
+    assert.deepEqual(await item.warnings(OWN_ID, OWN), [], "nothing is judged from a book that could not be read");
+    const own = await viewWith(reader, OWN_ID, { warnings: item.warnings, recipients: (id) => (id === OWN_ID ? sync.out : []) });
+    assert.deepEqual(all(own, "recipient").map((r) => r.getAttribute("data-key")), [null, null]);
+    assert.equal(all(own, "recipient-key-warning").length, 0);
+    // What is known without the book is still said: a recipient whose key the feed found changed.
+    sync.feed.health = () => ({ waiting: [{ shareId: "ff".repeat(16), sharerId: KARI, sharerEmail: "kari@example.test", state: "key_changed", code: "share_key_changed", kept: false }], refused: [] });
+    assert.deepEqual(await item.warnings(OWN_ID, OWN), [{ email: "kari@example.test", why: "changed" }]);
+    // A received item keeps its last good copy's note without the book.
+    const kept = { ...SHARED, shared: { by: "ingrid@example.test", verified: true, refused: "refused" } };
+    assert.deepEqual(await item.warnings(SHARE_ID, kept), [{ email: "ingrid@example.test", why: "kept" }]);
+  });
+});
+
+test("a_refused_key_of_the_sharer_ranks_above_a_changed_one", async () => {
+  const engine = fakeEngine({ items: [OWN], views: { [OWN_ID]: OWN_VIEW } });
+  const sync = fakeSync();
+  const source = sharedSourceOf(sync);
+  sync.feed.health = () => ({ waiting: [{ shareId: "ff".repeat(16), sharerId: SHARED.sharerId, sharerEmail: "ingrid@example.test", state: "key_changed", code: "share_key_changed", kept: false }], refused: [] });
+  const item = itemSharing({ sync: { ...sync, sharing: () => sharingEnv([{ accountId: SHARED.sharerId, email: "ingrid@example.test", keyGeneration: 1, refused: true }]) }, engine, source });
+  assert.deepEqual(await item.warnings(SHARE_ID, SHARED), [{ email: "ingrid@example.test", why: "refused" }]);
+});
