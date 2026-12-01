@@ -190,6 +190,15 @@ test("the_sharing_page_warns_when_the_server_showed_an_older_contact_book", asyn
   assert.equal(note.getAttribute("role"), "alert");
 });
 
+test("add_contact_says_a_person_without_sharing_keys_must_open_their_vault_once", async () => {
+  const u = await uiWorld();
+  const p = await u.sharingPage();
+  u.w.server.fail.set("/api/sharing/lookup", [[409, "no_sharing_keys"]]);
+  await typeAndSubmit(p.el("add-email"), p.el("add-form"), "new@example.test");
+  assert.equal(p.el("sharing-error").textContent, "new@example.test has no sharing keys yet. They need to open their vault once before you can share with them.");
+  assert.equal(p.el("compare-step"), null);
+});
+
 test("removing_a_contact_asks_first_and_is_the_way_back_after_a_restore", async () => {
   const u = await uiWorld();
   // Kari was confirmed at her second keys; she restored her account from a backup, so the server shows her first keys.

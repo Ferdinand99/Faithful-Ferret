@@ -513,3 +513,25 @@ test("a_waiting_share_whose_last_good_copy_stays_says_so", async () => {
     assert.ok(textOf(rows[2]).includes("could not be checked and stays hidden"), "a share that never opened stays hidden");
   });
 });
+
+test("a_person_without_sharing_keys_yet_is_told_to_open_their_vault_once", async () => {
+  await withDom(async () => {
+    const { root } = await page({
+      lookup: async () => {
+        throw new ApiError(409, "no_sharing_keys");
+      },
+    });
+    const input = find(root, "add-email");
+    input.value = "new@example.test";
+    await submit(find(root, "add-form"));
+    await settle();
+    assert.equal(textOf(find(root, "sharing-message")).trim(), "new@example.test has no sharing keys yet. They need to open their vault once before you can share with them.");
+    assert.equal(find(root, "compare-step"), null, "no comparison without keys");
+  });
+});
+
+test("the_text_for_no_sharing_keys_says_the_same_in_both_languages", () => {
+  const nb = createI18n({ nb: catalog("nb") }, "nb").t;
+  assert.ok(t("sharing.error.no_sharing_keys", { email: "x" }).includes("They need to open their vault once before you can share with them."));
+  assert.ok(nb("sharing.error.no_sharing_keys", { email: "x" }).includes("De må åpne hvelvet sitt én gang før du kan dele med dem."));
+});

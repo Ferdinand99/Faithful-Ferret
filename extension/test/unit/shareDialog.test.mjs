@@ -105,6 +105,11 @@ test("someone_new_is_compared_then_shared_with", async () => {
   popup.el("share-email").value = "nobody@example.test";
   await submit(popup.el("share-new-form"));
   assert.equal(popup.el("share-error").textContent, u.texts.t("sharing.error.not_found"));
+  // A person who just joined has no sharing keys until their vault opens once: the dialog says what has to happen.
+  u.w.server.fail.set("/api/sharing/lookup", [[409, "no_sharing_keys"]]);
+  popup.el("share-email").value = "new@example.test";
+  await submit(popup.el("share-new-form"));
+  assert.equal(popup.el("share-error").textContent, "new@example.test has no sharing keys yet. They need to open their vault once before you can share with them.");
   popup.el("share-email").value = "not an address";
   await submit(popup.el("share-new-form"));
   assert.equal(popup.el("share-error").textContent, u.texts.t("sharing.error.invalid_email"));

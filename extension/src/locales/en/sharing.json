@@ -62,7 +62,7 @@
   "sharing.error.item_changed": "The item was changed meanwhile. Look again and try once more.",
   "sharing.error.key_changed": "The key of {email} has changed. Compare all 30 digits again, then share.",
   "sharing.error.keys_wait": "Waiting for the sharing keys. Try again in a moment.",
-  "sharing.error.no_sharing_keys": "{email} has no sharing keys yet. They get them the next time they open their vault.",
+  "sharing.error.no_sharing_keys": "{email} has no sharing keys yet. They need to open their vault once before you can share with them.",
   "sharing.error.not_found": "There is no account with that e-mail address on this server that you can share with.",
   "sharing.error.not_shareable": "This item cannot be shared from here. Open it in the web vault.",
   "sharing.error.offline": "Sharing needs a connection to the server.",

@@ -62,7 +62,7 @@
   "sharing.error.item_changed": "Elementet ble endret i mellomtiden. Se igjen og prøv en gang til.",
   "sharing.error.key_changed": "Nøkkelen til {email} er endret. Sammenlign alle 30 sifrene på nytt, og del så.",
   "sharing.error.keys_wait": "Venter på delingsnøklene. Prøv igjen om litt.",
-  "sharing.error.no_sharing_keys": "{email} har ingen delingsnøkler ennå. De får dem neste gang de åpner hvelvet sitt.",
+  "sharing.error.no_sharing_keys": "{email} har ingen delingsnøkler ennå. De må åpne hvelvet sitt én gang før du kan dele med dem.",
   "sharing.error.not_found": "Det finnes ingen konto med den e-postadressen på denne serveren som du kan dele med.",
   "sharing.error.not_shareable": "Dette elementet kan ikke deles herfra. Åpne det i webhvelvet.",
   "sharing.error.offline": "Deling krever tilkobling til serveren.",

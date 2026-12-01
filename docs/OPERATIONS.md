@@ -320,8 +320,8 @@ share (the design is in `docs/design/phase-1-security-design.md`, § 4.4, § 4.5
 
 * **Sharing keys.** An account gets its sharing keys the first time it opens its vault in a client of this version (the
   web vault, or an extension of the same version). Until then it cannot receive a share: the person who wants to share
-  with it is told that it "has no sharing keys yet" and gets them the next time it opens its vault. Nothing is needed on
-  the server for this.
+  with it is told that it "has no sharing keys yet" and that the person needs to open their vault once before anyone can
+  share with them (someone who just joined by invitation, for example). Nothing is needed on the server for this.
 * **What you see as the administrator.** Nothing of the shares themselves: there is no action on shares, and the Users
   page shows no share and no shared item. Only the deletion step shows the counts (above). Making, stopping and
   continuing a share are the account's own.

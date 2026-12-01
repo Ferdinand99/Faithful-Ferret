@@ -135,7 +135,9 @@ test("each_refusal_of_the_share_has_its_text", async () => {
       texts.set(code, text);
     }
     assert.equal(new Set(texts.values()).size, 4, "four refusals, four texts");
+    // A person who just joined has no sharing keys until their vault opens once: the text says what has to happen.
     assert.ok(texts.get("no_sharing_keys").includes("no sharing keys"));
+    assert.ok(texts.get("no_sharing_keys").includes("They need to open their vault once before you can share with them."));
     assert.ok(texts.get("not_found").includes("no account"));
     assert.ok(texts.get("key_changed").includes("has changed"));
     assert.ok(texts.get("quota_exceeded").includes("at most 10 people"));

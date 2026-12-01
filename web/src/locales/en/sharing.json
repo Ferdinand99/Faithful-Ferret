@@ -53,7 +53,7 @@
   "sharing.error.key_changed": "The key of {email} has changed. Compare all 30 digits again, then share.",
   "sharing.error.keys_not_open": "Waiting for the sharing keys. Try again in a moment.",
   "sharing.error.network": "The server could not be reached. Sharing needs a connection.",
-  "sharing.error.no_sharing_keys": "{email} has no sharing keys yet. They get them the next time they open their vault.",
+  "sharing.error.no_sharing_keys": "{email} has no sharing keys yet. They need to open their vault once before you can share with them.",
   "sharing.error.not_found": "There is no account with that e-mail address on this server that you can share with.",
   "sharing.error.offline": "Sharing needs a connection to the server.",
   "sharing.error.quota_exceeded": "A limit was reached: an item can be shared with at most 10 people, and an account can have at most 1 000 shares out and 1 000 in.",
