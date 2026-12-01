@@ -17,6 +17,7 @@
 #                                               stack for each; then the extension's sharing specs (73, 74) in Firefox Release
 #                                               and ESR, as MV2 and MV3
 #   scripts/lanbox-ferret-e2e-gate.sh --parallel [step]   (or all-parallel) the same, but one stack per browser, all at once
+#                                               (for l2, the extension's part runs once, after the browsers)
 #
 # With --parallel every browser runs the steps on a stack of its own, at the same time: its own suffix (the
 # name of the browser), network and, when DEV_RUN is set, dev.run=<DEV_RUN>-<browser>. What each one prints
@@ -526,15 +527,23 @@ l1_phase() {
 # make stacks of their own (lanbox-ext.sh e2e, one per channel) and remove them; 74's passkey test needs the passkey fixture,
 # which is started for it and removed again when this step started it.
 l2_phase() {
-  local browser manifest pattern rp_started=0
-  [ "${FERRET_L2_WEB:-1}" = 1 ] || browsers=""
-  for browser in $browsers; do
-    say "sharing scenarios in $browser on a fresh stack"
-    e2e_up >&2
-    if run_phase l2 "$browser" "${l2_specs[@]}"; then ok "$browser: the sharing scenarios (35, 36) passed"; else bad "$browser: the sharing scenarios (35, 36) failed"; fi
-    save_shots "$phase_out"
-  done
+  local browser
+  if [ "${FERRET_L2_WEB:-1}" = 1 ]; then
+    for browser in $browsers; do
+      say "sharing scenarios in $browser on a fresh stack"
+      e2e_up >&2
+      if run_phase l2 "$browser" "${l2_specs[@]}"; then ok "$browser: the sharing scenarios (35, 36) passed"; else bad "$browser: the sharing scenarios (35, 36) failed"; fi
+      save_shots "$phase_out"
+    done
+  fi
   [ "${FERRET_L2_EXTENSION:-1}" = 1 ] || return 0
+  l2_extension
+}
+
+# The extension's part of step l2: specs 73 and 74 for each manifest, both channels. Run once per gate (with --parallel, after
+# the browsers' runs have ended), because it makes stacks of its own and shares the passkey fixture.
+l2_extension() {
+  local manifest pattern rp_started=0
   pattern="^($(IFS='|'; printf '%s' "${l2_ext_tests[*]}"))\$"
   if ! bash scripts/lanbox-passkey-rp.sh status 2> /dev/null | grep -q running; then
     if bash scripts/lanbox-passkey-rp.sh up >&2; then rp_started=1; else bad "the passkey fixture did not start"; fi
@@ -636,6 +645,8 @@ parallel_gate() { # step
         unset DEV_RUN DEV_TITLE
       fi
       # shellcheck disable=SC2086
+      # Step l2: the extension's part runs once, after every browser has ended (below), not once per browser.
+      [ "$step" != l2 ] || export FERRET_L2_EXTENSION=0
       exec ${FERRET_E2E_PARALLEL_WRAP:-} bash "$0" "$step" > "$logs/$engine.log" 2>&1
     ) &
     pids+=($!)
@@ -702,9 +713,15 @@ parallel_gate() { # step
     printf '   FERRET_E2E_SUFFIX=%s FERRET_E2E_SUBNET=%s scripts/lanbox-ferret-test.sh e2e-down\n' "$engine" "${subnets_used[$index]}" >&2
     index=$((index + 1))
   done
-  if [ "$failed_total" -eq 0 ]; then
+  # Step l2: the extension's specs, once, now that the browsers' stacks are done.
+  if [ "$step" = l2 ] && [ "${FERRET_L2_EXTENSION:-1}" = 1 ]; then
+    say "step l2: the extension's part, once for all browsers"
+    l2_extension
+  fi
+  if [ "$failed_total" -eq 0 ] && [ "$failures" -eq 0 ]; then
     echo "e2e gate (parallel): all ${#engines[@]} browsers passed" >&2
   else
+    [ "$failures" -eq 0 ] || echo "e2e gate (parallel): $failures check(s) of the extension's part failed" >&2
     echo "e2e gate (parallel): $failed_total of ${#engines[@]} browsers failed" >&2
     exit 1
   fi
