@@ -61,7 +61,8 @@
 #     rolled-back contact book, hidden own keys). Then the extension's specs 73 (sharing from the extension, with the
 #     lying server's swapped and older keys and a rolled-back book) and 74 (shared items in the extension, with the
 #     passkey fixture) through scripts/lanbox-ext.sh e2e, each manifest of FERRET_L2_MANIFESTS (default "mv2 mv3") in
-#     both channels, each channel on a stack of its own. FERRET_L2_EXTENSION=0 leaves the extension out.
+#     both channels, each channel on a stack of its own. FERRET_L2_EXTENSION=0 leaves the extension out, FERRET_L2_WEB=0
+#     the web vault's part.
 #
 # Env: FERRET_DOCKER_ARGS (default "--context lanbox"), FERRET_E2E_SUFFIX and FERRET_E2E_SUBNET (another stack name
 # and network, see scripts/lanbox-ferret-test.sh), FERRET_E2E_BROWSERS (default "chromium firefox webkit"),
@@ -526,6 +527,7 @@ l1_phase() {
 # which is started for it and removed again when this step started it.
 l2_phase() {
   local browser manifest pattern rp_started=0
+  [ "${FERRET_L2_WEB:-1}" = 1 ] || browsers=""
   for browser in $browsers; do
     say "sharing scenarios in $browser on a fresh stack"
     e2e_up >&2
