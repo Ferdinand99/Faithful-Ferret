@@ -14,6 +14,8 @@ import {
 } from "./support.mjs";
 
 test.describe.configure({ mode: "serial" });
+// A step that waits for something that never comes fails with its own name and line, not with the test's timeout.
+test.use({ actionTimeout: 60_000 });
 noViolations();
 
 const tag = randomBytes(4).toString("hex");
@@ -245,6 +247,8 @@ test("stop_sharing_removes_it_from_the_recipients_list_and_storage", async () =>
 test("new_keys_show_as_key_changed_and_a_share_the_re_key_ends_is_named", async () => {
   test.setTimeout(300_000);
   const { a: ay, b: bee } = people();
+  // The new password of the stop above is on the server first: a share of an item with a change waiting is refused.
+  await synced(ay.page);
   // A shares the item with B again: B is confirmed with these keys, so the dialog goes straight to what B gets.
   await openItem(ay.page, NAME);
   await ay.page.locator('[data-role="share"]').click();
@@ -279,7 +283,8 @@ test("new_keys_show_as_key_changed_and_a_share_the_re_key_ends_is_named", async 
   await expect(ay.page.locator('[data-role="outgoing-share"]', { hasText: bee.email })).toHaveCount(0);
   await shots(ay.page, "sharing-ended");
 
-  // B: the item leaves her list.
+  // B: the item leaves her list. Her vault holds nothing else, so the list hides its search field as the item goes: the
+  // helper's search tolerates that (it once waited for the field until the test's timeout, a flake in WebKit).
   await expect(await sharedRow()).toHaveCount(0, { timeout: 30_000 });
   // The note goes once A dismisses it.
   await note.locator('[data-role="ended-dismiss"]').click({ timeout: 20_000 });

@@ -584,8 +584,21 @@ export async function findRows(page, name) {
   if (name !== "" && !(await search.isVisible()) && (await page.locator('[data-role="list-empty"]').isVisible())) {
     await search.waitFor({ state: "visible", timeout: 5_000 }).catch(() => {});
   }
-  if (name !== "" && (await search.isVisible())) await search.fill(name);
+  if (name !== "" && (await search.isVisible())) await fillSearch(search, name);
   return page.locator('[data-role="item"]', { hasText: name });
+}
+
+/**
+ * Fills the list's search field, which the list hides as soon as it holds no item. The last item can leave between the look
+ * that found the field and the fill (a share that ended, an item another device deleted): the fill would then wait for a field
+ * that never shows again, for as long as the test may run. It waits a bounded time, and a field that went with the last item
+ * is no failure: there is nothing to search.
+ * @param {import("@playwright/test").Locator} search @param {string} value
+ */
+async function fillSearch(search, value) {
+  await search.fill(value, { timeout: 10_000 }).catch(async (/** @type {unknown} */ error) => {
+    if (await search.isVisible()) throw error;
+  });
 }
 
 /**
@@ -597,7 +610,7 @@ export async function openList(page) {
   await expect(page.locator('[data-role="list"]')).toBeVisible();
   // The list may have been on the screen with a search in it: the link to the same address builds nothing new.
   const search = page.locator('[data-role="search"]');
-  if ((await search.isVisible()) && (await search.inputValue()) !== "") await search.fill("");
+  if ((await search.isVisible()) && (await search.inputValue()) !== "") await fillSearch(search, "");
 }
 
 // ------------------------------------------------------------- browser store
