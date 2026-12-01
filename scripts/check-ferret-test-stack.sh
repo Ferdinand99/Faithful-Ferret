@@ -373,7 +373,7 @@ server_node="$(sed -n 's/^ARG NODE_IMAGE=//p' docker/server.Dockerfile)"
 if [ -z "$server_node" ] || ! grep -qx "FROM $server_node" "$evil_dockerfile"; then echo "check-ferret-test-stack: $evil_dockerfile must start from the Node image of docker/server.Dockerfile, pinned by digest" >&2; exit 1; fi
 server_alpine="$(sed -n 's/^ARG ALPINE_IMAGE=//p' docker/server.Dockerfile)"
 if [ -z "$server_alpine" ] || ! grep -qx "alpine_image=$server_alpine" scripts/lanbox-ferret-test.sh; then echo "check-ferret-test-stack: the snapshot helper image of scripts/lanbox-ferret-test.sh must be the pinned Alpine of docker/server.Dockerfile" >&2; exit 1; fi
-for f in proxy.mjs modes.mjs recorder.mjs; do
+for f in proxy.mjs modes.mjs recorder.mjs sharing.mjs; do
   grep -q "$f" "$evil_dockerfile" || { echo "check-ferret-test-stack: $evil_dockerfile must copy $f" >&2; exit 1; }
 done
 # The snapshot of the ferret-test stack and of the e2e stack: the label of the e2e one is its own.

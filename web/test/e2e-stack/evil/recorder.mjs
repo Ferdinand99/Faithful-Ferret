@@ -146,6 +146,11 @@ export function createRecorder({ now = Date.now, maxIds = 100_000, maxVersionsPe
       return versions.get(id)?.[0] ?? null;
     },
 
+    /** The version of the item at `rev` that was seen, or null. @param {string} id @param {number} rev @returns {Version | null} */
+    at(id, rev) {
+      return versions.get(id)?.find((v) => v.rev === rev) ?? null;
+    },
+
     /** The newest version of the item that was seen (the highest `seq`). @param {string} id @returns {Version | null} */
     latest(id) {
       const list = versions.get(id);

@@ -48,9 +48,12 @@
 // it: GET /recorded). `sid` is the value of the session cookie
 // (`__Host-ferret_sid`) of the session, or its first 8 characters or more.
 //
+// The lies about sharing (`/api/sharing/*`) are in sharing.mjs; their names are in MODE_NAMES as well.
+//
 // Test rig only: it lives in the end-to-end stack and in no production image.
 import { randomBytes } from "node:crypto";
 import { rowOf } from "./recorder.mjs";
+import { SHARING_MODE_NAMES, parseSharingMode, sharingState } from "./sharing.mjs";
 
 export const MODE_NAMES = Object.freeze([
   "honest",
@@ -65,6 +68,7 @@ export const MODE_NAMES = Object.freeze([
   "forge_checkpoint",
   "drop_checkpoint_head",
   "drop_put_answer",
+  ...SHARING_MODE_NAMES,
 ]);
 
 /** A mode or a parameter that is not allowed. */
@@ -142,6 +146,9 @@ export function parseMode(input) {
       return { mode, params: { field } };
     }
     default:
+      if (SHARING_MODE_NAMES.includes(mode)) {
+        return { mode, params: parseSharingMode(mode, rest, (message) => { throw new ModeError(message); }) };
+      }
       only(rest, []);
       return { mode, params: {} };
   }
@@ -149,7 +156,7 @@ export function parseMode(input) {
 
 /**
  * @typedef {{ seq: number, digest: string, mac: string, entries: string }} Branch a checkpoint of a forked session
- * @typedef {{ mode: string, params: Record<string, any>, since: number, floor: number, fakes: Map<string, string>, branch: Branch[] }} Active
+ * @typedef {{ mode: string, params: Record<string, any>, since: number, floor: number, fakes: Map<string, string>, branch: Branch[], sharing: ReturnType<typeof sharingState> }} Active
  */
 
 /**
@@ -157,11 +164,12 @@ export function parseMode(input) {
  * freezes the state of that moment), and so is the floor of `gone`.
  * @param {{ mode: string, params: Record<string, any> }} parsed
  * @param {{ now: () => number, top: () => number }} recorder
+ * @param {(n: number) => Uint8Array} [random]
  * @returns {Active}
  */
-export function activate(parsed, recorder) {
+export function activate(parsed, recorder, random = randomBytes) {
   const floor = parsed.mode === "gone" ? (parsed.params.min_valid_since ?? recorder.top()) : 0;
-  return { mode: parsed.mode, params: parsed.params, since: recorder.now(), floor, fakes: new Map(), branch: [] };
+  return { mode: parsed.mode, params: parsed.params, since: recorder.now(), floor, fakes: new Map(), branch: [], sharing: sharingState(random) };
 }
 
 /** The honest mode. */
