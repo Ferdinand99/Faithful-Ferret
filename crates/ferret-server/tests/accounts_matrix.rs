@@ -1369,6 +1369,10 @@ async fn revoke_all_and_a_redeemed_code_of_b_leave_a_alone() {
 
 // ------------------------------------------------------------------ sharing
 
+/// One request of the sharing matrix: the method, the path, the body, and
+/// the status and error code wanted.
+type Case = (Method, String, Option<Value>, (u16, &'static str));
+
 /// A share id of the sharing tests here.
 fn share_no(n: u8) -> [u8; 16] {
     let mut id = [0x5c; 16];
@@ -1492,7 +1496,7 @@ async fn accounts_matrix_no_sharing_route_crosses_accounts() {
     let mut checked = 0;
     for by in [By::Session, By::Device] {
         // Every route of § 8.9, with A's ids in the path or the body.
-        let cases: Vec<(Method, String, Option<Value>, (u16, &str))> = vec![
+        let cases: Vec<Case> = vec![
             (Method::GET, KEYS.into(), None, (200, "")),
             (Method::GET, sh::CONTACTS.into(), None, (200, "")),
             (
@@ -1690,14 +1694,15 @@ async fn the_only_key_material_on_the_wire_is_ik_seals_and_public_keys() {
     let mut answers: Vec<(String, Res)> = Vec::new();
     macro_rules! ask {
         ($who:expr, $party:expr, $by:expr, $method:expr, $path:expr, $body:expr) => {{
-            let res = sh::send(&app, &$party.m, $by, $method, &$path, $body).await;
-            answers.push((format!("{} {} {}", $who, $method, $path), res));
+            let path = String::from($path);
+            let res = sh::send(&app, &$party.m, $by, $method, &path, $body).await;
+            answers.push((format!("{} {} {}", $who, $method, path), res));
             answers.last().map(|(_, r)| r).expect("an answer")
         }};
     }
     for by in [By::Session, By::Device] {
-        ask!("A", alice, by, Method::GET, KEYS.to_string(), None);
-        ask!("B", bob, by, Method::GET, KEYS.to_string(), None);
+        ask!("A", alice, by, Method::GET, KEYS, None);
+        ask!("B", bob, by, Method::GET, KEYS, None);
     }
     let lookup_b = json!({ "email": sh::email(2) });
     let lookup_a = json!({ "email": sh::email(1) });
@@ -1706,34 +1711,20 @@ async fn the_only_key_material_on_the_wire_is_ik_seals_and_public_keys() {
         alice,
         By::Session,
         Method::POST,
-        LOOKUP.to_string(),
+        LOOKUP,
         Some(&lookup_b)
     );
-    ask!(
-        "B",
-        bob,
-        By::Device,
-        Method::POST,
-        LOOKUP.to_string(),
-        Some(&lookup_a)
-    );
+    ask!("B", bob, By::Device, Method::POST, LOOKUP, Some(&lookup_a));
     let book = json!({ "base_rev": 0, "blob": b64url::encode(&[0x3bu8; 320]) });
     ask!(
         "A",
         alice,
         By::Session,
         Method::PUT,
-        sh::CONTACTS.to_string(),
+        sh::CONTACTS,
         Some(&book)
     );
-    ask!(
-        "A",
-        alice,
-        By::Device,
-        Method::GET,
-        sh::CONTACTS.to_string(),
-        None
-    );
+    ask!("A", alice, By::Device, Method::GET, sh::CONTACTS, None);
 
     // The share, an edit and its signature, a re-key, a pause and a resume,
     // and the stop; after each, both lists and the row.
@@ -1743,19 +1734,12 @@ async fn the_only_key_material_on_the_wire_is_ik_seals_and_public_keys() {
         alice,
         By::Session,
         Method::POST,
-        SHARES.to_string(),
+        SHARES,
         Some(&sh::share_body(&grant, &signed))
     );
     assert_eq!(res.status, StatusCode::CREATED, "{}", said(res));
-    ask!(
-        "A",
-        alice,
-        By::Device,
-        Method::GET,
-        OUTGOING.to_string(),
-        None
-    );
-    let res = ask!("B", bob, By::Device, Method::GET, INBOX.to_string(), None);
+    ask!("A", alice, By::Device, Method::GET, OUTGOING, None);
+    let res = ask!("B", bob, By::Device, Method::GET, INBOX, None);
     let seal = res.json()["shares"][0]["ik_seal"]
         .as_str()
         .expect("an ik_seal")
@@ -1775,7 +1759,7 @@ async fn the_only_key_material_on_the_wire_is_ik_seals_and_public_keys() {
         alice,
         By::Device,
         Method::PUT,
-        ROW_SIG.to_string(),
+        ROW_SIG,
         Some(&sh::row_sig_body(one, &signed))
     );
     assert_eq!(res.status, StatusCode::OK, "{}", said(res));
@@ -1788,11 +1772,11 @@ async fn the_only_key_material_on_the_wire_is_ik_seals_and_public_keys() {
         alice,
         By::Session,
         Method::POST,
-        STOP.to_string(),
+        STOP,
         Some(&sh::stop_body(one, &[], &rekey, 2, sh::fresh_idem()))
     );
     assert_eq!(res.status, StatusCode::OK, "{}", said(res));
-    ask!("B", bob, By::Session, Method::GET, INBOX.to_string(), None);
+    ask!("B", bob, By::Session, Method::GET, INBOX, None);
     ask!("B", bob, By::Session, Method::GET, sh::rows_path(&s), None);
 
     exec(
@@ -1812,15 +1796,8 @@ async fn the_only_key_material_on_the_wire_is_ik_seals_and_public_keys() {
         Some(&sh::resume_body(one, &resume, 3, sh::fresh_idem()))
     );
     assert_eq!(res.status, StatusCode::OK, "{}", said(res));
-    ask!(
-        "A",
-        alice,
-        By::Session,
-        Method::GET,
-        OUTGOING.to_string(),
-        None
-    );
-    ask!("B", bob, By::Device, Method::GET, INBOX.to_string(), None);
+    ask!("A", alice, By::Session, Method::GET, OUTGOING, None);
+    ask!("B", bob, By::Device, Method::GET, INBOX, None);
     ask!("B", bob, By::Device, Method::GET, sh::rows_path(&s), None);
 
     let stop = sh::make_rekey(&alice, one, &resume.item, &[]);
@@ -1830,19 +1807,12 @@ async fn the_only_key_material_on_the_wire_is_ik_seals_and_public_keys() {
         alice,
         By::Session,
         Method::POST,
-        STOP.to_string(),
+        STOP,
         Some(&sh::stop_body(one, &[s], &stop, 4, sh::fresh_idem()))
     );
     assert_eq!(res.status, StatusCode::OK, "{}", said(res));
-    ask!(
-        "A",
-        alice,
-        By::Device,
-        Method::GET,
-        OUTGOING.to_string(),
-        None
-    );
-    ask!("B", bob, By::Session, Method::GET, INBOX.to_string(), None);
+    ask!("A", alice, By::Device, Method::GET, OUTGOING, None);
+    ask!("B", bob, By::Session, Method::GET, INBOX, None);
     ask!("B", bob, By::Session, Method::GET, sh::rows_path(&s), None);
 
     // The keys_wrap of each account, which only its own keys/self carries.
