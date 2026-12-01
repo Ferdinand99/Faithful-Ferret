@@ -282,6 +282,17 @@ describe("evil sharing modes", () => {
     assert.deepEqual((await r.send("GET", "/api/sharing/contacts", "session-a-renewed-0000")).json, { rev: 1, blob: b64(300, 1) });
     // The control port counts the answers the lie was told in.
     assert.equal((await r.recorded()).reshaped.rollback_contacts, 2);
+    // With `rev`, a book at or below that revision is left as it is (nothing older to show), and nothing is counted.
+    await r.mode("rollback_contacts", { rev: 2 });
+    r.up.answers.set("GET /api/sharing/contacts", [200, { rev: 2, blob: b64(300, 2) }]);
+    assert.deepEqual((await r.send("GET", "/api/sharing/contacts", SID_A)).json, { rev: 2, blob: b64(300, 2) });
+    assert.equal((await r.recorded()).reshaped.rollback_contacts, 2);
+    assert.equal((await r.recorded()).unserved.rollback_contacts, 1);
+    // With `sid`, only that session is lied to: another one gets the real book, and nothing is counted for it.
+    await r.mode("rollback_contacts", { sid: "session-a-renewed-0000" });
+    r.up.answers.set("GET /api/sharing/contacts", [200, { rev: 1, blob: b64(300, 9) }]);
+    assert.deepEqual((await r.send("GET", "/api/sharing/contacts", SID_B)).json, { rev: 1, blob: b64(300, 9) });
+    assert.equal((await r.recorded()).unserved.rollback_contacts, 1);
   });
 
   it("hide_own_keys_answers_404_to_one_session_and_key_writes_are_counted", async () => {
@@ -354,6 +365,7 @@ describe("evil sharing modes", () => {
       { mode: "hide_stop", share: id(0xab51).toUpperCase() },
       { mode: "forge_row", share: SHARE_1, field: "blob" },
       { mode: "rollback_contacts", rev: 0 },
+      { mode: "rollback_contacts", sid: "short" },
       { mode: "hide_own_keys" },
     ]) {
       assert.throws(() => parseMode(bad), ModeError, JSON.stringify(bad));

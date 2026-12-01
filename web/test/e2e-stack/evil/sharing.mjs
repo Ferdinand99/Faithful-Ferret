@@ -31,9 +31,10 @@
 //   forge_row {share, field}    the row of the share: one byte of `row_sig` or of   shared_row_invalid: refused, the last
 //                               `ik_commit` flipped, or (field "stale") the         good version stays
 //                               signature of the oldest row seen
-//   rollback_contacts {rev?}    `GET /api/sharing/contacts` answers an older        contacts_older: refused, the newer book
+//   rollback_contacts {rev?, sid?}  `GET /api/sharing/contacts` answers an older       contacts_older: refused, the newer book
 //                               revision of the caller's own book that the proxy   stays in use; a contact removed since is
-//                               saw (the oldest, or `rev`); 502 when it saw none    never confirmed again by it
+//                               saw (the oldest, or `rev`); 502 when it saw none;   never confirmed again by it
+//                               only to the session `sid` when it is given
 //   hide_own_keys {sid}         `GET /api/sharing/keys/self` of the session         no new keys: a device that has its keys
 //                               answers 404                                         pinned refuses and warns
 //
@@ -121,10 +122,15 @@ export function parseSharingMode(mode, rest, fail) {
       return { share: share("share", rest.share), field };
     }
     case "rollback_contacts": {
-      only(["rev"]);
-      if (rest.rev === undefined) return {};
-      if (!Number.isSafeInteger(rest.rev) || rest.rev < 1) fail("rev must be an integer of at least 1");
-      return { rev: rest.rev };
+      only(["rev", "sid"]);
+      /** @type {Record<string, any>} */
+      const params = {};
+      if (rest.rev !== undefined) {
+        if (!Number.isSafeInteger(rest.rev) || rest.rev < 1) fail("rev must be an integer of at least 1");
+        params.rev = rest.rev;
+      }
+      if (rest.sid !== undefined) params.sid = sid(rest.sid);
+      return params;
     }
     case "hide_own_keys":
       only(["sid"]);
@@ -494,6 +500,8 @@ export function shapeSharing(active, memory, recorder, req, status, json, random
       }
       if (req.kind !== "s_inbox" || status !== 200 || !Array.isArray(json.shares)) return null;
       if (p.sid !== undefined && !whoMatches(req.who, p.sid)) return null;
+      // The book is at or below the revision asked for already: there is nothing older to show, and nothing to lie about.
+      if (p.rev !== undefined && json.rev <= p.rev) return null;
       const accountId = memory.accountOf(p.email);
       const seen = memory.keysOf(p.email);
       if (accountId === null || seen.length === 0) return null;
@@ -552,6 +560,9 @@ export function shapeSharing(active, memory, recorder, req, status, json, random
     }
     case "rollback_contacts": {
       if (req.kind !== "s_contacts" || status !== 200 || !Number.isSafeInteger(json.rev) || !isText(json.blob)) return null;
+      if (p.sid !== undefined && !whoMatches(req.who, p.sid)) return null;
+      // The book is at or below the revision asked for already: there is nothing older to show, and nothing to lie about.
+      if (p.rev !== undefined && json.rev <= p.rev) return null;
       const older = memory.booksWith(json.rev, json.blob, req.who).filter((b) => b.rev < json.rev);
       const pick = p.rev === undefined ? older[0] : older.find((b) => b.rev === p.rev);
       // No older book of this account was seen: the lie cannot be told, and the answer says so (a 502 the control port
