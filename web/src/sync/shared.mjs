@@ -299,14 +299,23 @@ export function createSharedFeed({
 
   /**
    * Whether a refused share keeps what it has: a copy that checked out before (in memory, or in the store) of a sharer who is
-   * still in the contact book. A sharer the user removed takes the copy along: the share waits for a new comparison.
+   * still in the contact book. A sharer the user removed takes the copy along: the share waits for a new comparison. With no
+   * book open (none was read yet, or the server's did not open) a removal cannot be judged: the copy is kept, and the round
+   * goes on.
    * @param {Entry} entry
    */
   async function keepsCopy(entry) {
     const stored = await shared.get(await store.open(), where, entry.grant.share_id);
     const sharer = entry.kept?.grant.sharer_id ?? (stored?.row ? stored.grant?.sharer_id : null);
     if (typeof sharer !== "string") return false;
-    const book = await client.vault.contacts_list();
+    /** @type {any[]} */
+    let book;
+    try {
+      book = await client.vault.contacts_list();
+    } catch (error) {
+      if (isFatal(error)) throw error;
+      return true;
+    }
     return book.some((/** @type {any} */ c) => hex16.encode(c.account_id) === sharer);
   }
 

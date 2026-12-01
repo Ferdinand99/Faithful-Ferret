@@ -545,3 +545,59 @@ test("a_share_that_opens_again_after_a_new_confirmation_is_kept_in_the_store_aga
   assert.deepEqual(await kept(), [shareId]);
   feed.stop();
 });
+
+test("a_refusal_with_no_book_open_keeps_the_copy_and_the_round_goes_on", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const shareId = await w.share(item);
+  const client = w.clients[w.bea];
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  const before = feed.health().lastRound;
+  // The server forges the grant, and no book is open on the device (the core refuses to list one).
+  Object.assign(w.server.shares.get(shareId), { grant_sig: b64u.encode(new Uint8Array(64)) });
+  const list = client.vault.contacts_list;
+  client.vault.contacts_list = () => {
+    throw Object.assign(new Error("invalid_state"), { code: "invalid_state" });
+  };
+  w.clock.advance(1000);
+  await feed.refresh();
+  client.vault.contacts_list = list;
+  assert.notEqual(feed.health().lastRound, before, "the round ran to its end");
+  assert.deepEqual((await shared.list(await w.store.open(), w.scope)).map((r) => r.shareId), [shareId], "a removal cannot be judged: kept");
+  feed.stop();
+});
+
+test("a_stop_or_a_removal_of_the_sharer_still_removes_a_kept_copy", async () => {
+  const w = await world();
+  const one = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  const two = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(one);
+  w.write(two);
+  const first = await w.share(one);
+  const second = await w.share(two);
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  // Ada's keys change on the server: both shares keep their last good copy, marked.
+  w.server.account(w.ada).keys = keysOf(w.ada, 2);
+  await feed.refresh();
+  assert.deepEqual(feed.list().map((i) => [i.id, i.shared.refused]).sort(), [[first, "key_changed"], [second, "key_changed"]].sort());
+  // Ada stops the first share (the server no longer lists it): it goes, kept copy and all.
+  w.server.account(w.ada).keys = keysOf(w.ada, 1);
+  await stopSharing(w.adaEnv, one, [first]);
+  w.server.account(w.ada).keys = keysOf(w.ada, 2);
+  await feed.refresh();
+  assert.deepEqual(feed.list().map((i) => i.id), [second]);
+  assert.deepEqual((await shared.list(await w.store.open(), w.scope)).map((r) => r.shareId), [second]);
+  // Bea removes Ada from her contacts: the kept copy of the other share goes too.
+  const env = { api: sharingApi(w.server, w.bea), client: w.clients[w.bea], store: w.store, scope: w.scope };
+  await removeContact(env, w.ada);
+  await feed.refresh();
+  assert.deepEqual(feed.list(), []);
+  assert.deepEqual(await shared.list(await w.store.open(), w.scope), []);
+  feed.stop();
+  assert.equal(w.clients[w.bea].opened.size, 0, "no share handle is left open");
+});
