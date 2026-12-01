@@ -463,3 +463,34 @@ test("a_confirmation_the_core_refuses_as_older_keys_says_to_remove_the_contact_f
   assert.ok(nb["sharing.error.contact_key_older_confirm"]?.includes("{email}"));
   assert.ok(catalog("en")["sharing.error.contact_key_older_confirm"]?.includes("{email}"));
 });
+
+test("a_share_that_ended_elsewhere_leaves_you_share_when_the_sharer_side_reads_it_again", async () => {
+  await withDom(async () => {
+    // The sharer's side read the list last with both shares; then another client deleted the Netflix item, and its next read
+    // (at the sync, or after the `shared` event) has only the Bank share. The page follows it without a reload.
+    let known = null;
+    const { root, data } = await page({ outgoingNow: () => known });
+    assert.deepEqual(all(root, "outgoing-item").map((n) => n.getAttribute("data-item")), [NETFLIX, BANK]);
+    const outgoingReads = data.calls.filter((c) => c === "outgoing").length;
+    known = [{ shareId: "o2", itemId: BANK, recipient: { accountId: "a1".repeat(16), email: "kari@example.test", keyGeneration: 1 }, paused: true, createdAt: 2 }];
+    data.emit();
+    await settle();
+    assert.deepEqual(all(root, "outgoing-item").map((n) => n.getAttribute("data-item")), [BANK], "the ended share left the page");
+    assert.equal(data.calls.filter((c) => c === "outgoing").length, outgoingReads, "no request of its own: the side's last read");
+    // A change that leaves the list as it was draws nothing again: the button under the pointer stays the same element.
+    const stop = find(root, "outgoing-stop");
+    known = [...known];
+    data.emit();
+    await settle();
+    assert.equal(find(root, "outgoing-stop"), stop);
+  });
+});
+
+test("the_sharing_data_follows_the_sharer_side_s_last_read", () => {
+  const list = [{ shareId: "o1" }];
+  const data = sharingData({
+    sync: { sharing: () => ({ keys: { code: OWN, error: null } }), sharedFeed: () => null, outgoing: () => list },
+    engine: { list: () => [] },
+  });
+  assert.equal(data?.outgoingNow?.(), list);
+});

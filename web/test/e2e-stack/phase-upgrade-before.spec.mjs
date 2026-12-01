@@ -565,11 +565,9 @@ test("a_release_client_of_the_sharer_edits_and_deletes_a_shared_item_without_bre
   // The item leaves the recipient's list and her browser's store.
   await expect(await sharedRows()).toHaveCount(0, { timeout: 60_000 });
   await expect.poll(async () => JSON.stringify((await readStores(recipient.page)).shared.keys).includes(shareId), { timeout: 30_000 }).toBe(false);
-  // No share of it is left on the server, and the administrator's Sharing page lists none.
+  // No share of it is left on the server, and the administrator's Sharing page, still open from the check above, drops it
+  // without being opened again (it follows what the sharer's side reads at the sync of the deletion).
   expect((await outgoingOfShared()).shares).toEqual([]);
-  // (The page is still on Sharing from the check above, and the same address draws nothing new: it is opened again.)
-  await openList(kept.page);
-  await goTo(kept.page, "/sharing");
   await expect(kept.page.locator('[data-role="outgoing-share"]', { hasText: second.email })).toHaveCount(0, { timeout: 30_000 });
   // The release's tab showed nothing wrong: no console error, and its sync is up to date or at work (not failed, halted,
   // offline, retrying or signed out). It ran the release's code to the end.

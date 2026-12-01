@@ -188,6 +188,7 @@ export function sharingData({ sync, engine, source = sharedSourceOf(sync) }) {
     remove: (accountId) => removeContact(need(), accountId),
     waiting: () => source.health()?.waiting ?? [],
     outgoing: () => outgoingShares(need()),
+    outgoingNow: () => source.outgoing(),
     itemName: nameOf,
     stop: async (itemId, shareIds) => {
       const now = need();

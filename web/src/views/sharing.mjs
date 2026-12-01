@@ -40,6 +40,9 @@ import { compareStep, sharingCodeView } from "./sharingCode.mjs";
  * @property {(accountId: string) => Promise<unknown>} remove `removeContact`
  * @property {() => Array<{ shareId: string, sharerEmail: string, state: string, code: string | null }>} waiting the feed's waiting shares
  * @property {() => Promise<import("../flows/share.mjs").OutgoingShare[]>} outgoing the user's shares
+ * @property {() => import("../flows/share.mjs").OutgoingShare[] | null} [outgoingNow] the user's shares as the sharer's side read
+ *   them last (no request; null before its first read): the page follows it when `on` tells of a change, so a share that ended
+ *   elsewhere (a deletion of the item by another client, a stop on another device) leaves "You share" without a reload
  * @property {(itemId: string) => string | null} itemName the name of an own item on this device, or null
  * @property {(itemId: string, shareIds: string[]) => Promise<{ ended: string[] }>} stop answers the e-mails whose share ended too
  * @property {(shareId: string) => Promise<{ ended: string[] }>} resume answers the e-mails whose share ended first
@@ -474,6 +477,19 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     renderHeld();
   }
 
+  /**
+   * "You share" follows the list the sharer's side read last (at each sync and after the `shared` event): a share that ended
+   * on the server leaves the page without a reload. Drawn only when that list changed since it was last followed.
+   */
+  function followOutgoing() {
+    if (gone || typeof data.outgoingNow !== "function") return;
+    const now = data.outgoingNow();
+    if (!Array.isArray(now) || !changed("outgoing-known", now)) return;
+    outgoing = now;
+    outgoingError = null;
+    renderOutgoing();
+  }
+
   mount(root,
     heading,
     el("p", { "data-role": "sharing-intro" }, t("sharing.intro")),
@@ -492,7 +508,10 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
   renderAdd();
   renderOutgoing();
   renderRotate();
-  const off = data.on(() => redraw());
+  const off = data.on(() => {
+    redraw();
+    followOutgoing();
+  });
   // The lock wipes the page: no e-mail or item name stays on it.
   scope?.add(() => {
     gone = true;
