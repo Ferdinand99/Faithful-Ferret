@@ -17,7 +17,7 @@
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { after, test } from "node:test";
-import { SLOW } from "./e2e.mjs";
+import { SLOW, paceRoom } from "./e2e.mjs";
 import { POPUP_TEXT, shotPath, world } from "./adversary.mjs";
 import { TEST_ADDON_ID, channels, stopFixtures } from "./harness.mjs";
 import { launchMatrixBrowser, pressInChooser, turnOnFerret } from "./passkeyMatrix.mjs";
@@ -344,6 +344,10 @@ async function ceremony(session, pageTab, { sid, steps, name, user, password, sa
   const baseline = new Set(await session.windowHandles());
   const [go] = await session.findAll("#go");
   assert.ok(go, "the page's button");
+  // The page's steps run from this one click: its `get` after `create` gets Ferret's window only while the click's transient
+  // activation lasts (five seconds in Firefox). The master password that verifies the `create` is a sign-in start, so a wait for
+  // the server's sign-in limit has to come before the click (both accounts were just made and signed in), not in the middle.
+  await paceRoom();
   await session.click(go);
   /** @type {Set<string>} */
   const pressed = new Set();
@@ -405,6 +409,13 @@ test("both_people_sign_in_with_the_same_passkey", async () => {
         if ((await aVault.locator('[data-role="item"] h1').count()) > 0) break;
         await sleep(1_000);
       }
+      // B opens her web vault once before A shares: the join made her account but not always her sharing keys, and until she
+      // has them A's share dialog says she has none yet (when this test runs alone on a fresh stack, nothing else opened it).
+      const bFirst = await browser.newContext();
+      const bOnce = await vaultOf(bFirst, second);
+      await goTo(bOnce, "/sharing");
+      await bOnce.locator('[data-role="own-code"][data-code]').waitFor({ timeout: 60_000 });
+      await bFirst.close();
       await shareWith(aVault, itemId, second.email);
       const bContext = await browser.newContext();
       await confirmSender(await vaultOf(bContext, second), first.email);

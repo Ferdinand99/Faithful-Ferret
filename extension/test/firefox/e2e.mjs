@@ -44,16 +44,32 @@ export function knownAccount() {
 const PACE_WINDOW_MS = 62_000;
 const PACE_MAX = 4;
 
+/** The sign-in starts of the last PACE_WINDOW_MS, oldest first. @returns {number[]} */
+const recentStarts = () => (existsSync(STARTS_FILE) ? JSON.parse(readFileSync(STARTS_FILE, "utf8")) : []).filter((/** @type {number} */ at) => Date.now() - at < PACE_WINDOW_MS);
+
 /** Waits until one more sign-in start fits under the server's limit, and counts it. */
 export async function pace() {
   for (;;) {
-    /** @type {number[]} */
-    const starts = (existsSync(STARTS_FILE) ? JSON.parse(readFileSync(STARTS_FILE, "utf8")) : []).filter((/** @type {number} */ at) => Date.now() - at < PACE_WINDOW_MS);
+    const starts = recentStarts();
     if (starts.length < PACE_MAX) {
       starts.push(Date.now());
       writeFileSync(STARTS_FILE, JSON.stringify(starts));
       return;
     }
+    await new Promise((resolve) => setTimeout(resolve, starts[0] + PACE_WINDOW_MS - Date.now() + 100));
+  }
+}
+
+/**
+ * Waits until one more sign-in start would fit under the server's limit, without counting it. For a click whose page goes on
+ * after a sign-in start (a passkey ceremony of several steps, verified with the master password in Ferret's window): the wait
+ * happens here, before the click, and not in `pace()` after it, where it would outlast the page's transient user activation
+ * (five seconds in Firefox) and the page's next step would get no window.
+ */
+export async function paceRoom() {
+  for (;;) {
+    const starts = recentStarts();
+    if (starts.length < PACE_MAX) return;
     await new Promise((resolve) => setTimeout(resolve, starts[0] + PACE_WINDOW_MS - Date.now() + 100));
   }
 }
