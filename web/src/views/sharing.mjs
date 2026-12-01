@@ -453,6 +453,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     }
     if (!comparing) renderContacts();
     renderOutgoing();
+    seenOutgoing();
     // How each contact stands against the keys the server shows now: a contact who replaced her keys is "Key changed". Once
     // per visit, and never while a comparison is open (its candidate must stay valid): a later reload or "Compare codes again"
     // does not ask again; a visit whose first reload met a comparison asks at the next one.
@@ -478,6 +479,15 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
       renderContacts();
     }
     renderHeld();
+  }
+
+  /**
+   * The list the sharer's side holds now counts as followed: the page's own read is as new as it, or newer (a stop on this
+   * page reads the server itself), so only a later read of the side may replace what the page shows.
+   */
+  function seenOutgoing() {
+    const now = typeof data.outgoingNow === "function" ? data.outgoingNow() : null;
+    if (Array.isArray(now)) changed("outgoing-known", now);
   }
 
   /**
@@ -511,6 +521,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
   renderAdd();
   renderOutgoing();
   renderRotate();
+  seenOutgoing();
   const off = data.on(() => {
     redraw();
     followOutgoing();

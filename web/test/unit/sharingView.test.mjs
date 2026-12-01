@@ -535,3 +535,18 @@ test("the_text_for_no_sharing_keys_says_the_same_in_both_languages", () => {
   assert.ok(t("sharing.error.no_sharing_keys", { email: "x" }).includes("They need to open their vault once before you can share with them."));
   assert.ok(nb("sharing.error.no_sharing_keys", { email: "x" }).includes("De må åpne hvelvet sitt én gang før du kan dele med dem."));
 });
+
+test("an_older_read_of_the_sharer_side_never_replaces_the_page_s_own_newer_one", async () => {
+  await withDom(async () => {
+    const both = [
+      { shareId: "o1", itemId: NETFLIX, recipient: { accountId: "b2".repeat(16), email: "ingrid@example.test", keyGeneration: 1 }, paused: false, createdAt: 1 },
+      { shareId: "o2", itemId: BANK, recipient: { accountId: "a1".repeat(16), email: "kari@example.test", keyGeneration: 1 }, paused: true, createdAt: 2 },
+    ];
+    // The page's own read already lacks the Netflix share (stopped here); the side's last read is older and still has it.
+    const { root, data } = await page({ outgoing: async () => [both[1]], outgoingNow: () => both });
+    assert.deepEqual(all(root, "outgoing-item").map((n) => n.getAttribute("data-item")), [BANK]);
+    data.emit();
+    await settle();
+    assert.deepEqual(all(root, "outgoing-item").map((n) => n.getAttribute("data-item")), [BANK], "the stopped share does not come back");
+  });
+});
