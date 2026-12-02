@@ -57,6 +57,26 @@ export function publicOf(accountId, keys) {
   };
 }
 
+/** The tail of the book's queue, per crypto client. @type {WeakMap<object, Promise<unknown>>} */
+const bookTails = new WeakMap();
+
+/**
+ * Runs `fn` alone among the changes of the contact book of this crypto client: the binding keeps one change aside at a time
+ * (made as the next revision, committed once the server has it), so a change is made and uploaded before the next one is made.
+ * Every flow that makes a change and uploads it (`putBook`) runs through here; `fn` must not call another flow that does.
+ * @template T
+ * @param {{ client: any }} env
+ * @param {() => Promise<T>} fn
+ * @returns {Promise<T>}
+ */
+export function bookTurn({ client }, fn) {
+  const key = /** @type {object} */ (client);
+  const before = bookTails.get(key) ?? Promise.resolve();
+  const run = before.then(fn, fn);
+  bookTails.set(key, run.catch(() => {}));
+  return run;
+}
+
 /** @param {any} client @returns {Promise<Contact[]>} */
 async function listOf(client) {
   const list = await client.vault.contacts_list();
@@ -103,11 +123,13 @@ export async function putBook(env, up) {
  * @param {ContactsEnv} env
  * @returns {Promise<boolean>}
  */
-export async function openCachedContacts({ client, store, scope }) {
-  const meta = await shared.meta(await store.open(), scope);
-  if (!meta.book) return false;
-  await client.vault.contacts_open(meta.book.rev, meta.book.blob);
-  return true;
+export function openCachedContacts({ client, store, scope }) {
+  return bookTurn({ client }, async () => {
+    const meta = await shared.meta(await store.open(), scope);
+    if (!meta.book) return false;
+    await client.vault.contacts_open(meta.book.rev, meta.book.blob);
+    return true;
+  });
 }
 
 /**
@@ -117,7 +139,12 @@ export async function openCachedContacts({ client, store, scope }) {
  * @param {ContactsEnv} env
  * @returns {Promise<{ rev: number, contacts: Contact[], reuploaded: boolean }>}
  */
-export async function loadContacts(env) {
+export function loadContacts(env) {
+  return bookTurn(env, () => loadContactsNow(env));
+}
+
+/** `loadContacts` inside the book's turn. @param {ContactsEnv} env @returns {Promise<{ rev: number, contacts: Contact[], reuploaded: boolean }>} */
+async function loadContactsNow(env) {
   const { api, client, store, scope } = env;
   for (let tries = 0; ; tries += 1) {
     const got = await api.get(CONTACTS_PATH, { shape: "contacts_res" });
@@ -173,9 +200,9 @@ export async function lookupContact({ api, client }, email) {
 /**
  * The user compared all 30 digits of `pending`: the contact is confirmed in the book and the book uploaded. On
  * `409` the book is read again and the contact confirmed once more on top of it, with the very keys whose code the
- * user compared (never keys the server shows later). `active` names the shares active in the inbox (`[{ sharer_id,
- * item_id }]` as bytes): with it, a full book drops the floors of ended shares, oldest first, to make room.
- * @param {ContactsEnv & { active?: Array<{ sharer_id: Uint8Array, item_id: Uint8Array }> | null }} env
+ * user compared (never keys the server shows later). `active` names the shares active in the inbox (`sharer_id ‖
+ * item_id`, 32 bytes each): with it, a full book drops the floors of ended shares, oldest first, to make room.
+ * @param {ContactsEnv & { active?: Uint8Array | null }} env
  * @param {PendingContact} pending
  * @returns {Promise<Contact[]>}
  */
@@ -184,8 +211,8 @@ export async function confirmContact(env, pending) {
   const now = env.now ?? Date.now;
   let number = pending.number;
   for (let tries = 0; tries < 3; tries += 1) {
-    const up = await client.vault.contact_confirm(number, now(), env.active ?? null);
-    if (await putBook(env, up)) return listOf(client);
+    const n = number;
+    if (await bookTurn(env, async () => putBook(env, await client.vault.contact_confirm(n, now(), env.active ?? null)))) return listOf(client);
     await loadContacts(env);
     const again = await client.vault.contact_candidate(publicOf(pending.accountId, pending.keys), pending.email);
     number = again.pending;
@@ -195,7 +222,9 @@ export async function confirmContact(env, pending) {
 
 /**
  * Removes a contact from the book (no share ends by it). On `409` the book is read again and the contact removed
- * from that one; a contact that is gone already is done.
+ * from that one; a contact that is gone already is done. A contact that is no longer in the book but that this device
+ * still holds a pin of (another device removed them, and this device carried its pin over a restore) is forgotten on this
+ * device only: then the binding stages nothing, and the device's record is stored.
  * @param {ContactsEnv} env
  * @param {string} accountId
  * @returns {Promise<Contact[]>}
@@ -203,15 +232,22 @@ export async function confirmContact(env, pending) {
 export async function removeContact(env, accountId) {
   const { client } = env;
   for (let tries = 0; tries < 3; tries += 1) {
-    /** @type {{ rev: number, blob: Uint8Array }} */
-    let up;
-    try {
-      up = await client.vault.contact_remove(hex16.decode(accountId));
-    } catch (error) {
-      if (/** @type {any} */ (error)?.code === "invalid_input" && tries > 0) return listOf(client); // gone already
-      throw error;
-    }
-    if (await putBook(env, up)) return listOf(client);
+    const done = await bookTurn(env, async () => {
+      /** @type {{ rev: number, blob: Uint8Array } | null} */
+      let up;
+      try {
+        up = await client.vault.contact_remove(hex16.decode(accountId));
+      } catch (error) {
+        if (/** @type {any} */ (error)?.code === "invalid_input" && tries > 0) return true; // gone already
+        throw error;
+      }
+      if (up === null) {
+        await env.record?.save();
+        return true;
+      }
+      return putBook(env, up);
+    });
+    if (done) return listOf(client);
     await loadContacts(env);
   }
   throw new ApiError(409, "conflict");

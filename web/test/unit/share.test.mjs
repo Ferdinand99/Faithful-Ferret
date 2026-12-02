@@ -61,7 +61,7 @@ test("stop_sharing_rekeys_and_reseals_in_one_request_and_is_online_only", async 
   assert.equal(w.requests("POST", "/api/sharing/stop"), 0);
 
   const result = await stopSharing(w.env, item, [toBea]);
-  assert.deepEqual(result, { ended: [] });
+  assert.deepEqual(result, { ended: [], unknown: [] });
   assert.equal(w.requests("POST", "/api/sharing/stop"), 1, "one request");
   assert.equal(w.server.shares.has(toBea), false, "Bea's share ended");
   const after = w.server.account(w.ada).items.get(item);
@@ -214,4 +214,114 @@ test("a_record_that_is_full_goes_back_to_what_was_stored", async () => {
   assert.equal(w.clients[w.ada].record().items[item], undefined, "the item the seal noted is gone again");
   w.clients[w.ada].state.recordTooLarge = false;
   assert.ok(w.clients[w.ada].vault.sharing_record_seal().length > 0, "the record seals again");
+});
+
+/** The requests of an account in order, as `METHOD path`. */
+const order = (w) => w.server.log.filter(([who]) => who === w.ada).map(([, m, p]) => `${m} ${p.replace(/[0-9a-f]{32}/g, ":id")}`);
+
+test("a_share_goes_into_the_contact_book_before_it_is_made_and_a_stop_takes_it_out_first", async () => {
+  const w = await world();
+  const item = newItem();
+  w.write(item);
+  const bookBefore = w.server.account(w.ada).book.rev;
+  const toBea = await w.share(item, w.bea);
+  const sent = order(w);
+  assert.ok(sent.lastIndexOf("PUT /api/sharing/contacts") < sent.lastIndexOf("POST /api/sharing/shares"), "the book goes up first");
+  assert.equal(w.server.account(w.ada).book.rev, bookBefore + 1);
+  assert.ok(w.clients[w.ada].bookShares()[toBea], "the book holds the share");
+  // A stop: the book without the share goes up before the stop is sent.
+  w.server.log.length = 0;
+  await stopSharing(w.env, item, [toBea]);
+  const stopped = order(w);
+  assert.ok(stopped.indexOf("PUT /api/sharing/contacts") < stopped.indexOf("POST /api/sharing/stop"), "the book goes up before the stop");
+  assert.equal(w.clients[w.ada].bookShares()[toBea], undefined);
+});
+
+test("a_share_the_server_lists_that_the_user_never_made_is_never_sealed_to_and_is_named", async () => {
+  const w = await world();
+  const item = newItem();
+  w.write(item);
+  const toBea = await w.share(item, w.bea);
+  // The server makes up a share of the item to Cid (a confirmed contact of Ada's) and marks the item for a re-key.
+  const fake = "fa".repeat(16);
+  w.server.shares.set(fake, { id: fake, sharer: w.ada, item, recipient: w.cid, key_generation: 1, ik_seal: "A", grant_sig: "B", paused: false });
+  w.server.rekeyDue.add(`${w.ada}.${item}`);
+  const named = [];
+  const done = await maintainShares({ ...w.env, own: w.sharer.own, noteUnknown: (list) => named.push(...list) });
+  assert.deepEqual(done.rekeyed, [item]);
+  assert.deepEqual(done.unknown, [fake]);
+  assert.deepEqual(named.map((s) => [s.shareId, s.recipient.email]), [[fake, "cid@example.test"]], "named for the Sharing page");
+  assert.equal(w.server.shares.has(fake), false, "ended in the same request");
+  assert.ok(w.server.shares.has(toBea), "the user's own share stays, sealed again");
+  const rekey = w.clients[w.ada].state.rekeys.at(-1);
+  assert.deepEqual(rekey.unknown, [fake], "the binding was given the made-up share and sealed nothing to it");
+});
+
+test("a_resurrection_takes_the_items_shares_out_of_the_book", async () => {
+  const w = await world();
+  const item = newItem();
+  w.write(item);
+  const toBea = await w.share(item, w.bea);
+  // The seam's re-key of a version that brings the deleted item back keeps nothing of the item's shares in the book.
+  const handle = w.clients[w.ada].openOwn(item);
+  const made = w.clients[w.ada].vault.rekey_item(handle, [], false, new Uint8Array(0));
+  assert.ok(made.book, "the book without the item's shares is staged");
+  w.clients[w.ada].vault.contacts_commit(made.book.rev);
+  assert.equal(w.clients[w.ada].bookShares()[toBea], undefined);
+  // A re-key of this device alone (a kept version of a live item) leaves the book as it is.
+  assert.equal(w.clients[w.ada].vault.rekey_item(handle, [], false, null).book, null);
+});
+
+test("a_row_under_an_older_item_key_is_re_keyed_before_it_is_shared", async () => {
+  const w = await world();
+  const item = newItem();
+  w.write(item);
+  await w.share(item, w.bea);
+  const seal = w.clients[w.ada].vault.share_seal;
+  let refused = 0;
+  w.clients[w.ada].vault.share_seal = (...args) => {
+    if (refused === 0) {
+      refused += 1;
+      throw Object.assign(new Error("shared_row_invalid"), { code: "shared_row_invalid" });
+    }
+    return seal(...args);
+  };
+  const stopsBefore = w.requests("POST", "/api/sharing/stop");
+  await w.share(item, w.cid);
+  assert.equal(w.requests("POST", "/api/sharing/stop"), stopsBefore + 1, "a re-key first");
+});
+
+test("a_write_refused_under_the_current_keys_reads_them_again_and_goes_once_more", async () => {
+  const w = await world();
+  const item = newItem();
+  w.write(item);
+  const toBea = await w.share(item, w.bea);
+  let reads = 0;
+  // The fake binding moves its own copy of the item on at a re-key; the engine still holds the server's row after a refusal.
+  const held = { ...w.clients[w.ada].own.get(item) };
+  const env = {
+    ...w.env,
+    keysAgain: async () => {
+      reads += 1;
+      if (reads === 1) w.clients[w.ada].own.set(item, held);
+    },
+  };
+  w.server.refuseNext = { route: "POST /api/sharing/stop", status: 422, error: "grant_invalid" };
+  await stopSharing(env, item, [toBea]);
+  assert.equal(reads, 1, "the keys were read again");
+  assert.equal(w.server.shares.has(toBea), false, "and the stop went through on the second try");
+  // A new share whose signature the server refuses the same way is made again after the read.
+  w.server.refuseNext = { route: "POST /api/sharing/shares", status: 422, error: "row_sig_invalid" };
+  const handle = w.clients[w.ada].openOwn(item);
+  try {
+    await shareItem(env, handle, item, { accountId: w.cid, keys: w.server.account(w.cid).keys });
+  } finally {
+    w.clients[w.ada].vault.close_item(handle);
+  }
+  assert.equal(reads, 2);
+  assert.ok([...w.server.shares.values()].some((sh) => sh.item === item && sh.recipient === w.cid));
+  // Without a way to read the keys again the refusal is the caller's.
+  w.server.refuseNext = { route: "POST /api/sharing/stop", status: 422, error: "grant_invalid" };
+  const toCid = [...w.server.shares.values()].find((sh) => sh.item === item && sh.recipient === w.cid).id;
+  await assert.rejects(stopSharing(w.env, item, [toCid]), (e) => e instanceof ApiError && e.code === "grant_invalid");
 });

@@ -57,7 +57,7 @@ test("a_match_confirms_the_contact_and_uploads_the_book_at_base_rev_plus_one", a
   assert.equal(pending.accountId, PER);
   assert.deepEqual(pending.keys, keysOf(PER, 1));
   assert.equal(pending.code, found.sharing_code);
-  assert.deepEqual(env.active, []);
+  assert.deepEqual(env.active, new Uint8Array(0));
   assert.equal(typeof env.record.save, "function");
   // The person's waiting shares are read again at once.
   assert.equal(w.state.refreshes, 1);
@@ -627,8 +627,13 @@ test("the_overview_says_when_the_server_showed_an_older_contact_book", async () 
   const { load } = await (await import("./sessionHelpers.mjs")).pkg();
   const { encode, decode, UI_TYPES } = await load("shared/protocol.mjs");
   assert.deepEqual(decode(encode("sharing_overview", reply, { id: "a".repeat(16), reply: true }), UI_TYPES, { reply: true }).body, reply);
+  assert.equal(reply.book_unreadable, false);
   /** @type {any} */ (w.state).bookCode = "decrypt";
-  assert.equal((await w.call("sharing_overview", {})).book_older, false, "only an older book is that warning");
+  const unreadable = await w.call("sharing_overview", {});
+  assert.equal(unreadable.book_older, false, "only an older book is that warning");
+  // A book that does not open here is said too (never taken as an empty one).
+  assert.equal(unreadable.book_unreadable, true);
+  assert.deepEqual(decode(encode("sharing_overview", unreadable, { id: "b".repeat(16), reply: true }), UI_TYPES, { reply: true }).body, unreadable);
 });
 
 test("removing_a_contact_lets_a_new_comparison_take_older_keys", async () => {

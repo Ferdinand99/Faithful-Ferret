@@ -280,7 +280,7 @@ export class SyncHostError extends Error {
  *   start(): Promise<void>, stop(): void, refresh(): Promise<void>, reopen(how?: { fresh?: boolean }): Promise<void>,
  *   list(): any[], open(id: string): Promise<any>, health(): any, onChange(fn: () => void): () => void,
  *   saveRecord(): Promise<void>,
- *   activeShares?(): any[] | null, recordInfo?(): { items: Array<{ item_id: Uint8Array }>, restoreEpoch: number }, reloadRecord?(): Promise<void>,
+ *   activeShares?(): Uint8Array | null, recordInfo?(): { items: Array<{ item_id: Uint8Array }>, restoreEpoch: number }, reloadRecord?(): Promise<void>,
  * }} Feed the part of the shared feed (`sync/shared.mjs`) this module uses
  * @typedef {ReturnType<typeof createSharerSide>} SharerSide the sharer's side of a run (`flows/sharerSide.mjs`, the web vault's too)
  * @typedef {{ list(): any[], open(id: string): Promise<any> }} SharedReader what the writers and `items()` get of the feed
@@ -512,6 +512,9 @@ export function createSyncHost({
       scope: run.scope,
       guard: run.guard,
       record: { save: () => feed.saveRecord(), ...(typeof reload === "function" ? { reload: () => reload() } : {}) },
+      // A write refused under the account's current keys reads them again; a share the server listed that the user never made is named.
+      keysAgain: () => run.side?.keysAgain() ?? Promise.resolve(),
+      noteUnknown: (/** @type {any[]} */ list) => run.side?.noteUnknown(list),
     };
   }
 
@@ -524,13 +527,21 @@ export function createSyncHost({
   async function startShared(run) {
     const feed = run.feed;
     if (feed === null || run.ended) return;
+    let wasOffline = false;
     feed.onChange(() => {
+      const offline = feed.health()?.offline === true;
+      const reconnected = wasOffline && !offline;
+      wasOffline = offline;
       if (run.ended || run.keys.running !== null || run.keys.error === "user_keys_older") return;
-      // Keys that are open and were read from the server stay; keys from the copy are read again at the first round that
-      // reaches the server, and missing keys are tried again (at most once a minute: the server answers the same in between).
+      // Keys that are open and were read from the server are read again at a reconnect and at most every ten minutes (another
+      // device may have rotated them); keys from the copy are read again at the first round that reaches the server, and
+      // missing keys are tried again (at most once a minute: the server answers the same in between).
       const provisional = run.keys.code !== null && run.keys.offline === true;
-      if (run.keys.code !== null && !provisional) return;
-      if (feed.health()?.offline === true) return;
+      if (run.keys.code !== null && !provisional) {
+        if (!offline) run.side?.keysCheck({ reconnected });
+        return;
+      }
+      if (offline) return;
       if (!provisional && run.keys.triedAt !== null && Date.now() - run.keys.triedAt < KEYS_RETRY_MS) return;
       void openKeys(run)
         .then(() => (run.keys.code !== null && run.keys.offline !== true && !run.ended ? feed.refresh() : undefined))

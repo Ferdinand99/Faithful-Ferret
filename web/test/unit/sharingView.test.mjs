@@ -199,6 +199,21 @@ test("the_sharing_page_says_what_the_feed_and_the_keys_found", async () => {
   });
 });
 
+test("the_sharing_page_says_when_the_contact_book_does_not_open_and_names_a_share_the_user_never_made", async () => {
+  await withDom(async () => {
+    const { root } = await page({
+      health: () => ({
+        restored: [], bookCode: "decrypt", recordUnreadable: false, recordFull: false, refused: 0, offline: false,
+        ended: [{ shareId: "u1", email: "cid@example.test", name: "Netflix", why: "unknown" }],
+      }),
+    });
+    const notes = textOf(find(root, "sharing-notes"));
+    assert.ok(notes.includes("could not be opened on this device"), notes);
+    assert.ok(notes.includes("that you never made"), notes);
+    assert.ok(notes.includes("cid@example.test"), notes);
+  });
+});
+
 test("the_sharing_route_needs_an_open_vault", async () => {
   assert.equal(route.path, "/sharing");
   assert.equal(route.menu, "account");

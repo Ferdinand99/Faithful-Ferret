@@ -8,7 +8,11 @@
 //   newerKeys(g)      a grant sealed to a newer generation of the own keys than the open one: the keys are read again (the
 //                     client's `openKeys({ fresh: true })`), and the feed reads its inbox again
 //   needed / seal     the engine's seam for a kept version of an item (`FreshKey` of sync/engine.mjs, through `freshKeySeam`):
-//                     an item that is, or may have been, shared goes up under a fresh item key, never the one it had
+//                     every kept version goes up under a fresh item key, never the one it had (the server's lists never decide
+//                     it), and a version that brings a deleted item back takes the item's shares out of the contact book
+//   keysCheck()       the user keys are read again from the server at a reconnect and at most every ten minutes while the vault
+//                     is open (another device may have rotated them), and at once when the server refuses a signature under
+//                     the account's current keys (`422 grant_invalid` / `row_sig_invalid`)
 //
 // Nothing here is signed or re-keyed with keys the server has not answered (keys opened from the device's copy): the seam
 // refuses with `sharing_keys`, the engine holds the choice, and the client makes it once the keys are read from the server.
@@ -18,16 +22,25 @@
 // read them again (`openKeys`), the feed (`recordInfo`, `saveRecord`, `refresh`), the env of the flows of sharing (`env()`:
 // the API client, the crypto client, the store, the account, the guard over the engine and the device's record) and the own
 // items (`own()`, the engine's list).
+import { ApiError } from "../api.mjs";
 import { hex16 } from "../b64.mjs";
+import { bookTurn, loadContacts, putBook } from "./contacts.mjs";
 import { afterRestoreDone, afterRestoreItems, maintainShares } from "./share.mjs";
 
 /** At most this many shares a re-key ended are kept, to be named on the Sharing page. */
 export const MAX_ENDED = 100;
 
+/** The user keys are read again from the server at most this often while the vault is open. */
+export const KEYS_RECHECK_MS = 10 * 60_000;
+
+/** The refusals of a signature the server checks under the account's current keys: another device rotated them. */
+const KEYS_MOVED = Object.freeze(["grant_invalid", "row_sig_invalid"]);
+
 /**
- * A share that a re-key of the sharer's side ended because its recipient could no longer be sealed to (her key changed, or
- * she is no longer confirmed): named until the user dismisses it.
- * @typedef {{ shareId: string, itemId: string, email: string }} EndedShare
+ * A share that a re-key of the sharer's side ended: its recipient could no longer be sealed to (their key changed, or they are
+ * no longer confirmed), or (`why: "unknown"`) the server listed it but the user never made it (the contact book does not hold
+ * it). Named until the user dismisses it.
+ * @typedef {{ shareId: string, itemId: string, email: string, why?: "unknown" }} EndedShare
  * @typedef {{ code: string | null, offline: boolean, generation: number | null, read: boolean }} KeyState
  */
 
@@ -65,7 +78,40 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
     ended: /** @type {EndedShare[]} */ ([]),
     /** The generation a fresh read of the keys was started for (a later claim reads again only above it). */
     freshFor: 0,
+    /** When the keys were last read again from the server by `keysCheck` (the unlock read them). */
+    keysReadAt: now(),
   };
+
+  /** @param {EndedShare[]} list */
+  function remember(list) {
+    if (list.length === 0) return;
+    const known = new Set(state.ended.map((e) => e.shareId));
+    state.ended = [...state.ended, ...list.filter((e) => !known.has(e.shareId))].slice(-MAX_ENDED);
+  }
+
+  /**
+   * Shares the server listed that the user never made: ended, never sealed to, and named on the Sharing page.
+   * @param {import("./share.mjs").OutgoingShare[]} shares
+   */
+  function noteUnknown(shares) {
+    remember(shares.map((s) => ({ shareId: s.shareId, itemId: s.itemId, email: s.recipient.email, why: /** @type {const} */ ("unknown") })));
+  }
+
+  /** Reads the user keys again from the server (another device may have rotated them). */
+  async function keysAgain() {
+    state.keysReadAt = now();
+    await openKeys({ fresh: true }).catch(() => {});
+  }
+
+  /**
+   * The user keys are read again at a reconnect, and otherwise at most every `KEYS_RECHECK_MS` (the feed's rounds call this).
+   * @param {{ reconnected?: boolean }} [how]
+   */
+  function keysCheck({ reconnected = false } = {}) {
+    if (!alive() || !keysFresh()) return;
+    if (!reconnected && now() - state.keysReadAt < KEYS_RECHECK_MS) return;
+    void keysAgain();
+  }
 
   /** Keys the server answered are open. */
   const keysFresh = () => {
@@ -87,6 +133,7 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
     state.running = (async () => {
       /** @type {EndedShare[]} */
       const endedNow = [];
+      let keysReread = false;
       try {
         do {
           state.again = false;
@@ -96,20 +143,25 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
             const restoreItems = await afterRestoreItems(flows, info);
             if (!alive()) return endedNow;
             const rekeyAll = state.rekeyAll;
-            const done = await maintainShares({ ...flows, own: { list: () => own() }, afterRestore: restoreItems, rekeyAll });
+            /** @type {EndedShare[]} */
+            const unknownNow = [];
+            const done = await maintainShares({
+              ...flows, own: { list: () => own() }, afterRestore: restoreItems, rekeyAll,
+              noteUnknown: (/** @type {import("./share.mjs").OutgoingShare[]} */ list) => {
+                for (const s of list) unknownNow.push({ shareId: s.shareId, itemId: s.itemId, email: s.recipient.email, why: "unknown" });
+              },
+            });
             state.sharedIds = new Set([...done.items, ...info.items.map((i) => hex16.encode(i.item_id))]);
             // The list was read before the re-keys: a share they ended is gone, and named.
-            const gone = new Set(done.ended);
+            const gone = new Set([...done.ended, ...done.unknown]);
             const now0 = [];
             for (const share of done.shares) {
-              if (gone.has(share.shareId)) now0.push({ shareId: share.shareId, itemId: share.itemId, email: share.recipient.email });
+              if (done.ended.includes(share.shareId)) now0.push({ shareId: share.shareId, itemId: share.itemId, email: share.recipient.email });
             }
+            now0.push(...unknownNow);
             endedNow.push(...now0);
             state.outgoing = done.shares.filter((share) => !gone.has(share.shareId));
-            if (now0.length > 0) {
-              const known = new Set(state.ended.map((e) => e.shareId));
-              state.ended = [...state.ended, ...now0.filter((e) => !known.has(e.shareId))].slice(-MAX_ENDED);
-            }
+            remember(now0);
             // After a rotation every shared item is re-keyed under the new keys; one with a change waiting is done at a later run.
             if (rekeyAll && done.skipped.length === 0) state.rekeyAll = false;
             if (restoreItems.length > 0 && !done.skipped.some((id) => restoreItems.includes(id))) await afterRestoreDone(flows, info.restoreEpoch);
@@ -117,6 +169,13 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
           } catch (error) {
             // Offline, or the server refused: the next change or round tries again. The code is kept for the Sharing page.
             state.lastError = codeOf(error);
+            // A signature the server refuses under the account's current keys: another device rotated them. They are read
+            // again, and the upkeep runs once more with them.
+            if (!keysReread && error instanceof ApiError && error.status === 422 && KEYS_MOVED.includes(error.code)) {
+              keysReread = true;
+              await keysAgain();
+              state.again = keysFresh();
+            }
           }
         } while (state.again && alive());
         return endedNow;
@@ -155,24 +214,26 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
   }
 
   /**
-   * Whether a kept version of `id` must go up under a fresh item key: every resurrection (the outgoing list names no deleted
-   * item, and a deletion ends the shares, so a deleted item that was shared from another device is not in it), and otherwise
-   * an item the outgoing list or the device's record named. While that list is not known (not read yet, or its last read
-   * failed) every item counts as shared.
-   * @param {string} id @param {{ resurrect?: boolean }} [why]
+   * Whether a kept version of `id` must go up under a fresh item key: always. A "Keep mine", a restore from the trash and an
+   * Undo of a deletion write a version this device sealed earlier, perhaps under an item key from before a stop that a former
+   * recipient still holds; whether the item is shared is the server's list, which never decides that an old key goes up again.
+   * @param {string} _id @param {{ resurrect?: boolean }} [_why]
    */
-  async function needed(id, why = {}) {
-    return why.resurrect === true || state.sharedIds === null || state.lastError !== null || state.sharedIds.has(id);
+  async function needed(_id, _why = {}) {
+    return true;
   }
 
   /**
    * The version of `handle` as the row at `rev` under a fresh item key: the version at the revision below, under its old key,
-   * in memory only, re-keyed to `rev`. Refused with `sharing_keys` while keys the server answered are not open.
-   * @param {string} id @param {number} rev @param {number} handle
+   * in memory only, re-keyed to `rev`. A version that brings a deleted item back (`resurrect`) also takes the item's shares out
+   * of the contact book first (a deletion ended them), so a server that lists one of them again later never gets it sealed to.
+   * Refused with `sharing_keys` while keys the server answered are not open.
+   * @param {string} id @param {number} rev @param {number} handle @param {{ resurrect?: boolean }} [why]
    */
-  async function seal(id, rev, handle) {
+  async function seal(id, rev, handle, why = {}) {
     if (!alive() || !keysFresh()) throw keysNotOpen();
-    const vault = env().client.vault;
+    const flows = env();
+    const vault = flows.client.vault;
     const itemId = hex16.decode(id);
     // At revision 1 (an item written again after its tombstone was purged) there is no revision below to re-key from: the
     // version keeps the key of the queued write, which this seam made fresh when that write brought the item back.
@@ -180,9 +241,20 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
     const step = await vault.encrypt_item(itemId, rev - 1, {}, handle, now());
     const below = await vault.open_item(itemId, rev - 1, step.envelope, step.tag);
     try {
-      const made = await vault.rekey_item(below, [], false);
-      await feed.saveRecord();
-      return { envelope: made.item.envelope, tag: made.item.tag };
+      const resurrect = why.resurrect === true;
+      for (let tries = 0; ; tries += 1) {
+        const made = await bookTurn(flows, async () => {
+          // `keep` empty: nothing stays of the item's shares in the book; `null`: the book is left as it is.
+          const m = await vault.rekey_item(below, [], false, resurrect ? new Uint8Array(0) : null);
+          return !m.book || (await putBook(flows, m.book)) ? m : null;
+        });
+        if (made !== null) {
+          await feed.saveRecord();
+          return { envelope: made.item.envelope, tag: made.item.tag };
+        }
+        if (tries >= 2) throw new ApiError(409, "conflict");
+        await loadContacts(flows);
+      }
     } finally {
       await Promise.resolve(vault.close_item(below)).catch(() => {});
     }
@@ -193,6 +265,9 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
     newerKeys,
     needed,
     seal,
+    keysCheck,
+    keysAgain,
+    noteUnknown,
     /** Every shared item is re-keyed at the next runs of the upkeep (after a rotation of the user keys). */
     setRekeyAll() {
       state.rekeyAll = true;
@@ -224,11 +299,11 @@ export function freshKeySeam(sideOf) {
       const side = sideOf();
       return side === null ? true : side.needed(id, why);
     },
-    /** @param {string} id @param {number} rev @param {number} handle */
-    seal: async (id, rev, handle) => {
+    /** @param {string} id @param {number} rev @param {number} handle @param {{ resurrect?: boolean }} [why] */
+    seal: async (id, rev, handle, why = {}) => {
       const side = sideOf();
       if (side === null) throw keysNotOpen();
-      return side.seal(id, rev, handle);
+      return side.seal(id, rev, handle, why);
     },
   };
 }

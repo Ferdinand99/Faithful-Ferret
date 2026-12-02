@@ -30,7 +30,7 @@ async function world({ clock = fakeClock(), page = fakePageEvents() } = {}) {
   const timers = { set: (fn, ms) => clock.setTimeout(fn, ms), clear: (id) => clock.clearTimeout(id) };
   const makeFeed = (client = clients[bea]) => createSharedFeed({ api: sharingApi(server, bea), client, store, scope, timers, win: page, now: clock.now });
   const sharer = fakeOwn(clients[ada]);
-  const adaEnv = { api: sharingApi(server, ada), client: clients[ada], guard: sharer.guard };
+  const adaEnv = { api: sharingApi(server, ada), client: clients[ada], guard: sharer.guard, store: storeService(await freshStore()), scope: { serverUrl: SERVER, accountId: ada } };
   /** Ada writes an item (an ordinary write, as her engine makes it). */
   const write = (item, body = LOGIN) => server.writeRow(ada, item, clients[ada].write(item, body));
   /** Ada shares an item with someone. */
@@ -108,7 +108,7 @@ test("the_feed_opens_verified_shares_and_keeps_unverified_ones_out_of_the_list",
   const other = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
   w.server.writeRow(cid.id, other, cid.client.write(other, { item_type: "login", name: "From Cid" }));
   const handle = cid.client.openOwn(other);
-  const cidShare = (await shareItem({ api: cid.env.api, client: cid.client, guard: cid.guard }, handle, other, { accountId: w.bea, keys: w.server.account(w.bea).keys })).shareId;
+  const cidShare = (await shareItem({ ...cid.env, guard: cid.guard }, handle, other, { accountId: w.bea, keys: w.server.account(w.bea).keys })).shareId;
 
   const feed = w.makeFeed();
   await feed.start();

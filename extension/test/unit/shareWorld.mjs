@@ -213,7 +213,7 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
     record: { save: async () => void (state.saves += 1) },
     keys: () => ({ ...state.keys }),
     online: () => state.online,
-    active: () => [],
+    active: () => new Uint8Array(0),
     health: () => ({ offline: !state.online, waiting: state.waiting, refused: [], bookCode: /** @type {any} */ (state).bookCode ?? null }),
     received: () => received,
     own: () => own,

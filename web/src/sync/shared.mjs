@@ -31,7 +31,7 @@
 // index; the binding's `lock()` wipes the item keys with the vault.
 import { ApiError } from "../api.mjs";
 import { b64u, hex16 } from "../b64.mjs";
-import { loadContacts, openCachedContacts, publicOf, putBook } from "../flows/contacts.mjs";
+import { bookTurn, loadContacts, openCachedContacts, publicOf, putBook } from "../flows/contacts.mjs";
 import { shared } from "../store/shared.mjs";
 import { codeOf, isFatal } from "./errors.mjs";
 
@@ -410,11 +410,13 @@ export function createSharedFeed({
   async function raiseFloor(entry, rev) {
     if (entry.share === null) return;
     try {
-      const up = await client.vault.contacts_floor(entry.share, rev);
-      entry.floorPending = false;
-      if (up === null) return;
-      if (await putBook(env, up)) bookRev = up.rev;
-      else entry.floorPending = true; // a 409: the next round reads the book again and raises it then
+      await bookTurn(env, async () => {
+        const up = await client.vault.contacts_floor(entry.share, rev);
+        entry.floorPending = false;
+        if (up === null) return;
+        if (await putBook(env, up)) bookRev = up.rev;
+        else entry.floorPending = true; // a 409: the next round reads the book again and raises it then
+      });
     } catch (error) {
       if (codeOf(error) !== "contacts_full") throw error;
       const db = await store.open();
@@ -830,14 +832,20 @@ export function createSharedFeed({
     },
 
     /**
-     * The shares active in the inbox (`[{ sharer_id, item_id }]` as bytes), for a confirmation that has to make
-     * room in a full book (`confirmContact`). Null before the first round with the server: the cache alone could
-     * leave out a share that is active, whose floor must not go.
-     * @returns {Array<{ sharer_id: Uint8Array, item_id: Uint8Array }> | null}
+     * The shares active in the inbox (`sharer_id ‖ item_id`, 32 bytes each, one after the other), for a confirmation
+     * that has to make room in a full book (`confirmContact`). Null before the first round with the server: the cache
+     * alone could leave out a share that is active, whose floor must not go.
+     * @returns {Uint8Array | null}
      */
     activeShares() {
       if (lastRound === null) return null;
-      return [...entries.values()].map((e) => ({ sharer_id: hex16.decode(e.grant.sharer_id), item_id: hex16.decode(e.grant.item_id) }));
+      const list = [...entries.values()];
+      const out = new Uint8Array(32 * list.length);
+      list.forEach((e, n) => {
+        out.set(hex16.decode(e.grant.sharer_id), 32 * n);
+        out.set(hex16.decode(e.grant.item_id), 32 * n + 16);
+      });
+      return out;
     },
 
     /** The items of the device's sharing record and the restore epoch it was opened with (for the sharer's re-keys). */

@@ -74,6 +74,8 @@ export class SharingServer {
     this.log = [];
     this.offline = false;
     this.seq = 1;
+    /** One refusal to answer the next request of a route (`"POST /api/sharing/stop"`) with, before anything is done. @type {{ route: string, status: number, error: string } | null} */
+    this.refuseNext = null;
   }
 
   /** @param {string} email @param {string} [id] @returns {string} the account id */
@@ -99,6 +101,11 @@ export class SharingServer {
     this.log.push([who, method, path]);
     const me = this.account(who);
     const route = `${method} ${path.replace(/[0-9a-f]{32}/g, ":id")}`;
+    if (this.refuseNext !== null && this.refuseNext.route === route) {
+      const { status, error } = this.refuseNext;
+      this.refuseNext = null;
+      return { status, body: { error } };
+    }
     const ids = path.match(/[0-9a-f]{32}/g) ?? [];
     const notFound = { status: 404, body: { error: "not_found" } };
     switch (route) {
@@ -296,7 +303,7 @@ export function fakeSharingClient({ accountId }) {
   /** The own items of the vault: id -> { rev, ik, body }. @type {Map<string, any>} */
   const own = new Map();
   let next = 1;
-  const state = { recordTooLarge: false, maxFloors: Infinity, sealedRecords: 0 };
+  const state = { recordTooLarge: false, maxFloors: Infinity, sealedRecords: 0, /** @type {any[]} */ rekeys: [] };
 
   const recordBytes = () => enc.encode(`REC${JSON.stringify(record)}`);
   const bookBlob = (/** @type {any} */ b, /** @type {number} */ rev) => enc.encode(`BOOK${rev}:${JSON.stringify(b)}`);
@@ -358,7 +365,7 @@ export function fakeSharingClient({ accountId }) {
         record = JSON.parse(text.slice(3));
       }
       epoch = restoreEpoch;
-      return { items: Object.keys(record.items).map((id) => ({ item_id: hex16.decode(id), rev: record.items[id].rev })) };
+      return { items: Object.keys(record.items).map((id) => ({ item_id: hex16.decode(id) })) };
     },
     sharing_record_seal() {
       needRecord();
@@ -413,15 +420,14 @@ export function fakeSharingClient({ accountId }) {
       const f = r.bookFloor;
       if (f && epoch <= f.epoch && rev < f.rev) fail("contacts_older");
       if (blob === null && rev !== 0) fail("invalid_input");
-      const b = blob === null ? { contacts: {}, floors: {}, floorsEpoch: epoch } : parseBook(blob, rev);
+      const b = blob === null ? { contacts: {}, floors: {}, floorsEpoch: epoch, shares: {} } : parseBook(blob, rev);
       if (blob !== null) r.bookFloor = f && epoch <= f.epoch ? { rev: Math.max(f.rev, rev), epoch: f.epoch } : { rev, epoch };
       for (const [account, c] of Object.entries(b.contacts)) {
         const pin = r.contactPins[account];
         if (!pin || (!pinRefuses(pin, /** @type {any} */ (c).keys) && /** @type {any} */ (c).keys.key_generation > pin.key_generation)) r.contactPins[account] = /** @type {any} */ (c).keys;
       }
-      book = { rev, ...b };
+      book = { rev, shares: {}, ...b };
       pendingBook = null;
-      return { rev, count: Object.keys(b.contacts).length };
     },
     contacts_list() {
       needRecord();
@@ -442,19 +448,25 @@ export function fakeSharingClient({ accountId }) {
       candidates.set(n, { account, keys: k, email });
       return { code: codeOf(account, k), state: st, pending: n };
     },
-    contact_confirm(/** @type {number} */ n, /** @type {number} */ now, /** @type {any} */ _active) {
+    contact_confirm(/** @type {number} */ n, /** @type {number} */ now, /** @type {any} */ active) {
+      if (active !== null && active !== undefined && (!(active instanceof Uint8Array) || active.length % 32 !== 0)) fail("invalid_input");
       const c = candidates.get(n);
       if (!c) fail("invalid_handle");
       if (!book) fail("invalid_state");
-      const b = structuredClone({ contacts: book.contacts, floors: book.floors, floorsEpoch: book.floorsEpoch });
+      const b = structuredClone({ contacts: book.contacts, floors: book.floors, floorsEpoch: book.floorsEpoch, shares: book.shares ?? {} });
       b.contacts[c.account] = { email: c.email, keys: c.keys, at: now };
       candidates.delete(n);
       return stage(b, c.keys);
     },
     contact_remove(/** @type {Uint8Array} */ account) {
       const id = hex16.encode(account);
-      if (!book?.contacts[id]) fail("invalid_input");
-      const b = structuredClone({ contacts: book.contacts, floors: book.floors, floorsEpoch: book.floorsEpoch });
+      if (!book?.contacts[id]) {
+        // Not in the book, but pinned here: forgotten on this device only.
+        if (!needRecord().contactPins[id]) fail("invalid_input");
+        delete record.contactPins[id];
+        return null;
+      }
+      const b = structuredClone({ contacts: book.contacts, floors: book.floors, floorsEpoch: book.floorsEpoch, shares: book.shares ?? {} });
       delete b.contacts[id];
       return stage(b);
     },
@@ -466,10 +478,10 @@ export function fakeSharingClient({ accountId }) {
       const floors = book.floorsEpoch === epoch ? book.floors : {};
       if ((floors[key] ?? 0) >= rev) return null;
       if (!(key in floors) && Object.keys(floors).length >= state.maxFloors) fail("contacts_full");
-      return stage({ contacts: book.contacts, floors: { ...floors, [key]: rev }, floorsEpoch: epoch });
+      return stage({ contacts: book.contacts, floors: { ...floors, [key]: rev }, floorsEpoch: epoch, shares: book.shares ?? {} });
     },
     contacts_seal() {
-      return stage(structuredClone({ contacts: book.contacts, floors: book.floors, floorsEpoch: book.floorsEpoch }));
+      return stage(structuredClone({ contacts: book.contacts, floors: book.floors, floorsEpoch: book.floorsEpoch, shares: book.shares ?? {} }));
     },
     contacts_rebase(/** @type {number} */ rev, /** @type {Uint8Array} */ blob) {
       if (!book) fail("invalid_state");
@@ -490,9 +502,13 @@ export function fakeSharingClient({ accountId }) {
     contacts_rollback() {
       pendingBook = null;
     },
-    share_seal(/** @type {number} */ h, /** @type {any} */ recipient, /** @type {Uint8Array} */ shareId) {
+    share_seal(/** @type {number} */ h, /** @type {any} */ recipient, /** @type {Uint8Array} */ shareId, /** @type {Uint8Array | null} */ serverCommit = null) {
       const it = ownHandle(h);
       if (keys === null) fail("user_keys_missing");
+      if (!book) fail("invalid_state");
+      const known = record.items[it.item]?.commit ?? (serverCommit ? hex(serverCommit) : null);
+      const commit = commitOf(it.ik);
+      if (known !== null && known !== hex(commit)) fail("shared_row_invalid");
       const account = hex16.encode(recipient.account_id);
       const rk = wireKeysOf(recipient);
       const st = stateOf(account, rk);
@@ -500,11 +516,13 @@ export function fakeSharingClient({ accountId }) {
       if (st === "changed") fail("contact_key_changed");
       const sid = hex16.encode(shareId);
       const seal = sealTo(account, recipient.seal_public, it.ik);
-      const commit = commitOf(it.ik);
+      const b = structuredClone({ contacts: book.contacts, floors: book.floors, floorsEpoch: book.floorsEpoch, shares: book.shares ?? {} });
+      for (const [id, e] of Object.entries(b.shares)) if (/** @type {any} */ (e).item === it.item && /** @type {any} */ (e).recipient === account) delete b.shares[id];
+      b.shares[sid] = { item: it.item, recipient: account, gen: rk.key_generation };
       noteItem(it.item, it.rev, commit);
       return {
-        share_id: shareId, item_id: hex16.decode(it.item), recipient_id: recipient.account_id, key_generation: rk.key_generation,
         ik_seal: seal, grant_sig: grantSig(keys.sign_public, sid, seal), rev: it.rev, ik_commit: commit, row_sig: rowSig(keys.sign_public, it.item, it.rev, commit, it.envelope),
+        book: stage(b),
       };
     },
     row_sign(/** @type {number} */ h, /** @type {Uint8Array | null} */ serverCommit) {
@@ -516,7 +534,7 @@ export function fakeSharingClient({ accountId }) {
       noteItem(it.item, it.rev, commit);
       return { rev: it.rev, ik_commit: commit, row_sig: rowSig(keys.sign_public, it.item, it.rev, commit, it.envelope) };
     },
-    rekey_item(/** @type {number} */ h, /** @type {any[]} */ remaining, /** @type {boolean} */ afterRestore) {
+    rekey_item(/** @type {number} */ h, /** @type {any[]} */ remaining, /** @type {boolean} */ afterRestore, /** @type {Uint8Array | null | undefined} */ keep = null) {
       const it = ownHandle(h);
       if (keys === null) fail("user_keys_missing");
       if (typeof afterRestore !== "boolean") fail("invalid_input");
@@ -531,9 +549,16 @@ export function fakeSharingClient({ accountId }) {
       const commit = commitOf(ik);
       const reseal = [];
       const ended = [];
+      const unknown = [];
       for (const r of remaining) {
         const account = hex16.encode(r.recipient.account_id);
         const rk = wireKeysOf(r.recipient);
+        // Only a share the book holds as the user's own (same item and recipient, this generation or newer) is sealed to.
+        const entry = book?.shares?.[hex16.encode(r.share_id)];
+        if (!entry || entry.item !== it.item || entry.recipient !== account || rk.key_generation < entry.gen) {
+          unknown.push(r.share_id);
+          continue;
+        }
         let st;
         try {
           st = stateOf(account, rk);
@@ -551,7 +576,27 @@ export function fakeSharingClient({ accountId }) {
       own.set(it.item, { rev, ik, body: it.body, envelope });
       const r = needRecord();
       r.items[it.item] = { rev, commit: hex(commit), epoch, restored: afterRestore || r.items[it.item]?.restored === true };
-      return { item: { rev, envelope, tag: new Uint8Array(32).fill(rev & 255) }, ik_commit: commit, row_sig: rowSig(keys.sign_public, it.item, rev, commit, envelope), reseal, ended };
+      /** @type {any} */
+      let staged = null;
+      if (book && keep !== null && keep !== undefined) {
+        const kept = new Set(Array.from({ length: Math.floor(keep.length / 16) }, (_, n) => hex16.encode(keep.subarray(16 * n, 16 * n + 16))));
+        const b = structuredClone({ contacts: book.contacts, floors: book.floors, floorsEpoch: book.floorsEpoch, shares: book.shares ?? {} });
+        let changed = false;
+        for (const [id, e] of Object.entries(b.shares)) {
+          if (/** @type {any} */ (e).item !== it.item || kept.has(id)) continue;
+          const g = reseal.find((x) => hex16.encode(x.share_id) === id);
+          if (!g) {
+            delete b.shares[id];
+            changed = true;
+          } else if (g.key_generation > /** @type {any} */ (e).gen) {
+            /** @type {any} */ (e).gen = g.key_generation;
+            changed = true;
+          }
+        }
+        if (changed) staged = stage(b);
+      }
+      state.rekeys.push({ item: it.item, unknown: unknown.map((u) => hex16.encode(u)), keep: keep === null || keep === undefined ? null : keep.length / 16 });
+      return { item: { rev, envelope, tag: new Uint8Array(32).fill(rev & 255) }, ik_commit: commit, row_sig: rowSig(keys.sign_public, it.item, rev, commit, envelope), reseal, ended, unknown, book: staged };
     },
     share_open(/** @type {any} */ grant, /** @type {any} */ sharer) {
       if (keys === null) fail("user_keys_missing");
@@ -650,6 +695,8 @@ export function fakeSharingClient({ accountId }) {
       handles.set(h, { item, rev: at.rev, ik: at.ik, body: at.body, envelope: at.envelope });
       return h;
     },
+    /** The own shares the open book holds: share id -> `{ item, recipient, gen }`. */
+    bookShares: () => book?.shares ?? {},
     own,
   };
 }

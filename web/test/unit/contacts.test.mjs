@@ -140,3 +140,25 @@ test("a_contact_the_pin_refuses_is_marked_for_a_warning", async () => {
   const loaded = await loadContacts(env);
   assert.deepEqual(loaded.contacts.map((c) => [c.email, c.keyGeneration, c.refused]), [["bea@example.test", 1, true]]);
 });
+
+test("a_contact_no_longer_in_the_book_but_pinned_here_is_forgotten_on_this_device_only", async () => {
+  const server = new SharingServer();
+  const ada = server.addAccount("ada@example.test");
+  const bea = person(server, "bea@example.test");
+  const env = await device(server, ada);
+  // This device still pins Bea (another device removed Bea; the pin came over a restore), and the book does not hold Bea.
+  env.client.record().contactPins[bea] = server.account(bea).keys;
+  const bookBefore = server.account(ada).book.rev;
+  let saved = 0;
+  const save = env.record.save;
+  env.record.save = async () => {
+    saved += 1;
+    await save();
+  };
+  assert.deepEqual(await removeContact(env, bea), []);
+  assert.equal(env.client.record().contactPins[bea], undefined, "the pin is gone");
+  assert.equal(server.account(ada).book.rev, bookBefore, "nothing was uploaded");
+  assert.ok(saved > 0, "the record was stored");
+  // An account the device neither holds in the book nor pins is refused.
+  await assert.rejects(removeContact(env, person(server, "cid@example.test")), (e) => e.code === "invalid_input");
+});

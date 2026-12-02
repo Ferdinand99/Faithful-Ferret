@@ -335,12 +335,17 @@ export function createSharingSection(flow, texts, options = {}) {
     ]));
   }
 
-  /** @param {Array<{ ended_ref: string, item_name: string, email: string }>} ended @param {boolean} [bookOlder] the server showed an older contact book (refused) */
-  function drawNotes(ended, bookOlder = false) {
-    // The server showed an older contact book than this device has seen: refused, and said (an attack warning).
-    const book = bookOlder
-      ? [el("p", { class: "ff-sharing-note ff-sharing-warn", role: "alert", "data-role": "sharing-note", "data-note": "contacts_older" }, t("sharing.health.contacts_older"))]
-      : [];
+  /**
+   * @param {Array<{ ended_ref: string, item_name: string, email: string, unknown?: boolean }>} ended @param {boolean} [bookOlder] the
+   * server showed an older contact book (refused) @param {boolean} [bookUnreadable] the server's book does not open on this device
+   */
+  function drawNotes(ended, bookOlder = false, bookUnreadable = false) {
+    // The server showed an older contact book than this device has seen: refused, and said (an attack warning). A book that does
+    // not open is never taken as an empty one, and is said too.
+    const book = [
+      ...(bookOlder ? [el("p", { class: "ff-sharing-note ff-sharing-warn", role: "alert", "data-role": "sharing-note", "data-note": "contacts_older" }, t("sharing.health.contacts_older"))] : []),
+      ...(bookUnreadable ? [el("p", { class: "ff-sharing-note ff-sharing-warn", role: "alert", "data-role": "sharing-note", "data-note": "book_unreadable" }, t("sharing.health.book_unreadable"))] : []),
+    ];
     mount(notes, ...book, ...ended.map((e) => {
       const name = e.item_name === "" ? t("sharing.out.unnamed_item") : e.item_name;
       const dismiss = el("button", { type: "button", class: "ff-button ff-small", "aria-label": t("sharing.health.ended_dismiss_label", { name, email: e.email }), "data-role": "ended-dismiss" }, t("sharing.health.dismiss"));
@@ -358,7 +363,7 @@ export function createSharingSection(flow, texts, options = {}) {
       return el(
         "div",
         { class: "ff-sharing-note", role: "status", "data-role": "sharing-note", "data-note": "ended" },
-        el("p", null, t("sharing.health.ended", { name, email: e.email })),
+        el("p", null, t(e.unknown === true ? "sharing.health.unknown" : "sharing.health.ended", { name, email: e.email })),
         el("div", { class: "ff-sharing-actions" }, dismiss),
       );
     }));
@@ -479,7 +484,7 @@ export function createSharingSection(flow, texts, options = {}) {
       if (add.childNodes.length === 0) drawAdd();
     }
     if (overview !== null && overview.ok) {
-      drawNotes(overview.ended ?? [], overview.book_older === true);
+      drawNotes(overview.ended ?? [], overview.book_older === true, overview.book_unreadable === true);
       drawHeld(overview.held ?? []);
     }
     if (out !== null) drawOutgoing(out);
@@ -488,7 +493,7 @@ export function createSharingSection(flow, texts, options = {}) {
     if (count !== null) summary.textContent = t("settings.sharing.summary", { count });
     if (overview !== null && overview.ok) {
       drawnUnlock = typeof overview.unlock === "number" ? overview.unlock : null;
-      drawnFrom.set("notes", JSON.stringify([overview.ended ?? [], overview.book_older === true]));
+      drawnFrom.set("notes", JSON.stringify([overview.ended ?? [], overview.book_older === true, overview.book_unreadable === true]));
       drawnFrom.set("held", JSON.stringify(overview.held ?? []));
       drawnFrom.set("contacts", JSON.stringify((overview.contacts ?? []).map((/** @type {any} */ c) => ({ email: c.email, code: c.sharing_code, state: c.state, contactId: c.contact_id }))));
     }
@@ -521,7 +526,8 @@ export function createSharingSection(flow, texts, options = {}) {
       reopened();
       return;
     }
-    if (changedPart("notes", [overview.ended ?? [], overview.book_older === true])) drawNotes(overview.ended ?? [], overview.book_older === true);
+    const notesNow = [overview.ended ?? [], overview.book_older === true, overview.book_unreadable === true];
+    if (changedPart("notes", notesNow)) drawNotes(notesNow[0], notesNow[1], notesNow[2]);
     if (changedPart("held", overview.held ?? [])) drawHeld(overview.held ?? []);
     const list = (overview.contacts ?? []).map((/** @type {any} */ c) => ({ email: c.email, code: c.sharing_code, state: c.state, contactId: c.contact_id }));
     if (!comparing && changedPart("contacts", list)) drawContacts(list);

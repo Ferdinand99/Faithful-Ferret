@@ -55,7 +55,7 @@ import { compareStep, sharingCodeView } from "./sharingCode.mjs";
  * @property {() => string[]} held the names of the choices that wait for the sharing keys
  * @property {() => {
  *   restored: string[], bookCode: string | null, recordUnreadable: boolean, recordFull: boolean, refused: number, offline: boolean,
- *   ended: Array<{ shareId: string, email: string, name: string | null }>,
+ *   ended: Array<{ shareId: string, email: string, name: string | null, why?: "unknown" }>,
  * }} health
  * @property {() => boolean} online
  * @property {() => Promise<unknown>} refresh reads the feed again (after a confirmation)
@@ -136,6 +136,8 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     for (const email of health.restored) note("restored", t("sharing.health.restored", { email }));
     if (own.error !== null && Object.hasOwn(KEY_NOTES, own.error)) note("warning", t(KEY_NOTES[/** @type {keyof typeof KEY_NOTES} */ (own.error)]));
     if (health.bookCode === "contacts_older") note("warning", t("sharing.health.contacts_older"));
+    // A book that does not open is never taken as an empty one; the page says so.
+    if (health.bookCode === "decrypt") note("warning", t("sharing.health.book_unreadable"));
     if (health.recordUnreadable) note("info", t("sharing.health.record_unreadable"));
     if (health.recordFull) note("info", t("sharing.health.record_full"));
     if (health.refused > 0) note("info", t("sharing.health.refused"));
@@ -153,7 +155,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
         /** @type {any} */ (next ?? heading).focus?.();
       });
       out.push(el("div", { class: "notice notice-warning", role: "status", "data-role": "sharing-note", "data-note": "ended", "data-share": ended.shareId },
-        el("p", null, t("sharing.health.ended", { name, email: ended.email })), el("div", { class: "actions" }, dismiss)));
+        el("p", null, t(ended.why === "unknown" ? "sharing.health.unknown" : "sharing.health.ended", { name, email: ended.email })), el("div", { class: "actions" }, dismiss)));
     }
     mount(notes, ...out);
   }

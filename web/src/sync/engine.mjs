@@ -132,12 +132,13 @@ export { SyncError };
  *   "Keep mine" (in a conflict, over a damaged row or a quarantined deletion) and the restore from the trash write a version
  *   this device sealed earlier, under the item key it had then. For an item the user shares, or shared, a former recipient may
  *   hold that key, so such a version goes up under a fresh item key instead, and never under the old one.
- * @property {(id: string, why: { resurrect: boolean }) => Promise<boolean>} needed whether the item is (or may be) shared: then the
- *   seam seals it. `resurrect` is set for a write that brings a deleted item back (over a tombstone, from the trash, after a
- *   quarantined deletion or a purged tombstone): the server lists no deleted item as shared, so a seam answers yes for those
- *   unless it knows the account never shared anything
- * @property {(id: string, rev: number, handle: number) => Promise<{ envelope: Uint8Array, tag: Uint8Array }>} seal the version of
- *   `handle` as the row at `rev` under a fresh item key. It rejects with `user_keys_missing` (or `sharing_keys`) while the
+ * @property {(id: string, why: { resurrect: boolean }) => Promise<boolean>} needed whether the version goes up through the seam
+ *   (the sharer's side answers yes for every kept version: the server's list of shared items never decides that an old item key
+ *   goes up again). `resurrect` is set for a write that brings a deleted item back (over a tombstone, from the trash, after a
+ *   quarantined deletion or a purged tombstone)
+ * @property {(id: string, rev: number, handle: number, why: { resurrect: boolean }) => Promise<{ envelope: Uint8Array, tag: Uint8Array }>} seal
+ *   the version of `handle` as the row at `rev` under a fresh item key (a resurrection also ends what is left of the item's
+ *   shares on the sharer's side). It rejects with `user_keys_missing` (or `sharing_keys`) while the
  *   user keys are not open, and the choice is then held (`heldChoices`, `retryHeld`); with `sharing_web_vault` where this
  *   client cannot make a fresh key at all (the choice is refused: it is made in the web vault); any other refusal is the
  *   choice's own error
@@ -2572,7 +2573,7 @@ export function createSyncEngine({
     /** @type {{ envelope: Uint8Array, tag: Uint8Array }} */
     let sealed;
     try {
-      sealed = await freshKey.seal(id, rev, handle);
+      sealed = await freshKey.seal(id, rev, handle, { resurrect });
     } catch (error) {
       if (stopped || isFatal(error)) throw error;
       const code = codeOf(error);

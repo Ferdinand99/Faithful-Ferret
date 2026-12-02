@@ -160,6 +160,12 @@ export function sharingData({ sync, engine, source = sharedSourceOf(sync) }) {
     if (now === null) throw Object.assign(new Error("sharing_keys"), { code: "sharing_keys" });
     return now;
   };
+  /** A write of sharing needs keys the server answered: keys from this device's copy wait for it (as in the extension). */
+  const writer = () => {
+    const now = need();
+    if (now.keys?.code === null || now.keys?.offline === true) throw Object.assign(new Error("sharing_keys"), { code: "sharing_keys" });
+    return now;
+  };
   /** @param {string} id */
   const nameOf = (id) => {
     const item = engine.list().find((/** @type {any} */ i) => i.id === id);
@@ -191,14 +197,14 @@ export function sharingData({ sync, engine, source = sharedSourceOf(sync) }) {
     outgoingNow: () => source.outgoing(),
     itemName: nameOf,
     stop: async (itemId, shareIds) => {
-      const now = need();
+      const now = writer();
       const before = await outgoingShares(now);
       const { ended } = await stopSharing(now, itemId, shareIds);
       void now.maintain();
       return { ended: emailsOf(before, ended) };
     },
     resume: async (shareId) => {
-      const now = need();
+      const now = writer();
       const before = await outgoingShares(now);
       const { ended } = await resumeShare(now, shareId);
       void now.maintain();
@@ -263,7 +269,7 @@ export function sharingData({ sync, engine, source = sharedSourceOf(sync) }) {
         recordFull: health?.recordFull === true,
         refused: Array.isArray(health?.refused) ? health.refused.length : 0,
         offline: health?.offline === true,
-        ended: (env()?.ended ?? []).map((/** @type {any} */ e) => ({ shareId: e.shareId, email: e.email, name: nameOf(e.itemId) })),
+        ended: (env()?.ended ?? []).map((/** @type {any} */ e) => ({ shareId: e.shareId, email: e.email, name: nameOf(e.itemId), ...(e.why === "unknown" ? { why: "unknown" } : {}) })),
       };
     },
     online: () => onlineNow(engine),
@@ -282,6 +288,12 @@ export function itemSharing({ sync, engine, source }) {
   const need = () => {
     const now = env();
     if (now === null || now.keys.code === null) throw Object.assign(new Error("sharing_keys"), { code: "sharing_keys" });
+    return now;
+  };
+  /** A write of sharing needs keys the server answered: keys from this device's copy wait for it (as in the extension). */
+  const writer = () => {
+    const now = need();
+    if (now.keys.offline === true) throw Object.assign(new Error("sharing_keys"), { code: "sharing_keys" });
     return now;
   };
   return {
@@ -306,7 +318,7 @@ export function itemSharing({ sync, engine, source }) {
     lookup: (email) => lookupContact(need(), email),
     confirm: (pending) => confirmContact(need(), pending),
     share: async (itemId, recipient) => {
-      const now = need();
+      const now = writer();
       const opened = await engine.open(itemId);
       try {
         await shareItem(now, opened.handle, itemId, recipient);
@@ -317,7 +329,7 @@ export function itemSharing({ sync, engine, source }) {
       await now.maintain();
     },
     stop: async (itemId, shareIds) => {
-      const now = need();
+      const now = writer();
       const before = await outgoingShares(now);
       const { ended } = await stopSharing(now, itemId, shareIds);
       void now.maintain();

@@ -55,7 +55,7 @@ async function world({ wrapFeed = /** @type {((feed: any, options: any) => any) 
     const made = await engineClient.vault.encrypt_item(hex16.decode(open.id), rev, { fresh: true }, handle);
     const ended = endNext.ids.map((id) => hex16.decode(id));
     endNext.ids = [];
-    return { item: { rev, envelope: made.envelope, tag: made.tag }, ik_commit: new Uint8Array(32), row_sig: new Uint8Array(64), reseal: [], ended };
+    return { item: { rev, envelope: made.envelope, tag: made.tag }, ik_commit: new Uint8Array(32), row_sig: new Uint8Array(64), reseal: [], ended, unknown: [], book: null };
   };
   const clock = fakeClock();
   const store = await createFakeStore();
@@ -341,7 +341,8 @@ test("the_web_vault_keeps_a_newer_generation_grant_waiting_and_reads_the_keys_ag
   w.server.account(ACCOUNT).keys = keysOf(ACCOUNT, 4, "fourth");
   seen.options.onNewerKeys(4);
   await run();
-  assert.equal(w.keyReads(), reads + 5, "tried again");
+  // The claim reads again, and so may the first round that reaches the server after the offline one (a reconnect).
+  assert.ok(w.keyReads() >= reads + 5 && w.keyReads() <= reads + 6, "tried again");
   assert.equal(seen.options.ownGeneration(), 4);
   w.service.stop();
 });

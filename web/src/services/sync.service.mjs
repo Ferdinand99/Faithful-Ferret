@@ -304,7 +304,12 @@ export default {
         open: (id) => made.open(id),
         syncNow: () => made.syncNow(),
       };
-      const env = { api: boundApi, client, store, scope: where, guard, record: { save: feed.saveRecord, reload: feed.reloadRecord } };
+      const env = {
+        api: boundApi, client, store, scope: where, guard, record: { save: feed.saveRecord, reload: feed.reloadRecord },
+        // A write refused under the account's current keys reads them again; a share the server listed that the user never made is named.
+        keysAgain: () => made0.one?.side.keysAgain() ?? Promise.resolve(),
+        noteUnknown: (/** @type {any[]} */ list) => made0.one?.side.noteUnknown(list),
+      };
       /** @type {NonNullable<typeof sharing>} */
       const one = {
         engine: made, feed, env, keys: { code: null, error: null }, keysRunning: null, keysTimer: null, keysWait: KEYS_FIRST_MS, keysRead: false,
@@ -331,9 +336,15 @@ export default {
           }, MAINTAIN_DELAY_MS);
         });
       }
-      // A round of the feed that reached the server is the moment to try the keys again (without waiting for the timer).
+      // A round of the feed that reached the server is the moment to try the keys again (without waiting for the timer), and to
+      // read open keys again at a reconnect or once ten minutes have passed (another device may have rotated them).
+      let wasOffline = false;
       one.offFeed = feed.onChange(() => {
-        if (sharing === one && (one.keys.code === null || one.keys.offline === true) && !feed.health().offline) void openKeys(one);
+        if (sharing !== one) return;
+        const offline = feed.health().offline;
+        if ((one.keys.code === null || one.keys.offline === true) && !offline) void openKeys(one);
+        else if (!offline) one.side.keysCheck({ reconnected: wasOffline });
+        wasOffline = offline;
       });
       void (async () => {
         try {

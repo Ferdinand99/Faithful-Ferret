@@ -82,8 +82,10 @@ export const SHARE_REASONS = Object.freeze({
   sharing_confirm: ["candidate_gone", "contact_key_older", "contacts_full", "contacts_changed", "offline", "throttled", "internal", "sync_not_running"],
   share_open: ["shared_read_only", "not_shareable", "not_found", "offline", "user_keys_missing", "throttled", "internal", "sync_not_running"],
   share_create: [
-    "contact_unverified", "contact_key_changed", "no_sharing_keys", "not_found", "key_changed", "quota_exceeded", "conflict", "item_changed",
-    "dialog_gone", "offline", "throttled", "sync_pending", "record_full", "user_keys_missing", "keys_provisional", "internal", "sync_not_running",
+    "contact_unverified", "contact_key_changed", "no_sharing_keys", "not_found", "key_changed", "quota_exceeded", "pair_quota_exceeded",
+    "conflict", "item_changed",
+    "dialog_gone", "offline", "throttled", "sync_pending", "record_full", "user_keys_missing", "keys_provisional", "shares_changed", "internal",
+    "sync_not_running",
   ],
   share_outgoing: ["offline", "user_keys_missing", "throttled", "internal", "sync_not_running"],
   share_stop_preview: ["shares_changed", "offline", "user_keys_missing", "throttled", "internal", "sync_not_running"],
@@ -124,7 +126,7 @@ export class ShareFlowError extends Error {
  *   record: { save(): Promise<void>, reload?: () => Promise<void> },
  *   keys(): { code: string | null, offline: boolean, error: string | null },
  *   online(): boolean,
- *   active(): any[] | null,
+ *   active(): Uint8Array | null,
  *   health(): any,
  *   received(): any[],
  *   own(): any[],
@@ -132,7 +134,7 @@ export class ShareFlowError extends Error {
  *   maintain(): Promise<unknown>,
  *   outgoing(): import("../shared/flows/share.mjs").OutgoingShare[] | null,
  *   held?: () => string[],
- *   ended?: () => Array<{ shareId: string, itemId: string, email: string }>,
+ *   ended?: () => Array<{ shareId: string, itemId: string, email: string, why?: "unknown" }>,
  *   dismissEnded?: (shareId: string) => boolean,
  * }} SharingEnv `held`: the items whose "Keep mine" or restore the engine holds until the sharing keys open; `ended` and
  *   `dismissEnded`: the shares a re-key of the sharer's side ended, named until dismissed
@@ -608,9 +610,14 @@ export function createShareFlow({
         ended: ended
           .filter((e) => emailOk(e?.email) && typeof e.shareId === "string")
           .slice(0, MAX_NOTED)
-          .map((e) => ({ ended_ref: issue(session, { kind: "ended", shareId: e.shareId }, e.shareId), item_name: cut(names.get(e.itemId) ?? "", NAME_MAX), email: e.email })),
+          .map((e) => ({
+            ended_ref: issue(session, { kind: "ended", shareId: e.shareId }, e.shareId), item_name: cut(names.get(e.itemId) ?? "", NAME_MAX), email: e.email,
+            ...(e.why === "unknown" ? { unknown: true } : {}),
+          })),
         unlock: epoch % 1_000_000,
         book_older: env.health()?.bookCode === "contacts_older",
+        // The book the server holds does not open here: never taken as an empty one, and said.
+        book_unreadable: env.health()?.bookCode === "decrypt",
       };
     });
   }
