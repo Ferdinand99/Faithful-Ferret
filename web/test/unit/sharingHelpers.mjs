@@ -529,7 +529,7 @@ export function fakeSharingClient({ accountId }) {
       const seal = sealTo(account, recipient.seal_public, it.ik);
       const b = structuredClone({ contacts: book.contacts, floors: book.floors, floorsEpoch: book.floorsEpoch, shares: book.shares ?? {} });
       for (const [id, e] of Object.entries(b.shares)) if (/** @type {any} */ (e).item === it.item && /** @type {any} */ (e).recipient === account) delete b.shares[id];
-      b.shares[sid] = { item: it.item, recipient: account, gen: rk.key_generation, commit: hex(commit) };
+      b.shares[sid] = { item: it.item, recipient: account, gen: rk.key_generation, commit: hex(commit), prev: hex(commit) };
       noteItem(it.item, it.rev, commit);
       return {
         ik_seal: seal, grant_sig: grantSig(keys.sign_public, sid, seal), rev: it.rev, ik_commit: commit, row_sig: rowSig(keys.sign_public, it.item, it.rev, commit, it.envelope),
@@ -547,15 +547,15 @@ export function fakeSharingClient({ accountId }) {
     },
     rekey_item(
       /** @type {number} */ h, /** @type {any[]} */ remaining, /** @type {boolean} */ afterRestore, /** @type {Uint8Array | null | undefined} */ drop = null,
-      /** @type {Uint8Array | null | undefined} */ signedCommit = null, /** @type {Uint8Array | null | undefined} */ resumed = null,
+      /** @type {Uint8Array | null | undefined} */ resumed = null,
     ) {
       const it = ownHandle(h);
       if (keys === null) fail("user_keys_missing");
       if (typeof afterRestore !== "boolean") fail("invalid_input");
       if ((remaining.length > 0 || (drop !== null && drop !== undefined)) && !book) fail("invalid_state");
       if (remaining.length > 10) fail("malformed_entries");
-      // The item key the shares' grants must be for: the row's, or the last signed one for a version sealed fresh here.
-      const current = signedCommit ? hex(signedCommit) : hex(commitOf(it.ik));
+      // The item key the book's entries must name: always the open row's own.
+      const current = hex(commitOf(it.ik));
       const resumedId = resumed ? hex16.encode(resumed) : null;
       if (afterRestore) {
         const at = record.items[it.item];
@@ -573,7 +573,7 @@ export function fakeSharingClient({ accountId }) {
         const rk = wireKeysOf(r.recipient);
         // Only a share the book holds as the user's own (same item and recipient, this generation or newer) is sealed to.
         const entry = book?.shares?.[hex16.encode(r.share_id)];
-        const forKey = resumedId === hex16.encode(r.share_id) || entry?.commit === current;
+        const forKey = resumedId === hex16.encode(r.share_id) || entry?.commit === current || entry?.prev === current;
         if (!entry || entry.item !== it.item || entry.recipient !== account || rk.key_generation < entry.gen || !forKey) {
           unknown.push(r.share_id);
           continue;
@@ -610,16 +610,17 @@ export function fakeSharingClient({ accountId }) {
             changed = true;
             continue;
           }
+          // Every other entry of the item moves to the new key, with the key the server holds as the one before (the row's, or
+          // for a re-key of this device alone the entry's newest).
           const g = reseal.find((x) => hex16.encode(x.share_id) === id);
-          if (g) {
-            entry.gen = Math.max(entry.gen, g.key_generation);
-            entry.commit = hex(commit);
-            changed = true;
-          }
+          if (g) entry.gen = Math.max(entry.gen, g.key_generation);
+          entry.prev = remaining.length > 0 ? current : entry.commit;
+          entry.commit = hex(commit);
+          changed = true;
         }
         if (changed) staged = stage(b);
       }
-      state.rekeys.push({ item: it.item, unknown: unknown.map((u) => hex16.encode(u)), drop: drop === null || drop === undefined ? null : drop.length / 16, signed: signedCommit ? hex(signedCommit) : null });
+      state.rekeys.push({ item: it.item, unknown: unknown.map((u) => hex16.encode(u)), drop: drop === null || drop === undefined ? null : drop.length / 16 });
       return { item: { rev, envelope, tag: new Uint8Array(32).fill(rev & 255) }, ik_commit: commit, row_sig: rowSig(keys.sign_public, it.item, rev, commit, envelope), reseal, ended, unknown, book: staged };
     },
     share_open(/** @type {any} */ grant, /** @type {any} */ sharer) {

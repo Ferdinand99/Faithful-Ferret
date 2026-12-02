@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "../../src/api.mjs";
 import { b64u, hex16 } from "../../src/b64.mjs";
-import { confirmContact, lookupContact } from "../../src/flows/contacts.mjs";
+import { confirmContact, lookupContact, putBook } from "../../src/flows/contacts.mjs";
 import { maintainShares, outgoingShares, resumeShare, shareItem, stopSharing } from "../../src/flows/share.mjs";
 import { freshStore } from "./idbHelpers.mjs";
 import { fakeOwn, keysOf, SERVER, sharingApi, storeService, twoAccounts } from "./sharingHelpers.mjs";
@@ -167,21 +167,23 @@ test("a_row_under_a_fresh_key_of_this_device_is_resealed_to_the_active_shares_an
   w.write(item);
   const toBea = await w.share(item, w.bea);
   const seal = w.server.shares.get(toBea).ik_seal;
-  // The engine wrote a kept version under a fresh item key (an ordinary write): the recipient's grant has the old key.
-  const writeFresh = () => {
+  // The seam sealed a kept version under a fresh item key, moving the item's shares in the book to it, and the engine wrote
+  // it: the recipient's grant has the old key.
+  const writeFresh = async () => {
     const handle = w.clients[w.ada].openOwn(item);
-    const made = w.clients[w.ada].vault.rekey_item(handle, [], false);
+    const made = w.clients[w.ada].vault.rekey_item(handle, [], false, new Uint8Array(0));
     w.clients[w.ada].vault.close_item(handle);
+    if (made.book) assert.ok(await putBook(w.env, made.book));
     w.server.writeRow(w.ada, item, { rev: made.item.rev, blob: b64u.encode(made.item.envelope), tag: b64u.encode(made.item.tag) });
   };
-  writeFresh();
+  await writeFresh();
   let done = await maintainShares({ ...w.env, own: w.sharer.own });
   assert.deepEqual(acts(done), { signed: [], rekeyed: [item], skipped: [] }, "re-keyed, so the share gets the key");
   assert.notEqual(w.server.shares.get(toBea).ik_seal, seal);
   assert.deepEqual(done.items, [item]);
   // With no share left, a fresh row is only signed.
   await stopSharing(w.env, item, [toBea]);
-  writeFresh();
+  await writeFresh();
   done = await maintainShares({ ...w.env, own: w.sharer.own });
   assert.deepEqual(acts(done), { signed: [item], rekeyed: [], skipped: [] });
   done = await maintainShares({ ...w.env, own: w.sharer.own });
@@ -396,23 +398,44 @@ test("a_stop_is_refused_while_the_contact_book_cannot_be_read", async () => {
   w.server.account(w.ada).book = book;
 });
 
-test("a_stop_on_a_version_under_a_fresh_key_seals_to_the_shares_of_the_last_signed_key", async () => {
+test("a_stop_on_a_version_under_a_fresh_key_seals_to_the_shares_the_seam_moved_to_it", async () => {
   const w = await world();
   const item = newItem();
   w.write(item);
   const toBea = await w.share(item, w.bea);
   const toCid = await w.share(item, w.cid);
-  const signed = w.server.sigs.get(`${w.ada}.${item}`).ik_commit;
-  // A "Keep mine" sealed the version under a fresh item key (the seam), and the user stops Cid's share before the upkeep ran.
+  // A "Keep mine" sealed the version under a fresh item key (the seam moves the item's shares in the book to it), and the
+  // user stops Cid's share before the upkeep ran.
   const handle = w.clients[w.ada].openOwn(item);
-  const fresh = w.clients[w.ada].vault.rekey_item(handle, [], false, null);
+  const fresh = w.clients[w.ada].vault.rekey_item(handle, [], false, new Uint8Array(0));
   w.clients[w.ada].vault.close_item(handle);
+  assert.ok(fresh.book && (await putBook(w.env, fresh.book)));
   w.server.writeRow(w.ada, item, { rev: fresh.item.rev, blob: b64u.encode(fresh.item.envelope), tag: b64u.encode(fresh.item.tag) });
   const result = await stopSharing(w.env, item, [toCid]);
-  assert.deepEqual(result, { ended: [], unknown: [] }, "Bea's grant is for the last signed key: sealed again, not ended");
-  assert.equal(w.clients[w.ada].state.rekeys.at(-1).signed, Buffer.from(b64u.decode(signed)).toString("hex"));
+  assert.deepEqual(result, { ended: [], unknown: [] }, "Bea's share is sealed again, not ended");
   assert.ok(w.server.shares.has(toBea));
   assert.equal(w.server.shares.has(toCid), false);
+});
+
+test("a_stop_the_server_never_took_leaves_the_other_shares_sealed_to_at_the_next_re_key", async () => {
+  const w = await world();
+  const item = newItem();
+  w.write(item);
+  const toBea = await w.share(item, w.bea);
+  const toCid = await w.share(item, w.cid);
+  // The stop's request fails after the book went up (an edit at the same time on another device).
+  w.server.refuseNext = { route: "POST /api/sharing/stop", status: 409, error: "shares_changed" };
+  const synced = w.clients[w.ada].own.get(item);
+  await assert.rejects(stopSharing(w.env, item, [toCid]));
+  // The stop's row lived only in the open item: the vault's copy is still the server's row (the fake keeps its re-keys).
+  w.clients[w.ada].own.set(item, synced);
+  assert.ok(w.server.shares.has(toCid), "the server still has both shares");
+  // The next re-key (the upkeep) opens the server's row again: Bea is the user's own share and is sealed to again.
+  w.server.rekeyDue.add(`${w.ada}.${item}`);
+  const done = await maintainShares({ ...w.env, own: w.sharer.own });
+  assert.deepEqual(done.rekeyed, [item]);
+  assert.ok(!done.unknown.includes(toBea), "never named as a share the user did not make");
+  assert.ok(w.server.shares.has(toBea));
 });
 
 test("an_item_listed_with_more_than_ten_shares_is_left_alone_and_the_others_are_looked_after", async () => {

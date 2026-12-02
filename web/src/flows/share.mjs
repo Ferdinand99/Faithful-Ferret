@@ -175,35 +175,32 @@ async function newestBook(env) {
 
 /**
  * Gives the open item a new item key and sends it in one request: the shares in `stop` end, every other active share of the
- * item that the contact book holds as the user's own, with a grant for the item's current key, is sealed again, and a paused
- * one stays as it is. A remaining recipient who cannot be sealed to ends too (`ended`), and so does a share the book does not
- * hold with a grant for that key (`unknown`: the user never made it, or a stop on another device ended it). The book without
- * exactly the shares that end goes up first, so a share that ends here is never sealed to again, whatever the server lists
- * later; an entry the outgoing list did not show (a share another device made meanwhile) stays. A book that changed on the
- * server meanwhile is read again and the re-key is refused with `book_changed` (the open item holds a row the server never
- * got: open it again). The item key the grants must be for is the one of the item's last signed row as the outgoing list
- * gives it (every grant is made with a signed row): a row under a fresh key ("Keep mine", a restore from the trash, an older
- * client's version from before a stop) keeps the shares of the signed key and never takes those of its own. An item the
- * list has no signed row for takes the row's key.
+ * item that the contact book holds as the user's own for the key of the open row (the row this device opened itself; never
+ * a key the server names) is sealed again, and a paused one stays as it is. A remaining recipient who cannot be sealed to ends
+ * too (`ended`), and so does a share the book does not hold for that key (`unknown`: the user never made it, or a stop on
+ * another device ended it). The book without exactly the shares that end, and with the item's other entries at the new key
+ * (the open row's key kept as the one before, so a request the server refuses or never gets leaves them sealed to again at
+ * the next re-key), goes up first, so a share that ends here is never sealed to again, whatever the server lists later; an
+ * entry the outgoing list did not show (a share another device made meanwhile) stays. A book that changed on the server
+ * meanwhile is read again and the re-key is refused with `book_changed` (the open item holds a row the server never got: open
+ * it again).
  * @param {ShareEnv} env @param {number} handle @param {string} itemId @param {any} out the outgoing list
  * @param {string[]} stop @param {boolean} afterRestore
  * @returns {Promise<{ ended: string[], unknown: string[] }>}
  */
 async function rekeyOpen(env, handle, itemId, out, stop, afterRestore) {
   const { api, client } = env;
-  const signed = out.items.find((/** @type {any} */ i) => i.item_id === itemId)?.ik_commit;
-  const signedCommit = typeof signed === "string" ? b64u.decode(signed) : null;
   const ofItem = out.shares.filter((/** @type {any} */ s) => s.item_id === itemId && !stop.includes(s.share_id));
   const active = ofItem.filter((/** @type {any} */ s) => !s.paused);
   await newestBook(env);
   const made = await bookTurn(env, async () => {
     let m;
     try {
-      m = await client.vault.rekey_item(handle, remainingOf(active), afterRestore, idsOf(stop), signedCommit, null);
+      m = await client.vault.rekey_item(handle, remainingOf(active), afterRestore, idsOf(stop), null);
     } catch (error) {
       // The record takes the re-key after a restore once per restore epoch: a second one is an ordinary re-key.
       if (!afterRestore || codeOf(error) !== "invalid_state") throw error;
-      m = await client.vault.rekey_item(handle, remainingOf(active), false, idsOf(stop), signedCommit, null);
+      m = await client.vault.rekey_item(handle, remainingOf(active), false, idsOf(stop), null);
     }
     if (m.book && !(await putBook(env, m.book))) return null;
     return m;
@@ -376,7 +373,7 @@ async function resumeOnce(env, shareId) {
     try {
       const step = await bookTurn(env, async () => {
         // The user's explicit "Continue sharing": the resumed share's grant may be for the key from before the restore.
-        const made = await client.vault.rekey_item(opened.handle, remainingOf(keep), false, idsOf([]), null, hex16.decode(shareId));
+        const made = await client.vault.rekey_item(opened.handle, remainingOf(keep), false, idsOf([]), hex16.decode(shareId));
         const unknown = hexes(made.unknown ?? []);
         if (unknown.includes(shareId)) throw new ShareError("not_found");
         if (unknown.length > 0) env.noteUnknown?.(namedOf(out, unknown));
