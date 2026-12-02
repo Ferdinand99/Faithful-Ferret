@@ -19,9 +19,10 @@
 //! Only `http` and `https` addresses are web pages. Everything else (`data:`,
 //! `blob:`, `file:`, `about:`, `javascript:`, an address without a scheme such
 //! as `example.com`, anything the parser refuses) is not matched, and neither
-//! is an address of more than 8 KiB or one that has a user name or a
-//! password. The host is the A-label in lower case, with one trailing dot
-//! removed; a host with an empty label is refused. The port is the explicit
+//! is an address of more than 8 KiB, as given or as the standard writes it
+//! (a Unicode host grows when written as A-labels), or one that has a user
+//! name or a password. The host is the A-label in lower case, with one
+//! trailing dot removed; a host with an empty label is refused. The port is the explicit
 //! one or the default of the scheme, so `https://a.example` and
 //! `https://a.example:443` are the same; port 0 is refused.
 //!
@@ -62,8 +63,8 @@ use crate::passkey::registrable_domain;
 use unicode_general_category::{GeneralCategory, get_general_category};
 use url::{Host, Url};
 
-/// The longest address accepted, in bytes. A longer one never matches and is
-/// never an origin.
+/// The longest address accepted, in bytes, both as given and as the URL
+/// Standard writes it. A longer one never matches and is never an origin.
 pub const MAX_URL_LEN: usize = 8 * 1024;
 
 /// Top-level domains under which names are treated as private and local, so
@@ -125,6 +126,13 @@ fn parse_web(raw: &str) -> Option<Web> {
         return None;
     }
     let url = Url::parse(raw).ok()?;
+    // The written form can be longer than the text given: a Unicode host as
+    // A-labels (`ä.` is `xn--4ca.`), a path with percent-encoding. Holding it
+    // to the limit too keeps every origin given here readable again: an
+    // origin is never longer than the address it was read from.
+    if url.as_str().len() > MAX_URL_LEN {
+        return None;
+    }
     let scheme = match url.scheme() {
         "http" => Scheme::Http,
         "https" => Scheme::Https,

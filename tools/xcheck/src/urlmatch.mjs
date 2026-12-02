@@ -17,6 +17,8 @@ export function parseWeb(raw) {
   } catch {
     return null;
   }
+  // The limit holds for the address as the standard writes it too: a Unicode host grows as A-labels.
+  if (Buffer.byteLength(u.href, 'utf8') > MAX_URL_BYTES) return null;
   if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
   if (u.username !== '' || u.password !== '') return null;
   let host = u.hostname;
