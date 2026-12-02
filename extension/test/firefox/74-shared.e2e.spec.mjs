@@ -7,6 +7,11 @@
 //   <A>", fills the user name and the password, and fills the one-time code (the RFC 6238 code of A's secret) on the code page.
 // - offline_with_pin_the_shared_item_still_fills: with a PIN set, locked and with the server out of reach (the test site still
 //   loads), the PIN opens the vault, the user keys open from the device's kept copy, and the kept share fills.
+// - a_made_up_share_or_a_forged_row_never_fills: the stack's lying server adds a share it made up to B's inbox, from A with A's
+//   real keys (`inject_share`): the extension offers nothing new on the site and fills only the real item. Then A changes the
+//   password while the server flips a byte of the real share's new row signature (`forge_row`): the row is refused, and the
+//   last version that checked out still fills, with the old password; honest again, the new one fills. Each lie is checked
+//   to have been told.
 // - a_stopped_share_disappears_from_the_popup_and_storage: A stops the share; the extension's popup no longer offers it and
 //   the extension's IndexedDB store `shared` no longer holds it.
 // - both_people_sign_in_with_the_same_passkey (needs the passkey fixture: `--passkey-rp`): A makes a passkey at the fixture's
@@ -72,6 +77,16 @@ async function confirmSender(page, email) {
   await waiting.locator('[data-role="waiting-confirm"]').click();
   await page.locator('[data-role="compare-step"] [data-role="compare-match"]').click({ timeout: 20_000 });
   await page.locator('[data-role="sharing-message"]', { hasText: `${email} is confirmed.` }).waitFor({ timeout: 30_000 });
+}
+
+/** A changes the item's password (a write, which the server announces to the recipient's stream). @param {any} page @param {string} id @param {string} password */
+async function changePassword(page, id, password) {
+  await openItem(page, id);
+  await page.locator('[data-role="edit"]').click();
+  await page.locator('[data-role="password"]').fill(password);
+  await page.locator('[data-role="save"]').click();
+  await page.locator('[data-role="item"] h1').waitFor({ timeout: 30_000 });
+  await page.locator('[data-role="edit-form"]').waitFor({ state: "detached", timeout: 30_000 });
 }
 
 /** A adds a one-time code to the item (a write, which the server announces to the recipient's stream). @param {any} page @param {string} id @param {string} secret */
@@ -281,6 +296,148 @@ test("offline_with_pin_the_shared_item_still_fills", async () => {
       }
     } finally {
       await w.quit();
+    }
+  }
+});
+
+/**
+ * Switches the stack's lying server to a mode (web/test/e2e-stack/evil/sharing.mjs for the modes about sharing).
+ * @param {string} mode @param {Record<string, unknown>} [params]
+ */
+async function evil(mode, params = {}) {
+  const base = process.env.FERRET_E2E_EVIL_URL ?? "";
+  assert.ok(base, "FERRET_E2E_EVIL_URL is not set (run the specs in the e2e mode of the Firefox runner)");
+  const response = await fetch(`${base}/mode`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...params, mode }) });
+  assert.equal(response.ok, true, `the lying server answered ${response.status} for ${mode}: ${await response.text()}`);
+}
+
+/** How many answers each mode of the lying server reshaped, and could not tell its lie in. */
+async function lieCounts() {
+  const response = await fetch(`${process.env.FERRET_E2E_EVIL_URL ?? ""}/recorded`);
+  const body = await response.json();
+  return { reshaped: /** @type {Record<string, number>} */ (body.reshaped ?? {}), unserved: /** @type {Record<string, number>} */ (body.unserved ?? {}) };
+}
+
+/**
+ * The lie `mode` was told since `before`: at least one answer reshaped, none left untold.
+ * @param {Awaited<ReturnType<typeof lieCounts>>} before @param {string} mode @param {string} channel
+ */
+async function assertLied(before, mode, channel) {
+  const now = await lieCounts();
+  assert.ok((now.reshaped[mode] ?? 0) > (before.reshaped[mode] ?? 0), `${channel}: the lying server told its ${mode} lie`);
+  assert.equal(now.unserved[mode] ?? 0, before.unserved[mode] ?? 0, `${channel}: ${mode} never failed to tell its lie`);
+}
+
+/** The names of the popup's candidates for a tab, as the background gives them. @param {any} w @param {number} tabId */
+async function candidateNames(w, tabId) {
+  await w.ui.open();
+  try {
+    const reply = await w.ui.body("candidates", { tab_id: tabId });
+    return reply.handles.map((/** @type {any} */ h) => String(h.name)).sort();
+  } finally {
+    await w.ui.close();
+  }
+}
+
+/** Fills the shared item on the sign-in page and gives what the password field holds. @param {any} w @param {number} tabId @param {string} name */
+async function fillsWith(w, tabId, name) {
+  const offered = await candidatesUntil(w, tabId, name);
+  try {
+    assert.deepEqual(await w.ui.body("fill", { ref: offered.ref, tab_id: tabId }), { ok: true });
+  } finally {
+    await w.ui.close();
+  }
+  await w.session.switchTo(w.pageTab);
+  return w.session.content(() => /** @type {HTMLInputElement} */ (document.getElementById("password")).value);
+}
+
+test("a_made_up_share_or_a_forged_row_never_fills", async () => {
+  for (const channel of channels()) {
+    const item = made.get(channel);
+    assert.ok(item, "the first test of this file shares the item");
+    const { first, second } = await theTwoAccounts(channel);
+    const host = (/** @type {any} */ w) => w.server.hosts[0];
+
+    // Honest first: what the site is offered, and the share's id in the extension's store.
+    let honestNames = /** @type {string[]} */ ([]);
+    let shareId = "";
+    {
+      const w = await world(channel, { entries: {}, account: second });
+      try {
+        const tabId = await w.visit(w.server.url(host(w), "/static/login.html"));
+        await candidatesUntil(w, tabId, item.name);
+        await w.ui.close();
+        honestNames = await candidateNames(w, tabId);
+        const kept = await keptShares(w);
+        assert.ok(kept.length >= 1, `${channel}: the share is kept`);
+        shareId = kept[0];
+      } finally {
+        await w.quit();
+      }
+    }
+
+    // A share the server made up, from A with A's real keys, of an item and an item key of its own: the extension's feed reads
+    // its inbox at the start of the unlock, refuses the grant, and offers nothing new; the real item still fills.
+    let lied = await lieCounts();
+    await evil("inject_share", { email: first.email });
+    try {
+      const w = await world(channel, { entries: {}, account: second });
+      try {
+        const tabId = await w.visit(w.server.url(host(w), "/static/login.html"));
+        await candidatesUntil(w, tabId, item.name);
+        await w.ui.close();
+        await assertLied(lied, "inject_share", channel);
+        await sleep(3_000);
+        assert.deepEqual(await candidateNames(w, tabId), honestNames, `${channel}: nothing made up is offered`);
+        assert.equal(await fillsWith(w, tabId, item.name), item.password, `${channel}: the real item fills`);
+      } finally {
+        await w.quit();
+      }
+    } finally {
+      await evil("honest");
+    }
+
+    // The real share's newest row with one byte of its signature flipped: A changes the password in the web vault, B's extension
+    // hears the write, gets the forged row, refuses it, and keeps filling the last version that checked out.
+    const browser = await chromiumBrowser();
+    const changed = `${item.password}-changed`;
+    try {
+      const w = await world(channel, { entries: {}, account: second });
+      try {
+        const tabId = await w.visit(w.server.url(host(w), "/static/login.html"));
+        assert.equal(await fillsWith(w, tabId, item.name), item.password, `${channel}: honest first, and kept`);
+        lied = await lieCounts();
+        await evil("forge_row", { share: shareId, field: "row_sig" });
+        try {
+          const aContext = await browser.newContext();
+          const aVault = await vaultOf(aContext, first);
+          await changePassword(aVault, item.id, changed);
+          await w.session.waitFor(async () => {
+            const now = await lieCounts();
+            return (now.reshaped.forge_row ?? 0) > (lied.reshaped.forge_row ?? 0) ? true : null;
+          }, SLOW, "the forged row served to the extension");
+          await assertLied(lied, "forge_row", channel);
+          await sleep(3_000);
+          assert.equal(await fillsWith(w, tabId, item.name), item.password, `${channel}: the last version that checked out fills`);
+          assert.deepEqual(await candidateNames(w, tabId), honestNames, `${channel}: nothing else is offered`);
+          await aContext.close();
+        } finally {
+          await evil("honest");
+        }
+      } finally {
+        await w.quit();
+      }
+      // Honest again (a fresh profile reads the newest row): the new version checks out and fills.
+      const w2 = await world(channel, { entries: {}, account: second });
+      try {
+        const tabId = await w2.visit(w2.server.url(host(w2), "/static/login.html"));
+        await w2.session.waitFor(async () => ((await fillsWith(w2, tabId, item.name)) === changed ? true : null), SLOW, "the new version fills");
+        item.password = changed;
+      } finally {
+        await w2.quit();
+      }
+    } finally {
+      await browser.close().catch(() => {});
     }
   }
 });

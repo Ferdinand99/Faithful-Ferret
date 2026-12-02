@@ -956,6 +956,14 @@ grep -qE 'libnss3-tools=[0-9]' "$runner" || fail "$runner: libnss3-tools must be
 if grep -F "|| true" "$runner" | grep -q .; then fail "$runner: an install must not be allowed to fail silently"; fi
 if grep -F 'apt-get' scripts/lanbox-ferret-test.sh; then fail "the runner script must not install packages: the runner image has them"; fi
 
+# The gate's step l2 runs the extension's sharing specs by name: its list holds exactly the tests of specs 73 and 74, so a
+# test that is renamed or added there cannot drop out of the gate silently.
+gate_list="$(sed -n '/^l2_ext_tests=(/,/^)/p' scripts/lanbox-ferret-e2e-gate.sh | sed '1d;$d' | tr -d ' ' | sort)"
+spec_list="$(grep -hoE '^test\("[a-z0-9_]+"' extension/test/firefox/73-sharing-manage.e2e.spec.mjs extension/test/firefox/74-shared.e2e.spec.mjs \
+  | sed -E 's/^test\("([a-z0-9_]+)"/\1/' | sort)"
+[ -n "$spec_list" ] || fail "no test names found in specs 73 and 74"
+[ "$gate_list" = "$spec_list" ] || fail "l2_ext_tests in lanbox-ferret-e2e-gate.sh must name exactly the tests of specs 73 and 74"
+
 # The file with the setup token is never committed.
 git check-ignore -q docker/.env || { echo "check-ferret-test-stack: docker/.env is not ignored by git" >&2; exit 1; }
 if git ls-files --error-unmatch docker/.env >/dev/null 2>&1; then

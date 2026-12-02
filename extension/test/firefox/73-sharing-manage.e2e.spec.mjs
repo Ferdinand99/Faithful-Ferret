@@ -933,7 +933,8 @@ test("a_rolled_back_contact_book_never_confirms_again_in_the_extension", async (
           assert.equal(await contactRow(w, d.email), null, `${channel}: the older book does not confirm D again`);
           await again.close();
         }
-        // The extension was shown the older book (the refusal is not on its pages yet), so D's absence is the refusal's doing.
+        // The extension was shown the older book and refused it, so D's absence is the refusal's doing (the Sharing page says so with
+        // its `book_older` note, tested in shareFlow.test.mjs and sharingView).
         await assertLied(lied, "rollback_contacts", channel);
       } finally {
         await evil("honest");

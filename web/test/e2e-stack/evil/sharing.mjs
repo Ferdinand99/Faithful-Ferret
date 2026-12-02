@@ -37,6 +37,10 @@
 //                               only to the session `sid` when it is given
 //   hide_own_keys {sid}         `GET /api/sharing/keys/self` of the session         no new keys: a device that has its keys
 //                               answers 404                                         pinned refuses and warns
+//   hide_rekey_due {}           the outgoing list says no item is `rekey_due`       an item with no share left (its only
+//                               (after a recipient's deletion, or a rotation)       recipient was deleted) is re-keyed at its
+//                                                                                    next write all the same; the known limit
+//                                                                                    of § 8.8 for an item that keeps shares
 //
 // "Who" a request comes from is its session cookie, or for a client with a token its Authorization header. Books are
 // grouped by who wrote or read them and by their bytes, so the book of one account is never shown to another.
@@ -56,6 +60,7 @@ export const SHARING_MODE_NAMES = Object.freeze([
   "forge_row",
   "rollback_contacts",
   "hide_own_keys",
+  "hide_rekey_due",
 ]);
 
 const ID = /^[0-9a-f]{32}$/;
@@ -135,6 +140,9 @@ export function parseSharingMode(mode, rest, fail) {
     case "hide_own_keys":
       only(["sid"]);
       return { sid: sid(rest.sid) };
+    case "hide_rekey_due":
+      only([]);
+      return {};
     default:
       return fail(`not a sharing mode: ${mode}`);
   }
@@ -570,6 +578,11 @@ export function shapeSharing(active, memory, recorder, req, status, json, random
     }
     case "hide_own_keys":
       return req.kind === "s_keys" && status === 200 && whoMatches(req.who, p.sid) ? { status: 404, json: { error: "not_found" } } : null;
+    case "hide_rekey_due": {
+      if (req.kind !== "s_outgoing" || status !== 200 || !Array.isArray(json.items)) return null;
+      if (!json.items.some((/** @type {any} */ i) => i?.rekey_due === true)) return null;
+      return ok({ ...json, items: json.items.map((/** @type {any} */ i) => (i?.rekey_due === true ? { ...i, rekey_due: false } : i)) });
+    }
     default:
       return null;
   }

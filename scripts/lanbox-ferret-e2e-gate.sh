@@ -105,6 +105,7 @@ l2_ext_tests=(
   a_rolled_back_contact_book_never_confirms_again_in_the_extension
   the_recipient_fills_password_and_totp_from_a_shared_item
   offline_with_pin_the_shared_item_still_fills
+  a_made_up_share_or_a_forged_row_never_fills
   a_stopped_share_disappears_from_the_popup_and_storage
   both_people_sign_in_with_the_same_passkey
 )
@@ -546,7 +547,13 @@ l2_extension() {
   local manifest pattern rp_started=0
   pattern="^($(IFS='|'; printf '%s' "${l2_ext_tests[*]}"))\$"
   if ! bash scripts/lanbox-passkey-rp.sh status 2> /dev/null | grep -q running; then
-    if bash scripts/lanbox-passkey-rp.sh up >&2; then rp_started=1; else bad "the passkey fixture did not start"; fi
+    if bash scripts/lanbox-passkey-rp.sh up >&2; then
+      rp_started=1
+    else
+      # Spec 74's passkey test needs it: two full Firefox runs would only fail on it.
+      bad "the passkey fixture did not start"
+      return
+    fi
   fi
   for manifest in ${FERRET_L2_MANIFESTS:-mv2 mv3}; do
     say "the extension's sharing specs (73, 74), $manifest, Firefox Release and ESR"

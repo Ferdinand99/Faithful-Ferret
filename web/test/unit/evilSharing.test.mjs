@@ -309,6 +309,20 @@ describe("evil sharing modes", () => {
     assert.deepEqual((await r.recorded()).reshaped, { hide_own_keys: 1 });
   });
 
+  it("hide_rekey_due_clears_the_mark_in_the_outgoing_list_only_when_there_is_one", async () => {
+    const r = await rig();
+    const item = (/** @type {string} */ id, /** @type {boolean} */ due) => ({ item_id: id, signed_rev: 2, ik_commit: b64(32, 1), rekey_due: due });
+    r.up.answers.set("GET /api/sharing/outgoing", [200, { shares: [], items: [item(ITEM_1, true), item(ITEM_2, false)] }]);
+    await r.mode("hide_rekey_due", {});
+    const got = (await r.send("GET", "/api/sharing/outgoing", SID_A)).json;
+    assert.deepEqual(got.items.map((/** @type {any} */ i) => [i.item_id, i.rekey_due]), [[ITEM_1, false], [ITEM_2, false]]);
+    assert.equal((await r.recorded()).reshaped.hide_rekey_due, 1);
+    // Nothing marked: the answer stays as it is, and nothing is counted.
+    r.up.answers.set("GET /api/sharing/outgoing", [200, { shares: [], items: [item(ITEM_1, false)] }]);
+    assert.equal((await r.send("GET", "/api/sharing/outgoing", SID_A)).json.items[0].rekey_due, false);
+    assert.equal((await r.recorded()).reshaped.hide_rekey_due, 1);
+  });
+
   it("sharing_modes_leave_the_sync_routes_alone_and_count_nothing_there", async () => {
     const r = await rig();
     const feed = '{"changes":[{"id":"' + ITEM_1 + '","rev":1,"seq":1,"deleted":false,"blob":"AA","tag":"BB"}],"latest_seq":1,"vk_epoch":1,"restore_epoch":0,"restore_seq":0,"has_more":false}';
@@ -316,7 +330,7 @@ describe("evil sharing modes", () => {
     const params = /** @type {Record<string, object>} */ ({
       swap_user_keys: { email: "a@example.test" }, older_user_keys: { email: "a@example.test" }, forge_grant: {}, swap_seal: { a: SHARE_1, b: SHARE_2 },
       inject_share: { email: "a@example.test" }, replay_shared_old: { share: SHARE_1 }, hide_share: { share: SHARE_1 }, hide_stop: { share: SHARE_1 },
-      forge_row: { share: SHARE_1 }, rollback_contacts: {}, hide_own_keys: { sid: SID_B },
+      forge_row: { share: SHARE_1 }, rollback_contacts: {}, hide_own_keys: { sid: SID_B }, hide_rekey_due: {},
     });
     for (const [mode, p] of Object.entries(params)) {
       await r.mode(mode, p);
@@ -349,7 +363,7 @@ describe("evil sharing modes", () => {
   });
 
   it("sharing_modes_and_bad_parameters_are_refused_or_named", () => {
-    for (const name of ["swap_user_keys", "older_user_keys", "forge_grant", "swap_seal", "inject_share", "replay_shared_old", "hide_share", "hide_stop", "forge_row", "rollback_contacts", "hide_own_keys"]) {
+    for (const name of ["swap_user_keys", "older_user_keys", "forge_grant", "swap_seal", "inject_share", "replay_shared_old", "hide_share", "hide_stop", "forge_row", "rollback_contacts", "hide_own_keys", "hide_rekey_due"]) {
       assert.ok(MODE_NAMES.includes(name), name);
     }
     for (const bad of [
@@ -367,6 +381,7 @@ describe("evil sharing modes", () => {
       { mode: "rollback_contacts", rev: 0 },
       { mode: "rollback_contacts", sid: "short" },
       { mode: "hide_own_keys" },
+      { mode: "hide_rekey_due", share: SHARE_1 },
     ]) {
       assert.throws(() => parseMode(bad), ModeError, JSON.stringify(bad));
     }
