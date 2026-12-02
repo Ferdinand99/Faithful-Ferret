@@ -32,8 +32,9 @@
 //! * `pins`: for each contact, the highest generation this device confirmed
 //!   or saw confirmed, with its keys, and the restore epoch of the book floor
 //!   when it was last noted (written only when it is not 0). No restore
-//!   resets it, and only a new comparison of all 30 digits replaces it, also
-//!   downward. A removal of the contact lets it go: on the device that
+//!   resets it, and a new comparison of all 30 digits never lowers it: only a
+//!   removal of the contact lets it go (after which a new comparison may set
+//!   one at a lower generation), on the device that
 //!   removes them ([`SharingRecord::forget_contact`]), and on every other
 //!   device that opens a newer book without them
 //!   ([`SharingRecord::open_book`]).
