@@ -33,7 +33,7 @@ test("the_sharing_constructions_are_in_the_spec", () => {
     "stores exactly `rev = base_rev + 1`",
     // The keys are made and rotated in the web vault or the extension.
     "After every unlock, in the **web vault or the browser extension**",
-    "- **Rotation.** The user can replace her user keys, in the web vault or the extension",
+    "- **Rotation.** The user can replace their user keys with \"Replace my sharing keys\", which asks first, in the web vault or the extension",
     // The floors of the shares live in the book, and a rollback of the book is described as it is.
     "**The floors of the shares live in the book.**",
     "It never confirms a key the user never confirmed, because only a client with VK can seal a book.",
@@ -80,7 +80,7 @@ test("the_sharing_constructions_are_in_the_spec", () => {
     "**The sharer signs every shared row.**",
     'ik_commit = HKDF-SHA256(salt = none, ikm = IK, info = "ferret/v1/ik-commit", L = 32)',
     'TLV[ label="ferret/v1/shared-row", suite, account_id (the sharer), vault_id,\n                       item_id, rev, key_generation (the sharer\'s),\n                       hash = SHA-256(blob ‖ tag ‖ ik_commit) ])',
-    "and she keeps the last good version.",
+    "and the recipient keeps the last good version (§ 8.9).",
     // No unsigned window: the newest signed revision counts until a newer one is signed.
     "The server keeps one signature per shared item, for the newest revision that has one",
     // Every path that could bring back an IK a former recipient holds re-keys first.
@@ -104,7 +104,7 @@ test("the_sharing_constructions_are_in_the_spec", () => {
   // A recipient cannot change the item for anyone: that is a rule of A11, not a known limit.
   assert.ok(
     section("### 2.2 Attackers and what they must not achieve").includes(
-      "so even together with the server she cannot show anyone a version the sharer did not write;",
+      "so even together with the server a recipient cannot show anyone a version the sharer did not write;",
     ),
     "A11",
   );
@@ -140,7 +140,7 @@ test("the_extensions_sharing_routes_and_messages_are_in_the_spec", () => {
     "neither is the default, neither has the focus when the step opens, and Enter presses neither.",
     "Only received items carry `shared`",
     "The client refuses a stop with `sync_pending`",
-    "**A remaining recipient whose key has changed or is not confirmed** cannot be resealed, so the client moves her share into `stop` as well",
+    "**A remaining recipient whose key has changed or who is not confirmed** cannot be resealed, so the client moves that share into `stop` as well",
     // A refusal keeps the last good version and the floor; a share that disappears keeps its floor.
     "a refusal never removes an item and never lowers a floor.",
     "**A share that disappears keeps its floor:**",
@@ -157,7 +157,8 @@ test("the_extensions_sharing_routes_and_messages_are_in_the_spec", () => {
   const start = spec.indexOf("## 10. Browser extension");
   const messages = spec.slice(start, spec.indexOf("\n2. **Autofill**", start));
   for (const rule of [
-    "`sharing_codes` answers `{own, contacts: [{email, sharing_code, state}]}`, so the key name `code` stays forbidden.",
+    "`sharing_codes` answers `{own, own_state, contacts: [{email, sharing_code, state}]}`",
+    "so the key name `code` stays forbidden.",
     "`ik_seal`, `grant_sig`, `keys_wrap`, `seed_s` and `seed_x` are forbidden key names in every message, and no reply to an extension page carries a stored secret.",
   ]) {
     assert.ok(messages.includes(rule), rule);
