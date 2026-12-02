@@ -1,10 +1,10 @@
 // Sharing an item between two accounts of the server, with the real server, the real core and two browser contexts (spec
-// Fase 1 § 8.9): the administrator of the run (A) shares an item with a person she invites (B). Both compare the 30-digit
+// Fase 1 § 8.9): the administrator of the run (A) shares an item with a person they invite (B). Both compare the 30-digit
 // sharing codes, A shares, B confirms A and the item arrives in B's list as "Shared by <A>", read only. An edit of A reaches
 // B within five seconds; B can use the password and the one-time code of the item; a share from a sender B has not
 // confirmed waits under "Waiting for you"; and a stop removes the item from B's list and from B's browser store. When B
-// replaces her keys, A's Sharing page says "Key changed" for her; when A then replaces her own, the re-key cannot seal to B
-// any more, her share ends, and the page names it.
+// replaces their keys, A's Sharing page says "Key changed" for B; when A then replaces their own, the re-key cannot seal to B
+// any more, B's share ends, and the page names it.
 //
 // Screenshots of the Sharing page, the share dialog and the shared item are left at desktop and phone width.
 import { randomBytes, createHmac } from "node:crypto";
@@ -26,7 +26,7 @@ const SECRET = "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ";
 /** Within five seconds, as the design says an edit reaches a recipient. */
 const FIVE_SECONDS = 5_000;
 
-/** The two people of the file, each in a browser context of her own. @type {{ page: import("@playwright/test").Page, context: import("@playwright/test").BrowserContext, email: string } | null} */
+/** The two people of the file, each in a browser context of their own. @type {{ page: import("@playwright/test").Page, context: import("@playwright/test").BrowserContext, email: string } | null} */
 let a = null;
 /** @type {{ page: import("@playwright/test").Page, context: import("@playwright/test").BrowserContext, email: string } | null} */
 let b = null;
@@ -121,13 +121,13 @@ test("both_compare_codes_and_the_first_share_arrives", async ({ browser }) => {
   await createItem(pageA, { name: NAME, username: "ingrid", password: PASSWORD, url: "https://netflix.example.test" });
   await synced(pageA);
 
-  // Each reads her own code on her Sharing page.
+  // Each reads their own code on their Sharing page.
   const codeB = await ownCode(b.page);
   const codeA = await ownCode(pageA);
   expect(codeA).not.toBe(codeB);
   await shots(pageA, "sharing-page");
 
-  // A shares: the e-mail, then the comparison (the code A's vault shows for B is the one B reads on her screen).
+  // A shares: the e-mail, then the comparison (the code A's vault shows for B is the one B reads on their screen).
   await openItem(pageA, NAME);
   await pageA.locator('[data-role="share"]').click();
   const dialog = pageA.locator('[data-role="share-dialog"]');
@@ -147,7 +147,7 @@ test("both_compare_codes_and_the_first_share_arrives", async ({ browser }) => {
   await expect(pageA.locator('[data-role="recipient"]')).toContainText(b.email, { timeout: 20_000 });
   await expect(pageA.locator('[data-role="item-head"]')).toContainText("Shared with 1");
 
-  // B confirms A (the share waits until she does), and the item arrives, read only.
+  // B confirms A (the share waits until B does), and the item arrives, read only.
   await confirmOnB(codeA);
   const rows = await sharedRow();
   await expect(rows).toHaveCount(1, { timeout: 30_000 });
@@ -203,7 +203,7 @@ test("the_recipient_signs_in_with_password_and_totp_of_the_shared_item", async (
 test("a_share_from_an_unverified_sender_waits_on_the_sharing_page", async () => {
   test.setTimeout(300_000);
   const { a: ay, b: bee } = people();
-  // B removes A from her contacts: A's share waits for a new comparison, and the item leaves her list.
+  // B removes A from their contacts: A's share waits for a new comparison, and the item leaves B's list.
   await goTo(bee.page, "/sharing");
   const contact = bee.page.locator('[data-role="contact"]', { hasText: ay.email });
   await contact.locator('[data-role="contact-remove"]').click();
@@ -241,7 +241,7 @@ test("keep_mine_on_another_device_of_the_sharer_keeps_the_share_and_the_recipien
     await page.locator('[data-role="keep-mine"]').click();
     await page.locator('[data-role="dialog-confirm"]').click();
     await synced(page);
-    // B reads the kept version with the key the re-key sealed to her.
+    // B reads the kept version with the key the re-key sealed to B.
     await goTo(bee.page, `/items/${shareId}`);
     const user = bee.page.locator('[data-role="field"][data-key="f0"] [data-role="value"]');
     await expect(user).toHaveText("ingrid-kept", { timeout: 120_000 });
@@ -278,7 +278,7 @@ test("stop_sharing_removes_it_from_the_recipients_list_and_storage", async () =>
   await expect(ay.page.locator('[data-role="item"] h1')).toContainText(NAME, { timeout: 30_000 });
   await expect(ay.page.locator('[data-role="recipient"]')).toHaveCount(0);
 
-  // B: the item leaves the list, and nothing of the share stays in her browser's store.
+  // B: the item leaves the list, and nothing of the share stays in B's browser store.
   await expect(await sharedRow()).toHaveCount(0, { timeout: 30_000 });
   await expect.poll(async () => JSON.stringify((await readStores(bee.page)).shared.keys).includes(shareId), { timeout: 20_000 }).toBe(false);
 });
@@ -299,21 +299,21 @@ test("new_keys_show_as_key_changed_and_a_share_the_re_key_ends_is_named", async 
   await dialog.locator('[data-role="share-done-close"]').click();
   await expect(await sharedRow()).toHaveCount(1, { timeout: 30_000 });
 
-  // B replaces her sharing keys: a new code.
+  // B replaces their sharing keys: a new code.
   const oldB = await ownCode(bee.page);
   await bee.page.locator('[data-role="rotate-keys"]').click();
   await bee.page.locator('[data-role="dialog-confirm"]').click();
   await expect(bee.page.locator('[data-role="sharing-message"]')).toContainText("Your sharing keys were replaced", { timeout: 30_000 });
   await expect(bee.page.locator('[data-role="own-code"]')).not.toHaveAttribute("data-code", oldB);
 
-  // On A's Sharing page B is no longer "Confirmed": her key changed, and the codes are to be compared again.
+  // On A's Sharing page B is no longer "Confirmed": B's key changed, and the codes are to be compared again.
   await goTo(ay.page, "/sharing");
   const contact = ay.page.locator('[data-role="contact"]', { hasText: bee.email });
   await expect(contact).toHaveAttribute("data-state", "changed", { timeout: 30_000 });
   await expect(contact.locator('[data-role="contact-state"]')).toHaveText("Key changed");
   await expect(contact.locator('[data-role="contact-compare-again"]')).toHaveText("Compare codes again");
 
-  // A replaces her own keys: every shared item is re-keyed, B can no longer be sealed to, and her share ends, named.
+  // A replaces their own keys: every shared item is re-keyed, B can no longer be sealed to, and B's share ends, named.
   await ay.page.locator('[data-role="rotate-keys"]').click();
   await ay.page.locator('[data-role="dialog-confirm"]').click();
   await expect(ay.page.locator('[data-role="sharing-message"]')).toContainText(`The share with ${bee.email} ends too: their key has changed.`, { timeout: 30_000 });
@@ -322,7 +322,7 @@ test("new_keys_show_as_key_changed_and_a_share_the_re_key_ends_is_named", async 
   await expect(ay.page.locator('[data-role="outgoing-share"]', { hasText: bee.email })).toHaveCount(0);
   await shots(ay.page, "sharing-ended");
 
-  // B: the item leaves her list. Her vault holds nothing else, so the list hides its search field as the item goes: the
+  // B: the item leaves B's list. B's vault holds nothing else, so the list hides its search field as the item goes: the
   // helper's search tolerates that (it once waited for the field until the test's timeout, a flake in WebKit).
   await expect(await sharedRow()).toHaveCount(0, { timeout: 30_000 });
   // The note goes once A dismisses it.

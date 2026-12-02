@@ -1,6 +1,6 @@
 //! Sharing single items with another account (delivery 2): the user keys,
 //! the contact book, the device's sharing record, the shares a person makes
-//! and the shares she opens.
+//! and the shares that person opens.
 //!
 //! Spec: Fase 1 § 4.4, § 4.5 and § 8.9. Everything secret stays here: the
 //! seeds of the user keys and the item key of an opened share never leave
@@ -714,7 +714,7 @@ impl Vault {
     /// hiding it. One that does not open is `decrypt`. The record notes the
     /// book and the keys of its contacts (a contact older than the device's
     /// pin stays refused); a newer book without a contact this device pinned
-    /// (the user removed her on another device) drops that pin and its
+    /// (the user removed them on another device) drops that pin and its
     /// "confirmed here" (`SharingRecord::open_book`). Store the record
     /// afterwards. Anything kept aside is dropped.
     pub fn contacts_open(&mut self, rev: f64, blob: Option<Vec<u8>>) -> Result<(), JsValue> {

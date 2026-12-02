@@ -1,9 +1,9 @@
 // The first half of the upgrade drill (scripts/lanbox-ferret-test.sh upgrade-drill <tag>). The stack runs the published
 // image of the release before (by digest), and this file gives it two accounts with everything such accounts hold: the
-// administrator with her secret key, a login item, a folder, an item with a one-time password, an item in the trash, an
-// item she will share after the upgrade, a changed PIN rule, a device with tokens (the extension's sign-in, through
-// deviceClient.mjs) and a passkey unlock method made with a virtual authenticator; and a person she invites, with an item
-// of her own and a device with tokens. The administrator also keeps a tab of the release's web vault open. Then the host
+// administrator with their secret key, a login item, a folder, an item with a one-time password, an item in the trash, an
+// item they will share after the upgrade, a changed PIN rule, a device with tokens (the extension's sign-in, through
+// deviceClient.mjs) and a passkey unlock method made with a virtual authenticator; and a person they invite, with an item
+// of their own and a device with tokens. The administrator also keeps a tab of the release's web vault open. Then the host
 // makes a backup set with that release and swaps the server's image for the candidate build of this branch on the same
 // data volume, while the browsers, the tab and the devices stay open, as a person's browser and extension stay open while
 // the server is upgraded. What only they can prove is checked after the swap, here: both devices renew their tokens
@@ -234,7 +234,7 @@ test("the_release_gets_an_account_with_everything_in_it", async ({ browser, brow
   await expect(page.locator('[data-role="item"] h1')).toContainText(names.totp, { timeout: 30_000 });
   await expect(page.locator('[data-role="item-card"][data-card="totp"]')).toBeVisible();
 
-  // The item she shares after the upgrade: made on the release, like any item of a vault that is upgraded.
+  // The item the administrator shares after the upgrade: made on the release, like any item of a vault that is upgraded.
   await createItem(page, { name: names.shared, username: USERS.made, password: `Pw-${tag}-shared`, url: "https://streaming.example.test" });
 
   // An item in the trash.
@@ -286,7 +286,7 @@ test("the_release_gets_a_stricter_pin_rule_on_the_admin_pages", async ({ browser
 test("the_release_gets_a_second_account_with_an_item_and_a_device", async ({ browser, browserName }) => {
   test.skip(browserName !== "chromium", "the drill runs in Chromium");
   test.setTimeout(900_000);
-  // The administrator invites a person on the release; she joins and makes an item of her own.
+  // The administrator invites a person on the release, who joins and makes an item of their own.
   const joined = await joinedPerson(browser, "second");
   try {
     second = { ...joined.person, item: `Own-${tag}-second` };
@@ -296,7 +296,7 @@ test("the_release_gets_a_second_account_with_an_item_and_a_device", async ({ bro
     await joined.context.close();
   }
   leaveState();
-  // Her device: the extension's sign-in with her e-mail, master password and secret key, as on any release.
+  // Their device: the extension's sign-in with their e-mail, master password and secret key, as on any release.
   secondDevice = await signInDevice({ vaultUrl, email: second.email, password: second.password, secretKey: second.secretKey });
   saw.second = liveIds(await changes(secondDevice));
   expect(saw.second).toHaveLength(1);
@@ -348,8 +348,8 @@ test("the_release_gets_a_device_with_tokens_and_a_passkey_method", async ({ brow
 test("the_release_gets_a_tab_of_its_web_vault_that_stays_open", async ({ browser, browserName }) => {
   test.skip(browserName !== "chromium", "the drill runs in Chromium");
   test.setTimeout(600_000);
-  // A second browser of the administrator, on the release's web vault, signed in and open on her list. It is never loaded
-  // again: after the swap it is a client of hers that knows nothing of sharing, as an open tab or an extension not yet
+  // A second browser of the administrator, on the release's web vault, signed in and open on its list. It is never loaded
+  // again: after the swap it is a client of the administrator's that knows nothing of sharing, as an open tab or an extension not yet
   // updated is.
   const context = await freshContext(browser);
   const page = await context.newPage();
@@ -442,7 +442,7 @@ test("its_passkey_method_still_unlocks", async ({ browserName }) => {
 test("they_share_at_once_after_the_upgrade", async ({ browser, browserName }) => {
   test.skip(browserName !== "chromium", "the drill runs in Chromium");
   test.setTimeout(900_000);
-  // The invited person opens her vault in the new web vault: her first unlock there makes her sharing keys.
+  // The invited person opens their vault in the new web vault: their first unlock there makes their sharing keys.
   const context = await freshContext(browser);
   const page = await context.newPage();
   recipient = { context, page };
@@ -455,7 +455,7 @@ test("they_share_at_once_after_the_upgrade", async ({ browser, browserName }) =>
   keys.second = own.body.sign_public;
   leaveState();
 
-  // The administrator shares the item she made on the release: the e-mail, the comparison of the codes, the share.
+  // The administrator shares the item they made on the release: the e-mail, the comparison of the codes, the share.
   const codeA = await ownCode(kept.page);
   expect(codeA).not.toBe(codeB);
   await openItem(kept.page, names.shared);
@@ -470,7 +470,7 @@ test("they_share_at_once_after_the_upgrade", async ({ browser, browserName }) =>
   await dialog.locator('[data-role="share-done-close"]').click();
   await expect(kept.page.locator('[data-role="item-head"]')).toContainText("Shared with 1", { timeout: 20_000 });
 
-  // She confirms the administrator with the comparison, and the item arrives, read only.
+  // The invited person confirms the administrator with the comparison, and the item arrives, read only.
   await goTo(page, "/sharing");
   const waiting = page.locator('[data-role="waiting-share"]', { hasText: secrets.email });
   await expect(waiting).toContainText(`Confirm ${secrets.email} to see 1 shared item`, { timeout: 30_000 });
@@ -491,7 +491,7 @@ test("they_share_at_once_after_the_upgrade", async ({ browser, browserName }) =>
 test("a_release_extension_of_the_recipient_shows_nothing_wrong", async ({ browserName }) => {
   test.skip(browserName !== "chromium", "the drill runs in Chromium");
   test.setTimeout(600_000);
-  // Her device, signed in on the release, with the release's own transport and event channel (what its extension runs).
+  // Their device, signed in on the release, with the release's own transport and event channel (what its extension runs).
   const { createApi, createLiveChannel } = await releaseClient();
   const api = createApi({ base: vaultUrl, fetchImpl: secondDevice.fetchImpl, auth: secondDevice.auth });
   const refusedBefore = secondDevice.answers.length;
@@ -501,12 +501,12 @@ test("a_release_extension_of_the_recipient_shows_nothing_wrong", async ({ browse
   /** @type {string[]} */
   const states = [];
   const channel = createLiveChannel({ api, onHint: (seq) => hints.push(seq), onState: (state) => states.push(state), win: new EventTarget() });
-  // The raw stream beside it, to see that the server does tell her device of the share (the event the release ignores).
+  // The raw stream beside it, to see that the server does tell their device of the share (the event the release ignores).
   const raw = await holdStream(secondDevice);
   channel.start();
   try {
     await expect.poll(() => channel.state(), { timeout: 30_000, message: "the release's channel goes live" }).toBe("live");
-    // The administrator edits the shared item in the new web vault: the recipient's new web vault shows the edit, and her
+    // The administrator edits the shared item in the new web vault: the recipient's new web vault shows the edit, and their
     // device hears `shared`.
     await editItem(kept.page, names.shared, { username: USERS.edited });
     await expect(await recipientSeesUser()).toHaveText(USERS.edited, { timeout: 30_000 });
@@ -517,11 +517,11 @@ test("a_release_extension_of_the_recipient_shows_nothing_wrong", async ({ browse
     channel.stop();
     raw.close();
   }
-  // The channel never failed, and every hint is the sequence of her own vault, which nothing changed: nothing to sync.
+  // The channel never failed, and every hint is the sequence of their own vault, which nothing changed: nothing to sync.
   expect(states.filter((s) => s !== "connecting" && s !== "live"), "the release's channel only connected and went live").toEqual([]);
   expect(hints.length).toBeGreaterThan(0);
   expect(hints.every((seq) => seq === feed.latest_seq), `hints ${JSON.stringify(hints)} are the vault's own sequence ${feed.latest_seq}`).toBe(true);
-  // Her feed is her own item as before: no shared item, nothing of the administrator's vault.
+  // Their feed is their own item as before: no shared item, nothing of the administrator's vault.
   const after = await api.get("/api/sync/changes?since=0&limit=500", { shape: "changes_res" });
   expect(liveIds(after)).toEqual(saw.second);
   expect(after.latest_seq).toBe(feed.latest_seq);
@@ -542,7 +542,7 @@ test("a_release_client_of_the_sharer_edits_and_deletes_a_shared_item_without_bre
   // It edits the shared item as any item: a plain write under the same item key, with no signature for the recipients.
   await editItem(page, names.shared, { username: USERS.old });
   await synced(page);
-  // The recipient gets it once a client of the administrator that knows sharing has signed the new version: her new web
+  // The recipient gets it once a client of the administrator that knows sharing has signed the new version: their new web
   // vault, which is open, signs it at its next sync.
   await expect(await recipientSeesUser()).toHaveText(USERS.old, { timeout: 120_000 });
   // The share stands: it is still on the administrator's Sharing page, not paused, and the server's newest signed revision
@@ -562,7 +562,7 @@ test("a_release_client_of_the_sharer_edits_and_deletes_a_shared_item_without_bre
   await page.locator('[data-role="dialog-confirm"]').click();
   await expect(page.locator('[data-role="list"]')).toBeVisible({ timeout: 30_000 });
   await synced(page);
-  // The item leaves the recipient's list and her browser's store.
+  // The item leaves the recipient's list and their browser store.
   await expect(await sharedRows()).toHaveCount(0, { timeout: 60_000 });
   await expect.poll(async () => JSON.stringify((await readStores(recipient.page)).shared.keys).includes(shareId), { timeout: 30_000 }).toBe(false);
   // No share of it is left on the server, and the administrator's Sharing page, still open from the check above, drops it

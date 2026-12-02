@@ -1,4 +1,4 @@
-// Sharing from the extension, against the end-to-end stack (L2 task EXT; spec Fase 1 § 8.9 "The browser extension"): the
+// Sharing from the extension, against the end-to-end stack (spec Fase 1 § 8.9 "The browser extension"): the
 // background's flows over the UI port of an extension page, with the real core of the extension and the real server. A third
 // account of the stack (C) is made for it and used in the extension only (its web vault is never opened in the Firefox
 // profile), so the extension is the account's first client; the first account (A) uses the web vault in the stack's Chromium.
@@ -15,7 +15,7 @@
 // - sharing_offline_in_the_extension_says_so: without the server a look-up says `offline`.
 // - no_reply_carries_key_material: no answer of these flows carries A's public keys or C's sealed seeds.
 //
-// The pages (L2 task EXT-b), driven as a person drives them: the Sharing page on the add-on's options page and the share dialog
+// The pages, driven as a person drives them: the Sharing page on the add-on's options page and the share dialog
 // in the real popup. A fourth account (D) is made for them in the web vault, so the tests above are left as they were.
 //
 // - the_extension_and_the_web_vault_show_the_same_codes_for_both: C adds D on the Sharing page; the comparison shows the code D's
@@ -37,7 +37,7 @@
 //   refuses them (contact_key_older), offers no comparison, and offers "Remove on this device"; after it, the comparison of
 //   all 30 digits takes the first keys.
 //
-// The lying server (L2 task 11, web/test/e2e-stack/evil/sharing.mjs) against the extension:
+// The lying server (web/test/e2e-stack/evil/sharing.mjs) against the extension:
 //
 // - a_swapped_key_shows_another_code_in_the_extension_too: the server shows keys it made for D (`swap_user_keys`); the
 //   comparison on C's Sharing page shows a code that is not D's own; "They don't match" keeps D's confirmed keys and code.
@@ -177,7 +177,7 @@ test("both_confirm_codes_in_the_extension_and_the_first_share_arrives", async ()
       assert.equal(view.editable, true, `${channel}: the sharer keeps Edit`);
       await w.ui.close();
       shared.set(channel, { name });
-      // A confirms C on her Sharing page (the share waits there), and the item arrives in her list.
+      // A confirms C on their Sharing page (the share waits there), and the item arrives in their list.
       await goTo(aVault, "/sharing");
       const waiting = aVault.locator('[data-role="waiting-share"]', { hasText: account.email });
       await waiting.first().waitFor({ timeout: SLOW });
@@ -318,7 +318,7 @@ test("no_reply_carries_key_material", async () => {
   assert.ok(JSON.stringify([...replies, { x: canaries[0] }]).includes(canaries[0]));
 });
 
-// ------------------------------------------------------------------------------------------------ the pages (L2 task EXT-b)
+// ------------------------------------------------------------------------------------------------ the pages
 
 /** The fourth account (D): made once per stack in the web vault, with its user keys, and its own code at its first keys. */
 const FOURTH_FILE = join(tmpdir(), "ferret-ext-e2e-fourth-account.json");

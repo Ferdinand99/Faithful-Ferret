@@ -6,7 +6,7 @@ import { itemView } from "../views/item.mjs";
 import { itemSharing } from "../views/sharedSource.mjs";
 import { enterVault, messageCard } from "../views/shell.mjs";
 
-/** One item: one of the user's own, or one another account shares with her (`id` is then the share id). @type {import("../app.mjs").Route} */
+/** One item: one of the user's own, or one another account shares with the user (`id` is then the share id). @type {import("../app.mjs").Route} */
 export default {
   path: "/items/:id",
   title: "vault.item.title",

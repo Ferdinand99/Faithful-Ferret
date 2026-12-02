@@ -1,5 +1,5 @@
-// The Sharing page of the settings (spec Fase 1 § 2.4, § 4.5 and § 8.9 "The Sharing page, in both clients"; L2 tasks 10 and
-// EXT-b), in the popup's "Settings" and on the add-on's options page:
+// The Sharing page of the settings (spec Fase 1 § 2.4, § 4.5 and § 8.9 "The Sharing page, in both clients"),
+// in the popup's "Settings" and on the add-on's options page:
 //
 //   - notes: a share a re-key ended (a rotation, an accepted restore: its recipient could no longer be sealed to), named until
 //     dismissed;

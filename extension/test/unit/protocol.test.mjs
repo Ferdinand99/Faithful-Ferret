@@ -468,7 +468,7 @@ test("note_text_and_card_details_go_down_only_in_the_reply_of_item_edit_open", (
   assert.deepEqual(holdersIn(planted), ["push/planted/request", "ui/item/reply", "ui/item_edit_open/reply", "ui/item_save/request"]);
 });
 
-// ------------------------------------------------------------------------------------------------ sharing (L2 task EXT)
+// ------------------------------------------------------------------------------------------------ sharing
 
 /** The types of sharing from the extension's pages (spec Fase 1 § 10.1). */
 const SHARING_TYPES = [

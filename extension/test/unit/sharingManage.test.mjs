@@ -1,4 +1,4 @@
-// The Sharing page with its actions (spec Fase 1 § 2.4, § 4.5, § 8.9 "The Sharing page, in both clients"; L2 task EXT-b): the
+// The Sharing page with its actions (spec Fase 1 § 2.4, § 4.5, § 8.9 "The Sharing page, in both clients"): the
 // page of the built package over a stand-in DOM, talking to the background's real flow of sharing (shareWorld.mjs) through a
 // port that checks every request and reply against the protocol. The codes the page shows come from the background; the
 // comparison has two buttons of equal weight and no default; a removal is asked first and says how to recover after a restore;

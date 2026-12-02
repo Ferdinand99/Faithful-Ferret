@@ -1,9 +1,9 @@
 // A lying server against sharing (spec Fase 1 § 8.9, § 4.5, § 8.8; the L2 plan's task 11): the malicious proxy of the stack
 // (web/test/e2e-stack/evil/sharing.mjs) reshapes the answers of `/api/sharing/*` while the administrator of the run (A) and a
-// person she invites (B) share in two browser contexts with the real server and the real core. What a lie may never do:
+// person they invite (B) share in two browser contexts with the real server and the real core. What a lie may never do:
 // make a code match that should not, open a grant or a row that does not check out, bring an older version, an older book
 // or older keys back, or keep a stopped share's new versions readable. What it may do (the known limit of § 8.8): a server
-// that hides a stop keeps the recipient's last version on her screen.
+// that hides a stop keeps the recipient's last version on their screen.
 //
 // Each lie is switched off again at the end of its test, and an honest round brings the right state back (the control that
 // the lie, and nothing else, was the cause).
@@ -138,7 +138,7 @@ async function neverShared(name) {
 /** The user name B's view of a shared item shows. */
 const userOnB = () => people().b.page.locator('[data-role="item"] [data-role="field"][data-key="f0"] [data-role="value"]');
 
-/** A shares item `name` with `email`, who is confirmed already: the dialog goes straight to what she gets. @param {string} name @param {string} email */
+/** A shares item `name` with `email`, who is confirmed already: the dialog goes straight to what they get. @param {string} name @param {string} email */
 async function shareConfirmed(name, email) {
   const { a: ay } = people();
   await openItem(ay.page, name);
@@ -181,7 +181,7 @@ test("a_swapped_key_shows_another_code_and_sharing_stops_at_not_matching", async
   codes.a = await ownCode(pageA);
   const before = (await recorded()).shares_made.length;
 
-  // The server shows other keys for B: A's dialog shows a code that is not the one B reads on her screen.
+  // The server shows other keys for B: A's dialog shows a code that is not the one B reads on their screen.
   await liar("swap_user_keys", { email: b.email });
   await openItem(pageA, X);
   await pageA.locator('[data-role="share"]').click();
@@ -416,7 +416,7 @@ test("a_hidden_stop_keeps_the_item_but_the_rekeyed_rows_do_not_open", async () =
   // After the stop, X has a new item key; A edits it again.
   await editItem(ay.page, X, { username: "x-after-stop" });
 
-  // The known limit: B keeps the version she had. The rows under the new item key never open for her.
+  // The known limit: B keeps the version B had. The rows under the new item key never open for B.
   await goTo(bee.page, `/items/${shareX}`);
   for (let n = 0; n < 8; n += 1) {
     await round(bee.page);
@@ -427,7 +427,7 @@ test("a_hidden_stop_keeps_the_item_but_the_rekeyed_rows_do_not_open", async () =
   await expect(bee.page.locator('[data-role="sharing-note"]', { hasText: "A newer version of a shared item did not check out" })).toBeVisible({ timeout: 30_000 });
   await shot(bee.page, "36-hidden-stop");
 
-  // Honest again: the stop reaches B, and X leaves her list and her browser's store.
+  // Honest again: the stop reaches B, and X leaves B's list and B's browser store.
   await honest();
   await expectShared(X, 0);
   await expect.poll(async () => JSON.stringify((await readStores(bee.page)).shared?.keys ?? []).includes(shareX), { timeout: 20_000 }).toBe(false);
@@ -499,7 +499,7 @@ test("a_rolled_back_contact_book_unverifies_and_never_verifies", async ({ browse
 test("older_keys_are_refused_and_never_offered_for_a_comparison", async () => {
   test.setTimeout(600_000);
   const { a: ay, b: bee } = people();
-  // B replaces her keys; A compares the new code and confirms it.
+  // B replaces their keys; A compares the new code and confirms it.
   await goTo(bee.page, "/sharing");
   await bee.page.locator('[data-role="rotate-keys"]').click();
   await bee.page.locator('[data-role="dialog-confirm"]').click();
@@ -546,7 +546,7 @@ test("a_fake_404_of_the_own_keys_makes_no_new_keys", async () => {
   test.setTimeout(600_000);
   const { a: ay } = people();
   const writes = (await recorded()).key_writes;
-  // A's keys are pinned on this device: a server that says she has none is refused, and no new keys are made.
+  // A's keys are pinned on this device: a server that says A has none is refused, and no new keys are made.
   await liar("hide_own_keys", { sid: await evilSession(ay.context) });
   await lockNow(ay.page);
   await expect(ay.page.locator('[data-role="unlock-form"]')).toBeVisible({ timeout: 30_000 });

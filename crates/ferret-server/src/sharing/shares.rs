@@ -1,5 +1,5 @@
 //! The sharer's routes: `POST /api/sharing/shares` (a new share), `GET
-//! /api/sharing/outgoing` (her list), `PUT /api/sharing/row-sig` (the
+//! /api/sharing/outgoing` (the sharer's list), `PUT /api/sharing/row-sig` (the
 //! signature of a new revision of a shared item) and `POST
 //! /api/sharing/shares/{share_id}/resume` ("Continue sharing").
 //!
@@ -28,7 +28,7 @@
 //! `200`, and the streams of the active recipients hear `shared`: a new
 //! revision is announced only once its signature is stored.
 //!
-//! `GET outgoing` answers [`OutgoingRes`]: the caller's shares and her live
+//! `GET outgoing` answers [`OutgoingRes`]: the caller's shares and their live
 //! items that are or were shared.
 //!
 //! `POST shares/{share_id}/resume` takes the body of a re-key (`{item_id,

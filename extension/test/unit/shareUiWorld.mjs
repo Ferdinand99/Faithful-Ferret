@@ -1,4 +1,4 @@
-// A world for the tests of sharing on the extension's pages (sharingManage, shareDialog; L2 task EXT-b): the built package's
+// A world for the tests of sharing on the extension's pages (sharingManage, shareDialog): the built package's
 // Sharing page and popup list over a stand-in DOM, talking to the share world's real flow of the background (shareWorld.mjs)
 // through a port that checks every request and every reply against the protocol, as the router does. Not a test file (the
 // runner picks up *.test.mjs only).

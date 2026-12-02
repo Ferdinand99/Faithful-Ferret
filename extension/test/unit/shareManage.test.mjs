@@ -1,4 +1,4 @@
-// The handler of sharing from the extension's pages (shareManage.handler.mjs; spec Fase 1 § 10.1, L2 task EXT-a): its types
+// The handler of sharing from the extension's pages (shareManage.handler.mjs; spec Fase 1 § 10.1): its types
 // come only from a top-level page of the extension, in a page session of its own, with the vault open, and they move the
 // lock's deadline (a read the page made by itself does not). A content script and a framed extension page get nothing.
 import assert from "node:assert/strict";

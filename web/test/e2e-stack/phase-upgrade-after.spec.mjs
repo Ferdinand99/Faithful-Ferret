@@ -1,10 +1,10 @@
 // The second half of the upgrade drill (scripts/lanbox-ferret-test.sh upgrade-drill <tag>), on the candidate build that
 // replaced the release on the same data. phase-upgrade-before.spec.mjs made two accounts there (the administrator and a
-// person she invited), checked the devices and the passkey method over the swap, made the first share right after it and
+// person they invited), checked the devices and the passkey method over the swap, made the first share right after it and
 // let the release's clients edit and delete the shared item. In fresh browsers: both accounts sign in and find everything
 // the release held (and nothing of the share that the release's client ended), each has the sharing keys its first unlock
 // after the upgrade made and no other, the PIN rule is the one the administrator set, and the administrator can invite a
-// third person at once, who gets an account and an empty vault of her own.
+// third person at once, who gets an account and an empty vault of their own.
 import { accountRow, joinedPerson, openUsersPage } from "./accounts.mjs";
 import {
   adminUrl, API_HEADERS, expect, feedOf, findRows, freshContext, leave, newDevice, noViolations, openItem, openList, secrets, signInOn, test,
@@ -95,7 +95,7 @@ test("after_the_upgrade_both_accounts_unlock_with_everything_there", async ({ br
   expect(methods.status()).toBe(200);
   expect(/** @type {any[]} */ ((await methods.json()).methods).filter((m) => m.method_type === 3)).toHaveLength(1);
 
-  // The invited person, made on the release, in a browser of her own: her own item, and nothing shared with her any more.
+  // The invited person, made on the release, in a browser of their own: their own item, and nothing shared with them any more.
   const secondContext = await freshContext(browser);
   const secondPage = await secondContext.newPage();
   opened.push({ context: secondContext, page: secondPage });
@@ -152,7 +152,7 @@ test("the_pin_rule_is_kept", async ({ browser, browserName }) => {
 test("the_first_account_can_invite_at_once", async ({ browser, browserName }) => {
   test.skip(browserName !== "chromium", "the drill runs in Chromium");
   test.setTimeout(900_000);
-  // An invitation from the Users page, the join, an open vault of her own with nothing of the first account in it.
+  // An invitation from the Users page, the join, an open vault of their own with nothing of the first account in it.
   const { person, context, page } = await joinedPerson(browser, "upgraded");
   try {
     await expect(page.locator('[data-role="list-empty"]')).toBeVisible({ timeout: 30_000 });

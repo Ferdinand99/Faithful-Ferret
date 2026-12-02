@@ -89,7 +89,7 @@ pub fn user_key_fingerprint(public: &UserKeysPublic) -> [u8; 32] {
 
 /// The sharing code of a user's public keys: `"12345 67890 …"`, six groups
 /// of five digits. The caller shows it, and the person compares all 30
-/// digits with what the other person sees on her own screen.
+/// digits with what the other person sees on their own screen.
 ///
 /// Spec: Fase 1 § 4.5.
 pub fn sharing_code(public: &UserKeysPublic) -> String {

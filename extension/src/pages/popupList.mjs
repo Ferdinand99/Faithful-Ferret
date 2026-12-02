@@ -25,7 +25,7 @@
 // the form's foot); an Undo that waits then still goes on in the background, and the list shows the item when it is read
 // again.
 //
-// Sharing (L2 task EXT-b): an own item the background says can be shared (`shareable`) has "Share" next to "Edit", and the
+// Sharing: an own item the background says can be shared (`shareable`) has "Share" next to "Edit", and the
 // view says how many people it is shared with (`shared_out`, from the sharer's side, FE7: the person who shares keeps "Edit").
 // "Share" opens the share dialog (shareDialog.mjs) over the popup; an item someone else shares with the user has neither.
 // After a stop, "Change password now" opens the edit form of the item with a new generated password in it (FE8); the

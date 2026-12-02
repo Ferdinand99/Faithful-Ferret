@@ -418,7 +418,7 @@ pub enum ShareRefusal {
     /// 200 shares of the sharer to this recipient already: `413
     /// pair_quota_exceeded`.
     PairQuota,
-    /// `grant_sig` does not verify under the sharer's stored `pk_s` (or she
+    /// `grant_sig` does not verify under the sharer's stored `pk_s` (or the sharer
     /// has none): `422 grant_invalid`.
     GrantInvalid,
     /// `row_sig` does not verify for the item's current row: `422
@@ -518,7 +518,7 @@ fn live_row(
 }
 
 /// The sharer's stored keys as a signature is checked against them, or
-/// `None` when she has none.
+/// `None` when the sharer has none.
 fn signing_keys(conn: &Connection, account: &AccountId) -> Result<Option<PinnedKeys>, StoreError> {
     Ok(user_keys_of(conn, account)?.map(|row| PinnedKeys {
         account_id: *account,
@@ -607,7 +607,7 @@ fn store_signature(
     Ok(())
 }
 
-/// One share of an item: its id, its recipient and her vault, and whether a
+/// One share of an item: its id, its recipient and the recipient's vault, and whether a
 /// restore paused it.
 struct ItemShare {
     share_id: [u8; 16],
@@ -741,7 +741,7 @@ pub(crate) fn drop_signatures_of_purged(
 /// 2. the recipient is an active account with a vault, not the sharer
 ///    (`NotFound`), whose user keys are of exactly `key_generation`
 ///    ([`ShareRefusal::KeyChanged`]);
-/// 3. `grant_sig` under the sharer's stored `pk_s`, over the sharer, her
+/// 3. `grant_sig` under the sharer's stored `pk_s`, over the sharer, the sharer's
 ///    vault, the item, the recipient, the share id, the generation and the
 ///    seal ([`ShareRefusal::GrantInvalid`]);
 /// 4. `row_sig` for the item's current revision
@@ -912,9 +912,9 @@ type OutgoingColumns = (
     i64,
 );
 
-/// The sharer's list: every share she made (the paused ones marked), each
+/// The sharer's list: every share they made (the paused ones marked), each
 /// with the recipient's e-mail and current public keys, at most
-/// [`MAX_SHARES_OUT`]; and every **live** item of hers that has a signatures
+/// [`MAX_SHARES_OUT`]; and every **live** item of theirs that has a signatures
 /// row (it is or was shared), with its newest signed revision, its
 /// `ik_commit` and `rekey_due`, at most [`MAX_OUTGOING_ITEMS`]. Live items
 /// are at most the item quota of a vault, so the bound holds; a tombstoned
@@ -1010,7 +1010,7 @@ type InboxColumns = (
     (Vec<u8>, i64, i64, Vec<u8>, Vec<u8>, i64),
 );
 
-/// The recipient's feed: every **active** share to her (not paused) whose
+/// The recipient's feed: every **active** share to the recipient (not paused) whose
 /// item is live in the sharer's vault and has a signed revision, each with
 /// that newest signed revision and the sharer's current public keys, at most
 /// [`MAX_SHARES_IN`]. A share of a disabled sharer stays, at its last version.
@@ -1057,7 +1057,7 @@ pub fn inbox(conn: &Connection, recipient: &AccountId) -> Result<Vec<InboxShareJ
     for row in rows {
         let (who, keys, share): InboxColumns = row?;
         let (share_id, sharer_id, vault_id, email) = who;
-        // A share always has a sharer with keys (her grant was checked under
+        // A share always has a sharer with keys (the grant was checked under
         // them, and they go only with the account, which takes its shares
         // with it). A missing row is a database this server did not write:
         // fail closed, as the outgoing list does, rather than hide the share.
@@ -1171,11 +1171,11 @@ pub enum RowSigOutcome {
     Invalid,
 }
 
-/// Stores the sharer's signature of the current revision of her shared item
+/// Stores the sharer's signature of the current revision of their shared item
 /// (`PUT /api/sharing/row-sig`), in one `BEGIN IMMEDIATE` transaction: the
-/// item must be live in her vault and have a signatures row (it is or was
+/// item must be live in the sharer's vault and have a signatures row (it is or was
 /// shared), `req.rev` must be its current revision, and the signature must
-/// verify under her stored `pk_s` over that row. It then replaces the stored
+/// verify under the sharer's stored `pk_s` over that row. It then replaces the stored
 /// signature; `rekey_due` stays as it is.
 ///
 /// Spec: Fase 1 § 4.4 ("Signed in one step", "The newest signed revision
@@ -1305,7 +1305,7 @@ pub enum StopOutcome {
     /// A new grant does not verify: `422 grant_invalid`.
     GrantInvalid,
     /// A new grant is for another generation than its recipient's keys (or
-    /// she has none): `409 key_changed`.
+    /// the recipient has none): `409 key_changed`.
     KeyChanged,
     /// The new envelope does not fit the vault: `413 quota_exceeded`.
     QuotaExceeded,
@@ -1602,7 +1602,7 @@ fn rekey(
     tx.commit()?;
     // Every recipient whose share ended, got a new seal or came back: the
     // active ones (the resumed one among them), and a paused one that was
-    // stopped (her client dropped the share at the pause; the hint costs
+    // stopped (the recipient's client dropped the share at the pause; the hint costs
     // nothing).
     let mut wake: Vec<VaultId> = shares
         .iter()

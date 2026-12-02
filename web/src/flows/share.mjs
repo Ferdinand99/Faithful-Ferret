@@ -12,7 +12,7 @@
 // item under a new item key outside the outbox; so they are refused with `sync_pending` while the item has a
 // change waiting on this device ("Sync first"), or the old item key could come back with it. They are online
 // only, and a stop never waits for anyone: a remaining recipient whose key changed, or who is no longer
-// confirmed, cannot be sealed to again, so her share ends in the same request and the answer names it (`ended`).
+// confirmed, cannot be sealed to again, so that share ends in the same request and the answer names it (`ended`).
 //
 // Only the user's own shares are ever sealed to: each share is recorded in the contact book (sealed under a key of the
 // vault, which every device of the user reads) before it is made, and a stop takes it out of the book before the stop is
@@ -101,7 +101,7 @@ const readOutgoing = ({ api }) => api.get(OUTGOING_PATH, { shape: "outgoing_res"
  *   shareId: string, itemId: string, paused: boolean, createdAt: number,
  *   recipient: { accountId: string, email: string, keyGeneration: number, keys?: Record<string, any> },
  * }} OutgoingShare `recipient.keyGeneration` is the generation the share is sealed to; `recipient.keys` the public keys the
- *   server shows for her now (wire form), when it gave them
+ *   server shows for them now (wire form), when it gave them
  */
 
 /** The shares of an outgoing list, one entry per item and person. @param {any} out @returns {OutgoingShare[]} */
@@ -224,7 +224,7 @@ function guardOf(env) {
 
 /**
  * Shares the open own item `handle` (of `itemId`) with a confirmed contact. `recipient` is the account and the keys
- * the server shows for her (`lookupContact`). An item with a paused share, or one the server marks `rekey_due`, is
+ * the server shows for them (`lookupContact`). An item with a paused share, or one the server marks `rekey_due`, is
  * re-keyed first, so a new share never gets an item key a restore brought back; so is a row under another item key than
  * the item's last signature (a version from before a stop). The share is recorded in the contact book first (the book goes
  * up), then made. Online only.

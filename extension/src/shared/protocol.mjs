@@ -1046,7 +1046,7 @@ export const UI_TYPES = defineTypes({
     request: object({ share_ref: sharingRef }),
     reply: okReply,
   },
-  // What the Sharing page shows besides the codes (L2 task EXT-b): the contacts of the book with a reference each (for
+  // What the Sharing page shows besides the codes: the contacts of the book with a reference each (for
   // "Remove"), their codes and states; the items whose "Keep mine" or restore waits for the sharing keys (by name; an item
   // no longer in the vault has none); and the shares a re-key of the sharer's side ended (a rotation, an accepted restore),
   // named until the user dismisses them. It reads what this device holds, and sends nothing.
@@ -1072,7 +1072,7 @@ export const UI_TYPES = defineTypes({
       { optional: ["reason", "contacts", "held", "ended", "unlock", "book_older", "book_unreadable", "overfull"] },
     ),
   },
-  // "Remove" on a contact: the book without the person, uploaded (no share ends by it; her shares wait for a new
+  // "Remove" on a contact: the book without the person, uploaded (no share ends by it; their shares wait for a new
   // comparison). After a removal, keys of the person older than the ones the book held are compared like any others.
   sharing_remove: {
     request: object({ contact_id: sharingRef }),

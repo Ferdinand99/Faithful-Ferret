@@ -27,7 +27,7 @@ use crate::sharing::share::{
 use crate::sharing::user_keys::{PinnedKeys, UserKeys, UserKeysPublic};
 
 /// Checks `grant_sig` under the sharer's `pk_s`, as the server does before it
-/// stores a share (`422 grant_invalid`) and as the recipient does before she
+/// stores a share (`422 grant_invalid`) and as the recipient does before it
 /// opens one. Every field of the grant is bound, and `hash` binds the seal,
 /// so a seal swapped under a valid signature fails. Every failure is
 /// `decrypt`.
@@ -39,7 +39,7 @@ pub fn verify_grant(grant: &ShareGrant, sharer_sign_public: &[u8; 32]) -> Result
 }
 
 /// A share the recipient has opened: the item key of one item, and the
-/// sharer's keys as her contact book pinned them. It opens rows of that item
+/// sharer's keys as the recipient's contact book pinned them. It opens rows of that item
 /// only, and only after their signature verifies ([`decrypt_shared_item`]).
 ///
 /// It holds a secret (IK), so there is no `Clone` and `Debug` prints the
@@ -92,7 +92,7 @@ impl OpenedShare {
 /// 1. `sharer` must be the keys of the grant's sharer (`input_other_account`
 ///    otherwise: the caller took the keys of another account).
 /// 2. The sharer must be confirmed in `book` with exactly these keys and this
-///    generation, and the device's pin of her (`record`) must not refuse
+///    generation, and the device's pin of the sharer (`record`) must not refuse
 ///    them: `share_unverified` for an account not in the book,
 ///    `share_key_changed` for other keys or a higher generation,
 ///    `contact_key_older` for a lower one (or other keys at the pinned
@@ -154,7 +154,7 @@ pub struct SharedRow<'a> {
 
 /// Checks the signature of a shared row under the sharer's `pk_s` and
 /// generation, as the server does before it stores one (`422
-/// row_sig_invalid`) and as the recipient does before she opens one. A row
+/// row_sig_invalid`) and as the recipient does before it opens one. A row
 /// without a signature is `shared_row_unsigned`; any failure of the
 /// signature (another sharer, vault, item, revision, generation, blob, tag
 /// or `ik_commit`) is `shared_row_invalid`.
@@ -184,10 +184,10 @@ pub fn verify_shared_row(
 }
 
 /// The recipient's floor for the item of one opened share: the highest
-/// revision she has opened for that sharer and item, in the restore epoch
-/// her client has accepted (Fase 1 § 4.5, § 8.9 "The floor").
+/// revision the recipient has opened for that sharer and item, in the
+/// restore epoch the recipient's client has accepted (Fase 1 § 4.5, § 8.9 "The floor").
 ///
-/// It is made only from her contact book and that epoch
+/// It is made only from the recipient's contact book and that epoch
 /// ([`SharedFloor::of`]), so the epoch rule of the book applies and the
 /// check cannot be left out by passing nothing; a floor the device holds
 /// outside the book (the store `shared`, until the book has it) is added
@@ -233,7 +233,7 @@ impl SharedFloor {
 ///    (`shared_row_unsigned`, `shared_row_invalid`);
 /// 2. `ik_commit` must be the commitment of the grant's IK, so a row under
 ///    another item key is refused (`shared_row_invalid`);
-/// 3. `floor` (her floor for this sharer and item, see [`SharedFloor`]): a
+/// 3. `floor` (the recipient's floor for this sharer and item, see [`SharedFloor`]): a
 ///    lower `rev` is `shared_rev_lower`; a floor made for another share's
 ///    sharer or item is `input_other_account`;
 /// 4. the body under IK, with the sharer's `vault_id`, the `item_id` and

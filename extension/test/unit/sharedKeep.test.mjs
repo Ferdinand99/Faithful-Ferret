@@ -132,7 +132,7 @@ test("a_held_keep_mine_is_made_once_the_sharing_keys_open", async () => {
 test("the_extension_makes_its_user_keys_with_its_device_token", async () => {
   // The default opening of the keys is the web vault's `ensureUserKeys`: an account without keys (404) gets them from the
   // extension, uploaded with the device's token and the `sk_a` proof over the exact bytes (`user-keys.put`, a challenge of the
-  // device), and opened. The real server's side of it is the e2e spec 73; the server accepts a device's challenge since L2-5.
+  // device), and opened. The real server's side of it is the e2e spec 73; the server accepts a device's challenge since sharing.
   const feeds = fakeFeeds();
   const bytes = (/** @type {number} */ n, /** @type {number} */ fill) => new Uint8Array(n).fill(fill);
   /** What the server holds: nothing until the PUT. @type {any} */

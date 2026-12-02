@@ -1,4 +1,4 @@
-// Items another account shares with the user, in the extension (spec Fase 1 § 8.9, L2 task 10): they fill, copy and give
+// Items another account shares with the user, in the extension (spec Fase 1 § 8.9): they fill, copy and give
 // one-time codes like the user's own; the popup marks them "Shared by <e-mail>"; they are read only (no Edit, no Delete, and
 // every write of the background refuses them with `shared_read_only`, also when a page asks); a save offer never updates
 // one; and the feed runs beside the engine: it stops at a lock and, at the next unlock, opens the kept shares only after

@@ -21,7 +21,7 @@
 // live region: a screen reader hears a new code when there is one, and the countdown is plain text that is read on request, so
 // nothing is announced every second. "Copy" asks for a fresh code and hands it to the clipboard helper (cleared after 30 seconds).
 //
-// Sharing (spec Fase 1 § 8.9): an item another account shares with the user says "Shared by <e-mail>" (the e-mail from her
+// Sharing (spec Fase 1 § 8.9): an item another account shares with the user says "Shared by <e-mail>" (the e-mail from the user's
 // contact book) and offers only what reads it: no Edit, Delete, Move or Favourite, no folders and no earlier passwords. An
 // own item has "Share" (sharingCode.mjs, shareDialog.mjs) and, once it is shared, a card of the people it is shared with,
 // each with "Stop sharing".

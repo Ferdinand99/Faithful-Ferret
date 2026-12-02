@@ -525,8 +525,8 @@ export function createShareFlow({
       /** @type {Map<string, any>} */
       const grants = new Map();
       for (const g of inbox?.shares ?? []) if (bySharer.has(g.sharer_id) && !grants.has(g.sharer_id)) grants.set(g.sharer_id, g);
-      // A person the user confirmed in this unlock with exactly the keys her shares are signed with (and nothing says her key
-      // changed since) waits for nothing: the feed's next round opens her shares.
+      // A person the user confirmed in this unlock with exactly the keys their shares are signed with (and nothing says their key
+      // changed since) waits for nothing: the feed's next round opens their shares.
       /** @type {any[]} */
       const senders = [];
       for (const [sharerId, at] of bySharer) {
@@ -813,7 +813,7 @@ export function createShareFlow({
       const stop = new Set(picked.map((p) => p.shareId));
       /** @type {Map<string, string>} */
       const emails = new Map(ofItem.map((s) => [s.shareId, s.recipient.email]));
-      // The others that stay: one that cannot be sealed to again (her key changed, or she is not confirmed) ends too. Judged from
+      // The others that stay: one that cannot be sealed to again (their key changed, or they are not confirmed) ends too. Judged from
       // the book without making a candidate of the core: not in the book, refused by the pin, a key this unlock found changed, or
       // another generation than the book's. The stop's own answer (`ended`) is the core's word and names everyone it ended.
       const book = await bookOf(env);

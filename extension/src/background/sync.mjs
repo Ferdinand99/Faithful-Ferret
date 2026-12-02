@@ -1169,7 +1169,7 @@ export function createSyncHost({
       }
     }
     if (run.ended) throw new SyncHostError("vault_locked");
-    // A sharer whose shares wait because her key changed (the feed found it): `changed` until she is confirmed again.
+    // A sharer whose shares wait because their key changed (the feed found it): `changed` until they are confirmed again.
     const waiting = run.feed?.health()?.waiting;
     const changed = new Set(Array.isArray(waiting) ? waiting.filter((w) => w?.state === "key_changed").map((w) => String(w.sharerId)) : []);
     const contacts = book

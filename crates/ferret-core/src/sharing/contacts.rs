@@ -542,7 +542,7 @@ impl ContactBook {
     /// [`ContactBook::state_of`] says of such keys), so a comparison made
     /// before the book moved on can never take it back. After a legitimate
     /// restore the user removes the contact first (which also drops this
-    /// device's pin of her, `SharingRecord::forget_contact`), and a new
+    /// device's pin of them, `SharingRecord::forget_contact`), and a new
     /// comparison confirms the keys the account has now. A 101st contact, or a book that would
     /// not fit any more, is `contacts_full`, and the book is left as it was.
     ///

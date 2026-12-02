@@ -1,4 +1,4 @@
-// Passkeys in items another account shares with the user (spec Fase 1 § 8.9; L2 task 10): such a passkey signs in like an
+// Passkeys in items another account shares with the user (spec Fase 1 § 8.9): such a passkey signs in like an
 // own one (a sign-in writes nothing), the window and the popup's list for a conditional request mark it "Shared by
 // <e-mail>" (the core says which handle is shared: `item_view(handle).shared`), a new passkey whose page excludes it is
 // refused as for an own one, and a shared item never takes a passkey of the user's (`shared_read_only`).

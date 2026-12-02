@@ -1,4 +1,4 @@
-// The popup's "Share" and its dialog (spec Fase 1 § 8.9 "Making a share", "Stopping a share"; L2 task EXT-b, FE3, FE7, FE8): the
+// The popup's "Share" and its dialog (spec Fase 1 § 8.9 "Making a share", "Stopping a share"): the
 // popup list of the built package over a stand-in DOM, talking to the background's real flow of sharing (shareWorld.mjs)
 // through a port that checks every request and reply against the protocol. An own item offers "Share" and says how many people
 // it is shared with, and the person who shares keeps "Edit"; an item someone else shares offers neither. The dialog lists the

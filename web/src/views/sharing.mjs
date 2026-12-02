@@ -1,8 +1,8 @@
 // `#/sharing`: the Sharing page (spec Fase 1 § 8.9 "The Sharing page, in both clients"; § 4.5 for the codes, the
 // states and the rotation).
 //
-//   - "Your sharing code": the user's own code, six groups, for the people who add her;
-//   - "Contacts": the people she confirmed, each with the code of the keys she confirmed and its state: confirmed, key
+//   - "Your sharing code": the user's own code, six groups, for the people who add them;
+//   - "Contacts": the people the user confirmed, each with the code of the keys they confirmed and its state: confirmed, key
 //     changed (the server shows other or newer keys for the person: compare all 30 digits again), or key refused (this
 //     device refuses the keys the book holds, or the server shows older ones); "Compare codes again" and "Remove"
 //     (removing ends no share);
@@ -487,7 +487,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     if (!comparing) renderContacts();
     renderOutgoing();
     seenOutgoing();
-    // How each contact stands against the keys the server shows now: a contact who replaced her keys is "Key changed". Once
+    // How each contact stands against the keys the server shows now: a contact who replaced their keys is "Key changed". Once
     // per visit, and never while a comparison is open (its candidate must stay valid): a later reload or "Compare codes again"
     // does not ask again; a visit whose first reload met a comparison asks at the next one.
     if (typeof data.contactStates === "function" && contacts.length > 0 && !statesAsked && !comparing) {

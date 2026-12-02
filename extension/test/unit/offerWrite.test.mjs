@@ -597,7 +597,7 @@ test("sync_passes_the_engine_only_to_the_writers", async () => {
     "run.engine.remove(id);",
     "run.engine.restoreFromTrash(id);",
     "createItemWriterLike({ engine, language });",
-    // The sharing flows get a guard over the engine and the API client, never the engine (L2 task EXT).
+    // The sharing flows get a guard over the engine and the API client, never the engine.
     "createShareFlow({ engine, api });",
     "const env = { guard: run.engine, api };",
   ]) {

@@ -200,7 +200,7 @@ impl ApiError {
 /// holder of a valid invitation gets.
 ///
 /// The seven codes of sharing (Spec: Fase 1 § 8.9): `no_sharing_keys` (the
-/// recipient has made no user keys yet), `key_changed` (her keys are not the
+/// recipient has made no user keys yet), `key_changed` (their keys are not the
 /// generation the share was sealed to), `shares_changed` (a stop or a re-key
 /// does not name exactly the item's active shares) and `row_unsigned` (the
 /// item's current row waits for the sharer's signature: keep what you have)

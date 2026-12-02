@@ -134,7 +134,7 @@ export async function documentsHolding(session, value) {
  * the profile.
  * @param {"release" | "esr"} channel
  * `webVault: false` (with `account`): the web vault is never opened in the profile, so the extension is the account's only
- * client (it then makes the account's user keys itself; L2 task EXT-a), and no device is revoked first.
+ * client (it then makes the account's user keys itself), and no device is revoked first.
  * @param {{ grant?: string[], entries?: Partial<typeof ENTRIES>, account?: { email: string, password: string, secretKey: string, qrText?: string }, prefs?: Record<string, string | number | boolean>, webVault?: boolean }} [options]
  */
 export async function world(channel, { grant = [], entries = ENTRIES, account: chosen, prefs = {}, webVault = true } = {}) {

@@ -34,8 +34,8 @@
 //!   when it was last noted (written only when it is not 0). No restore
 //!   resets it, and only a new comparison of all 30 digits replaces it, also
 //!   downward. A removal of the contact lets it go: on the device that
-//!   removes her ([`SharingRecord::forget_contact`]), and on every other
-//!   device that opens a newer book without her
+//!   removes them ([`SharingRecord::forget_contact`]), and on every other
+//!   device that opens a newer book without them
 //!   ([`SharingRecord::open_book`]).
 //! * `here`: the contacts confirmed on this device (the extension lists the
 //!   others as "confirmed elsewhere: compare again here").
@@ -263,10 +263,10 @@ impl SharingRecord {
     }
 
     /// Forgets a contact the user removed from the book (once the server has
-    /// the book without her): this device's pin of her keys and its record of
+    /// the book without them): this device's pin of their keys and its record of
     /// having confirmed them here go. Only then can a new comparison of all
     /// 30 digits take keys of a lower generation (an account that a
-    /// legitimate restore took back): every other pin, and the floors of her
+    /// legitimate restore took back): every other pin, and the floors of their
     /// shares, stay.
     pub fn forget_contact(&mut self, account: &AccountId) {
         self.contact_pins.retain(|p| p.keys.account_id != *account);
@@ -322,18 +322,18 @@ impl SharingRecord {
     /// **A removal reaches every device.** When the book is newer than the
     /// floor (a higher `rev` in the floor's restore epoch), a contact this
     /// device pinned that is not in it was removed by the user on another
-    /// device: her pin and "confirmed here" go, as
-    /// [`SharingRecord::forget_contact`] does on the device that removed her,
+    /// device: their pin and "confirmed here" go, as
+    /// [`SharingRecord::forget_contact`] does on the device that removed them,
     /// so a new comparison of all 30 digits may take keys of a lower
     /// generation. Only the user's devices can seal a book (under VK), and
     /// the floor refuses an older one inside its restore epoch. That holds
     /// only for a pin noted in the floor's restore epoch: one carried over an
     /// accepted restore stays until a book of the new epoch has shown the
     /// contact at keys it accepts, so a restore (or one the server fakes)
-    /// cannot walk the device through older books without her into one with
-    /// her older keys. The book at the floor's own `rev`, an older one, and
+    /// cannot walk the device through older books without them into one with
+    /// their older keys. The book at the floor's own `rev`, an older one, and
     /// the first one after a newer restore epoch forget nothing. A contact in
-    /// the book keeps her pin; the floors of her shares stay (they are the
+    /// the book keeps their pin; the floors of their shares stay (they are the
     /// book's).
     ///
     /// On an error the record is left as it was. Spec: Fase 1 § 4.5.

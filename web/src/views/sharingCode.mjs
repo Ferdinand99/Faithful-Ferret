@@ -53,7 +53,7 @@ let steps = 0;
 
 /**
  * The comparison step. `theirs` is the code this vault computed for `email` from the keys the server gave; `own`
- * is the user's own code (the other person compares it on her side). Calls `onMatch` or `onNoMatch` once, on the
+ * is the user's own code (the other person compares it on their side). Calls `onMatch` or `onNoMatch` once, on the
  * user's click; the caller stores the contact on a match and nothing otherwise.
  * @param {{
  *   t: Translate, email: string, theirs: string, own: string | null, changed?: boolean,

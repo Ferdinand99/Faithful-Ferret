@@ -1,9 +1,9 @@
-// Items another account shares with the user, in the extension, against the end-to-end stack (L2 task 10; spec Fase 1 § 8.9):
+// Items another account shares with the user, in the extension, against the end-to-end stack (spec Fase 1 § 8.9):
 // the first account of the stack (A) shares an item from the web vault (Chromium, through the stack's browser server) with
-// the second (B), who uses the extension in a Firefox profile of her own.
+// the second (B), who uses the extension in a Firefox profile of their own.
 //
 // - the_recipient_fills_password_and_totp_from_a_shared_item: A makes a login with a one-time code for the test site and
-//   shares it; B confirms A in her web vault; the extension offers the item on the site's sign-in page marked "Shared by
+//   shares it; B confirms A in their web vault; the extension offers the item on the site's sign-in page marked "Shared by
 //   <A>", fills the user name and the password, and fills the one-time code (the RFC 6238 code of A's secret) on the code page.
 // - offline_with_pin_the_shared_item_still_fills: with a PIN set, locked and with the server out of reach (the test site still
 //   loads), the PIN opens the vault, the user keys open from the device's kept copy, and the kept share fills.
@@ -41,7 +41,7 @@ const goTo = (page, path) => page.evaluate((/** @type {string} */ hash) => {
   window.location.hash = hash;
 }, `#${path}`);
 
-/** A's item page in her web vault. @param {any} page @param {string} id */
+/** A's item page in A's web vault. @param {any} page @param {string} id */
 async function openItem(page, id) {
   await goTo(page, `/items/${id}`);
   await page.locator('[data-role="item"] h1').waitFor({ timeout: 30_000 });
@@ -67,7 +67,7 @@ async function shareWith(page, id, email) {
   await page.locator('[data-role="recipient"]', { hasText: email }).waitFor({ timeout: 30_000 });
 }
 
-/** B confirms A on her Sharing page, when a share from A waits there for it. @param {any} page @param {string} email */
+/** B confirms A on B's Sharing page, when a share from A waits there for it. @param {any} page @param {string} email */
 async function confirmSender(page, email) {
   await goTo(page, "/sharing");
   await page.locator('[data-role="own-code"][data-code]').waitFor({ timeout: 60_000 });
@@ -457,7 +457,7 @@ test("a_stopped_share_disappears_from_the_popup_and_storage", async () => {
       await w.ui.close();
       const before = await keptShares(w);
       assert.ok(before.length >= 1, `${channel}: kept before the stop`);
-      // A stops the share in her web vault.
+      // A stops the share in A's web vault.
       const aContext = await browser.newContext();
       const aVault = await vaultOf(aContext, first);
       await openItem(aVault, item.id);
@@ -534,7 +534,7 @@ test("both_people_sign_in_with_the_same_passkey", async () => {
     let itemId = "";
     let prfA = null;
 
-    // A: a passkey made with Ferret in her profile (its own virtual authenticator), and a sign-in with it.
+    // A: a passkey made with Ferret in A's profile (its own virtual authenticator), and a sign-in with it.
     const a = await launchMatrixBrowser({ channel });
     try {
       await a.waitFor(() => a.addonInfo(TEST_ADDON_ID), 30_000, "the add-on");
@@ -555,7 +555,7 @@ test("both_people_sign_in_with_the_same_passkey", async () => {
       await a.quit();
     }
 
-    // A shares the item from her web vault; B confirms A where a share waits for it.
+    // A shares the item from A's web vault; B confirms A where a share waits for it.
     const browser = await chromiumBrowser();
     try {
       const aContext = await browser.newContext();
@@ -566,8 +566,8 @@ test("both_people_sign_in_with_the_same_passkey", async () => {
         if ((await aVault.locator('[data-role="item"] h1').count()) > 0) break;
         await sleep(1_000);
       }
-      // B opens her web vault once before A shares: the join made her account but not always her sharing keys, and until she
-      // has them A's share dialog says she has none yet (when this test runs alone on a fresh stack, nothing else opened it).
+      // B opens their web vault once before A shares: the join made B's account but not always B's sharing keys, and until B
+      // has them A's share dialog says B has none yet (when this test runs alone on a fresh stack, nothing else opened it).
       const bFirst = await browser.newContext();
       const bOnce = await vaultOf(bFirst, second);
       await goTo(bOnce, "/sharing");
@@ -582,7 +582,7 @@ test("both_people_sign_in_with_the_same_passkey", async () => {
       await browser.close().catch(() => {});
     }
 
-    // B: her own profile and virtual authenticator, the extension signed in as B, and the same relying party.
+    // B: their own profile and virtual authenticator, the extension signed in as B, and the same relying party.
     const b = await launchMatrixBrowser({ channel });
     try {
       await b.waitFor(() => b.addonInfo(TEST_ADDON_ID), 30_000, "the add-on");

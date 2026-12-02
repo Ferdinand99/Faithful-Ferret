@@ -494,7 +494,7 @@ pub(crate) fn open_item_checked(
 }
 
 /// Opens the body of an item envelope with an item key alone, as the
-/// recipient of a share does: she holds IK but neither VK nor `K_head`, so
+/// recipient of a share does: it holds IK but neither VK nor `K_head`, so
 /// the `ik_wrap` and the tag are not checked here (the sharer's row
 /// signature covers both). The envelope must be an item (`kind` 1: the
 /// manifest is the same `Decrypt` as any other change), and the body's AAD

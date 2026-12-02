@@ -1,4 +1,4 @@
-// The Sharing page of the settings (spec Fase 1 § 2.4 and § 4.5; L2 task 10, read only): the own sharing code and the
+// The Sharing page of the settings (spec Fase 1 § 2.4 and § 4.5; read only): the own sharing code and the
 // contacts' codes come from the core of this extension (the keys the server shows, opened by the extension's own core with
 // the device's token; this extension makes no keys), as six groups of five digits, with how each contact stands on this
 // device. The answer holds codes, e-mails and states and passes the protocol's checks; the page says to unlock when the

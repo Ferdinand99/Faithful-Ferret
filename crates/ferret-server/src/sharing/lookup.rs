@@ -16,7 +16,7 @@
 //! 4. the lookup: `200 {account_id, email, keys}` with the public part of the
 //!    keys; the same `404 not_found` for an unknown address, a disabled
 //!    account and the caller's own; `409 no_sharing_keys` for an account that
-//!    has never published user keys ("She must open Ferret once").
+//!    has never published user keys ("They need to open their vault once").
 //!
 //! It tells a signed-in account, or a device's token, whether an e-mail has an
 //! account on the server: a deliberate leak inside the server, bounded by the

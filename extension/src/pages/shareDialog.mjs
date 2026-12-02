@@ -1,5 +1,5 @@
 // The pieces of sharing on the extension's pages (spec Fase 1 § 8.9 "The browser extension", "The comparison step", "Making a
-// share", "Stopping a share"; L2 task EXT-b): a sharing code on the screen, the comparison of two codes, a modal dialog, the stop
+// share", "Stopping a share"): a sharing code on the screen, the comparison of two codes, a modal dialog, the stop
 // of a share and the popup's share dialog.
 //
 // - A code is six groups of five digits. The visible groups are hidden from a screen reader, which hears "<whose code>: 1 2 3 4

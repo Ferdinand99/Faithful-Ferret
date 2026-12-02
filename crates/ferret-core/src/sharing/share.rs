@@ -152,7 +152,7 @@ pub(crate) fn grant_message(
 
 /// The commitment to an item key, `HKDF-SHA256(salt = none, ikm = IK,
 /// info = "ferret/v1/ik-commit", L = 32)`. It reveals nothing of IK; it lets
-/// a recipient check that a row is under the IK of her grant, and lets the
+/// a recipient check that a row is under the IK of their grant, and lets the
 /// sharer's client tell an IK it did not seal.
 ///
 /// Spec: Fase 1 § 4.4 ("The sharer signs every shared row").
@@ -216,7 +216,7 @@ impl ItemRow<'_> {
 }
 
 /// The sharer's own user keys with their public part: the generation that
-/// her row signatures carry is taken from the same object as the keys, so
+/// the sharer's row signatures carry is taken from the same object as the keys, so
 /// the two cannot disagree.
 #[derive(Clone, Copy, Debug)]
 pub struct SharerKeys<'a> {
@@ -306,7 +306,7 @@ fn seal_grant<R: SecureRng>(
 /// grant signature.
 ///
 /// * The recipient must be confirmed in `book` with exactly these keys and
-///   this generation, and the device's pin of her (`record`) must not
+///   this generation, and the device's pin of the recipient (`record`) must not
 ///   refuse them: an account not in the book is `contact_unverified`, other
 ///   keys or a higher generation `contact_key_changed`, a lower generation
 ///   (or other keys at the pinned one) `contact_key_older`, keys whose
@@ -314,7 +314,7 @@ fn seal_grant<R: SecureRng>(
 /// * The row is opened completely, as for any read: its tag under `K_head`,
 ///   its item key under VK and its body under IK must verify (`decrypt`
 ///   otherwise), so the key that is sealed is the key of the row the sharer
-///   checked, never of another envelope the server hands her.
+///   checked, never of another envelope the server hands over.
 /// * One draw: the HPKE ephemeral key.
 ///
 /// The caller signs the same row as well ([`sign_shared_row`]) and posts
@@ -339,7 +339,7 @@ pub fn seal_share<R: SecureRng>(
 
 /// Signs a row of a shared item after checking it: the tag under `K_head`,
 /// the item key under VK and the body under IK must all verify (`decrypt`
-/// otherwise), so the sharer never signs a row she did not write. The
+/// otherwise), so the sharer never signs a row they did not write. The
 /// generation in the signature is the one of `sharer` (see
 /// [`SharerKeys`]). Nothing is drawn.
 ///
@@ -443,8 +443,8 @@ pub struct ShareRekey {
     pub row: SignedRow,
     /// The new grants, in the order of the remaining shares.
     pub reseal: Vec<ShareGrant>,
-    /// Remaining shares whose recipient could not be resealed (her key has
-    /// changed, she is no longer in the book, or the server shows keys the
+    /// Remaining shares whose recipient could not be resealed (their key has
+    /// changed, they are no longer in the book, or the server shows keys the
     /// pins refuse): the client moves them into `stop` and names them in the
     /// dialog.
     pub ended: Vec<ShareId>,

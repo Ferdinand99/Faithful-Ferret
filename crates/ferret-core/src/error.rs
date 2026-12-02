@@ -33,7 +33,7 @@ pub enum InputError {
     /// method of the vault (Fase 1 § 4.3: at least one of each must stay).
     LastMethod,
     /// Two values that must name the same account name different ones (for
-    /// example the device's pin of a contact and the keys shown for her).
+    /// example the device's pin of a contact and the keys shown for them).
     OtherAccount,
 }
 
@@ -283,7 +283,8 @@ pub enum Error {
     /// The server shows a contact's keys at a lower `key_generation` than
     /// this device pinned (in the contact book or the sharing record), or
     /// other keys at the pinned generation: an attack, never a change. Only a
-    /// new comparison of all 30 digits confirms her again (Fase 1 § 4.5).
+    /// removal and a new comparison of all 30 digits confirm them again
+    /// (Fase 1 § 4.5).
     ContactKeyOlder,
     /// The server shows the user's own keys at a lower `key_generation` than
     /// this device pinned, other keys at the pinned generation, or none at
@@ -304,7 +305,7 @@ pub enum Error {
     /// § 8.9).
     ShareUnverified,
     /// A share comes from a contact whose keys have changed since they were
-    /// confirmed: sharing stops both ways until she is confirmed again
+    /// confirmed: sharing stops both ways until they are confirmed again
     /// (Fase 1 § 4.5).
     ShareKeyChanged,
     /// A row of a shared item carries no signature of the sharer (Fase 1

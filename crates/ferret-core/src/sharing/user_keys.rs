@@ -364,7 +364,7 @@ pub fn verify_user_keys_public(public: &UserKeysPublic) -> Result<(), Error> {
 ///   epoch and the stored generation; both public keys made from the seeds
 ///   must equal the stored ones; and the self-signature must verify.
 ///   Anything else is `decrypt`, so a server cannot change a user's own keys
-///   or her own sharing code unnoticed.
+///   or their own sharing code unnoticed.
 ///
 /// Spec: Fase 1 § 4.5 ("Opening them").
 pub fn open_user_keys(

@@ -414,7 +414,7 @@ test("sharing_replies_carry_no_key_material_and_no_stored_secret", async () => {
   assert.ok(replies.length >= 10 && replies.every((r) => r.ok === true), JSON.stringify(replies.map((r) => r.reason)));
 });
 
-// ------------------------------------------------------------------------------------------------ fix round 1: references
+// ------------------------------------------------------------------------------------------------ references
 
 const LEA = "a4".repeat(16);
 
@@ -578,7 +578,7 @@ test("writes_wait_while_the_keys_come_from_the_device_s_copy", async () => {
   assert.equal((await w.call("share_outgoing", {})).ok, true);
 });
 
-// ------------------------------------------------------------------------------------------------ L2 task EXT-b: the Sharing page's own reads
+// ------------------------------------------------------------------------------------------------ the Sharing page's own reads
 
 test("the_overview_lists_contacts_with_references_held_choices_and_ended_shares", async () => {
   const w = await shareWorld();
@@ -758,7 +758,7 @@ test("the_page_s_reads_and_removal_carry_no_key_material", async () => {
   assert.ok(JSON.stringify([...replies, { x: ITEM }]).includes(ITEM), "positive control");
 });
 
-// ------------------------------------------------------------------------------------------------ L2 task EXT-b, fix round 1
+// ------------------------------------------------------------------------------------------------ key warnings on the item, and the pages' notes
 
 test("the_item_marks_warn_of_a_changed_or_refused_key_both_ways", async () => {
   const w = await shareWorld();

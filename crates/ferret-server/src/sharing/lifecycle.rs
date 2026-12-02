@@ -5,7 +5,7 @@
 //!
 //! * **Disable** changes nothing here: the shares of a disabled account stand
 //!   both ways. Its recipients keep its items at their last version, and a
-//!   disabled recipient finds hers again when she is enabled.
+//!   disabled recipient finds them again when enabled.
 //! * **Deletion** ([`end_for_deleted`], in the transaction of the deletion,
 //!   before the account's rows go): every item the account received is marked
 //!   `rekey_due` for its sharer, and each other account that shared with it or

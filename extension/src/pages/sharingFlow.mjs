@@ -1,4 +1,4 @@
-// The steps of sharing on the extension's pages, with no DOM (spec Fase 1 § 8.9 "The browser extension"; L2 task EXT-b): the
+// The steps of sharing on the extension's pages, with no DOM (spec Fase 1 § 8.9 "The browser extension"): the
 // requests of the Sharing page and of the popup's share dialog, and the text of each answer. The pages show only what the
 // background answers: finished codes, e-mails, states, item names and references. They never compute a code, never hold a
 // key, an account id, a share id or an item id, and never send anything but an e-mail the user typed, a verdict and the

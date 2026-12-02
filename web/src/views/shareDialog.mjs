@@ -4,7 +4,7 @@
 // Sharing starts on the view of one of the user's own items, online only. The dialog asks for the e-mail of the
 // person, looks the account up (the e-mail goes in the body of the request, never in an address), and, when the
 // person is not confirmed with exactly the keys the server shows, asks for the comparison of all 30 digits first
-// (sharingCode.mjs). Only then does it say what the person gets, and "Share" seals the item key to her.
+// (sharingCode.mjs). Only then does it say what the person gets, and "Share" seals the item key to them.
 //
 // "Stop sharing" asks first, then ends the share in one request (the item gets a new item key, and every other
 // recipient is sealed again; one whose key changed ends too and is named). The answer says that the person has seen

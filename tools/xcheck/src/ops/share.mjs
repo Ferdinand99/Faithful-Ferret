@@ -207,7 +207,7 @@ function openShare(input) {
 ops['sharing.share.open'] = ({ input }) => ({ expect: { ik_commit: hex(ikCommit(openShare(input).ik)) } });
 
 // The sharer's own public part must be the vault account's, at a valid generation, and be the one
-// her seeds make; the generation of her row signatures is taken from it.
+// the sharer's seeds make; the generation of the row signatures is taken from it.
 function ownGeneration(v, input) {
   const own = publicOf(input.own);
   if (!equal(own.accountId, v.accountId)) fail('input_other_account');
