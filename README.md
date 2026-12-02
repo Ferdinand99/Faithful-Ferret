@@ -12,7 +12,7 @@
   <a href="https://hedgerow.tools/Faithful-Ferret/"><img src="https://img.shields.io/badge/website-hedgerow.tools%2FFaithful--Ferret-black.svg" alt="Website"></a>
 </p>
 
-> **Status: in development, pre-1.0 (v0.12.0).** The cryptographic core, the OPAQUE server library, the server and the
+> **Status: in development, pre-1.0 (v0.14.0).** The cryptographic core, the OPAQUE server library, the server and the
 > web vault work end to end in testing. Safe sync between devices and browser tabs came in v0.3.0, and v0.5.0 added
 > recovery with a printed emergency sheet, an encrypted export, import from other password managers, and automatic
 > backups with an encrypted copy off the machine. v0.6.0 added devices: clients other than the web vault sign in with
@@ -28,8 +28,11 @@
 > and one-time codes (TOTP) are stored in an item and shown by the web vault and the extension. v0.12.0 makes Ferret a
 > passkey provider in the Firefox extension 0.12.0: a website that asks for a passkey gets a small Ferret window to make
 > one or sign in with one, passkeys show in the web vault, passkeys can be imported from Bitwarden and AliasVault, and
-> the extension's settings are grouped with clear switches. The extension is
-> not on the Firefox add-ons store. A health check is next. Ferret is a single-author project and is **not for real
+> the extension's settings are grouped with clear switches. v0.13.0 lets one server hold
+> several accounts: an administrator invites a person with a link, and has a Users page for the accounts, while each
+> account sees what was done to it on an Activity page. v0.14.0 lets the Firefox extension's popup edit items, make new
+> ones and move them to the trash with an Undo. The extension is not on the Firefox add-ons store. A health check is
+> next. Sharing items between accounts is not released. Ferret is a single-author project and is **not for real
 > passwords yet**. There is no external audit, and none is planned.
 
 Faithful Ferret ("Ferret") is a password manager you host yourself, planned as part of
@@ -39,7 +42,7 @@ its admin panel and its API only ever see ciphertext.
 
 ## What works today
 
-These are in v0.12.0 and are tested on a test instance. All of it is pre-1.0, and none of it has had an external review.
+These are in v0.14.0 and are tested on a test instance. All of it is pre-1.0, and none of it has had an external review.
 
 - **Web vault and sync.** Set up an account, sign in, unlock, and view and edit items in the browser. Changes sync
   between devices and browser tabs. If two devices change the same item, both versions are kept side by side and
@@ -50,7 +53,8 @@ These are in v0.12.0 and are tested on a test instance. All of it is pre-1.0, an
   a new recovery key, and the old one stops working on that server. A new recovery key can also be made at any time.
 - **Master password change.** One write path changes the master password and ends every other session.
 - **One-time sign-in code.** An administrator can issue a code that is good once, for 24 hours. It resets a sign-in
-  only. It never opens a vault, and recovery still needs the recovery key and the sheet.
+  only. It never opens a vault, and recovery still needs the recovery key and the sheet. Every code is written to the
+  account's Activity page (see below).
 - **Encrypted export.** Signing in again is required, and the file is encrypted with a separate export password, so
   it does not open with the master password. For moving to another service, the web vault can also export plain
   CSV or JSON. That file is not encrypted, and it needs the master password again and two separate confirmations.
@@ -125,9 +129,9 @@ These are in v0.12.0 and are tested on a test instance. All of it is pre-1.0, an
 - **Firefox extension.** See [below](#firefox-extension).
 - **Generator, field comparison and password history, in the core.** v0.8.0 added these to the shared Rust core and
   its WebAssembly package. They are tested with unit tests and the shared test vectors. The web vault shows the
-  password history (see above) since v0.9.0. The Firefox extension uses all three (see [below](#firefox-extension)):
+  password history (see above) since v0.9.0 and has a generator page since v0.11.0. The Firefox extension uses all three (see [below](#firefox-extension)):
   its generator tab makes passwords with the generator, and its offers to save or update a password use the field
-  comparison and the history. **The web vault has no generator screen yet**, so you cannot generate a password there.
+  comparison and the history.
   - *Generator.* A password of 4 to 128 characters from the lower-case letters, upper-case letters, digits and the
     symbols `!#$%&*+-.:=?@^_~` that you choose, with 0 to 8 characters required from each chosen class and an option
     to leave out the look-alike characters `Il1|O0o`. Or a passphrase of 3 to 20 words from the
@@ -142,6 +146,30 @@ These are in v0.12.0 and are tested on a test instance. All of it is pre-1.0, an
     being the password, inside its encrypted body. They are kept only when an edit asks for it, which the web vault's
     edit form does when a new password is typed. The interface gets the dates only, and a value is returned only when
     the user asks for that one.
+- **Several accounts on one server (v0.13.0).** The first account, made with the setup token, is the administrator, and
+  registration is closed after it. Every other account is made from an **invitation link** that an administrator makes
+  on the Users page of the admin pages (`/settings/accounts`). The link is shown once, works once and runs out after 7
+  days, and the administrator has to confirm with the master password before it is made. The invited person opens the link,
+  sees who invited them, chooses a master password, gets a secret key and the emergency sheet, and has an account and
+  a vault of their own. An invited account is a normal user, never an administrator. The server sends no e-mail: the
+  administrator gives the link to the person.
+- **Users page for administrators.** It lists each account with its e-mail, when it was made and last signed in, its
+  devices, its number of items and the space they take. It never shows what is in a vault. An administrator can revoke
+  or resend an invitation, make a sign-in code for an account, disable an account (this ends its sessions, devices and
+  codes at once), enable it again, sign it out everywhere, and delete it. Deleting takes two steps: disable first, and
+  delete only after a good backup was made after the disable. A deleted account stays in the backup sets made before
+  the deletion until they run out, and a restore of such a set brings it back. No action works on your own account or on
+  another administrator.
+- **Accounts are kept apart.** Each account has its own vault, devices, sessions and live updates. A test sends every
+  route of the vault server with the ids of another account and checks that nothing of that account is read, written,
+  revoked or woken. The test suite also runs the web vault with two accounts in one browser profile and checks that
+  they never see each other's items.
+- **Activity page.** What is done to an account is written to that account's log: that it was created, that a sign-in
+  code was made or used, that it was disabled or enabled, that it was signed out everywhere, and that the server was
+  restored from a backup. The person sees the log on the Activity page of the web vault (account menu) and, for a
+  new event, as a notice at the next unlock. The log holds the kind of each event, its time and who caused it (an
+  administrator, a command on the server, the server itself or the account), never a code or a token, and the server
+  keeps the newest 1,000 events. A deletion takes the log with the account and leaves one line in the server's own log.
 - **Deployment.** The stack for real data publishes its two ports on the loopback address only and trusts exactly one
   proxy. Server images are built for amd64 and arm64 and signed with cosign, and the deploy script verifies the
   signature before it runs an image. The admin address is the entry point to the admin pages.
@@ -150,12 +178,13 @@ These are in v0.12.0 and are tested on a test instance. All of it is pre-1.0, an
 
 The first version of the Firefox extension came in v0.7.0. Version 0.8.0 of the extension, from v0.10.0 of the
 repository, was the first signed build with saving and the password generator, and version 0.9.0, from v0.11.0, adds unlock
-with a PIN or a passkey and one-time codes. From v0.12.0 the extension has the same version number as the server (server 0.12.0 comes with extension 0.12.0); the versions above are history. It needs Firefox 153 or newer and is early: it fills logins from its popup,
-offers to save and update passwords, makes passwords and fills one-time codes, and since 0.12.0 it can keep and use
-passkeys (see Passkey provider below). It is **not on the Firefox add-ons store**. A build that Mozilla has
+with a PIN or a passkey and one-time codes. From v0.12.0 the extension has the same version number as the server (server 0.14.0 comes with extension 0.14.0); the versions above are history. It needs Firefox 153 or newer and is early: it fills logins from its popup,
+offers to save and update passwords, makes passwords and fills one-time codes, since 0.12.0 it can keep and use
+passkeys (see Passkey provider below), and since 0.14.0 it can edit items, make new ones and move them to the trash
+(see Editing below). It is **not on the Firefox add-ons store**. A build that Mozilla has
 signed as an unlisted add-on is made by a manually started workflow, and the release downloads of v0.10.0 do not
 include it; the signed builds are on their own releases, named `extension-v` and the version (`extension-v0.8.0` for
-this one). [`docs/EXTENSION-FIREFOX.md`](docs/EXTENSION-FIREFOX.md) describes how that build is made, and
+that one, `extension-v0.14.0` for the one that goes with v0.14.0). [`docs/EXTENSION-FIREFOX.md`](docs/EXTENSION-FIREFOX.md) describes how that build is made, and
 [`docs/TESTING-U1.md`](docs/TESTING-U1.md) lists the checks.
 
 - **Sign-in and unlock.** You sign in once, in a tab, with the address of your server (https only), your e-mail, the
@@ -202,6 +231,29 @@ this one). [`docs/EXTENSION-FIREFOX.md`](docs/EXTENSION-FIREFOX.md) describes ho
   password manager that also takes passkeys may answer first. It was tested against our own test pages and two relying-party
   libraries in Firefox Release and ESR (both manifest versions), and on a few public demo sites; Windows Hello, a phone through a
   QR code and Touch ID cannot be driven by an automated run, and they have not been checked by hand yet: the checks are listed in [`docs/TESTING-U4.md`](docs/TESTING-U4.md).
+- **Editing (0.14.0).** The popup can change an item, make a new one and move one to the trash, without opening the web
+  vault. "Edit" in an item's view opens a form. A login's name, e-mail, user name, password, first website, one-time
+  code and notes can be changed, a note's name and text, and a card's name, holder, brand, expiry, number and security
+  code. "+ New" at the top of the list makes a login, a note or a card; a new login is filled in from the page you are on
+  (its address is read by the extension itself, and only for `http` and `https` pages) and gets a generated password.
+  A new password moves the old one into the item's "Previous passwords", and a pasted `otpauth://` address or secret gets
+  a preview of its code (with a warning when it names the Ferret server you are signed in to). The stored password,
+  one-time code secret, card number and security code are never sent to the popup: those fields start empty with
+  "Unchanged", and leaving one empty keeps what is stored. What the form does not show stays as it was: other websites,
+  folders, a passkey, custom fields, the favourite mark and the password history. "Move to trash" asks nothing and offers
+  "Undo" for 10 seconds; Undo restores the item once the server has confirmed the deletion, and it cannot work without
+  a network (the item is then in the web vault's trash for 30 days once the deletion is sent). A save without a network
+  waits and goes out with the next sync, and a change made elsewhere that the device has not seen becomes a conflict
+  that is shown and never overwritten. Identities and other item types, passkeys, attachments, folders and custom
+  fields are still edited in the web vault, and so is an item that has a stored value longer than the form allows. A
+  draft is lost when the popup closes (Firefox closes it on a click outside it). The password, code, card number and
+  security code fields are text fields whose characters are hidden on screen, not password fields, so that Firefox's
+  password manager never offers to save the vault's values into the browser. That costs something a password field
+  gives: a screen reader may read what is typed aloud, an input method for Chinese, Japanese or Korean may show it in
+  plain text, and a selected value can be dragged out. Whether a screen reader reads the hidden fields aloud has not been
+  checked by hand yet. See [`docs/TESTING-U6.md`](docs/TESTING-U6.md) for the tests.
+- **One account in an extension profile.** The extension signs in to one account at a time. A second account needs a
+  Firefox profile of its own.
 - **Settings.** The settings page is grouped, with clear switches: the passkey group has the switch for Ferret as a passkey
   provider, "Count an unlock in the last 5 minutes" (on by default) and the list "Never on these sites", where you can take a site
   back.
@@ -322,7 +374,7 @@ Version 1.0 will not be released until all of this works and the security checks
 | Sync between devices with explicit conflict handling, never a silent overwrite | Import from AliasVault and from Bitwarden or Vaultwarden |
 | Recovery key and an encrypted export that you keep | Self-hosting in one container with SQLite, for Docker and Unraid (planned) |
 
-**Later, after 1.0:** secure notes and payment cards as their own item types, files and attachments, an SSH agent,
+**Later, after 1.0:** secure notes and payment cards as complete item types (the Firefox extension edits and makes both since v0.14.0), files and attachments, an SSH agent,
 Wi-Fi and custom item types, sharing, and e-mail aliases as an optional add-on. The core never depends on e-mail.
 
 ## Security approach
@@ -358,6 +410,12 @@ Security is the top priority of the project, and this is how the design handles 
 - **A compromised device is out of reach.** Malware on a device that has the vault unlocked can read what you can
   read.
 - **Zero-knowledge has a price.** If every unlock and recovery method is lost, the data cannot be recovered.
+- **Several accounts are new (v0.13.0).** An invitation link is tied to no e-mail address: anyone who has the link can make
+  the account, so give it only to the person you mean. A person who holds a valid link is told when an e-mail address is
+  already taken. A restore of a backup brings the accounts back as that set holds them, so an account that was disabled
+  or deleted after the set was made is back and active, and an administrator has to check the Users page after every
+  restore. A deleted account stays in older backup sets and their encrypted copies until those run out. The server sends
+  no e-mail, accounts have no second factor, and items cannot be shared between accounts yet.
 - **The extension is early.** It is a first version for Firefox only, outside the add-ons store. Its detection of new
   and changed passwords is a set of rules that was tested against collections of test forms (numbers above), not against
   every site: some forms are not noticed, and you can always save a login in the web vault. It has had no external
@@ -407,11 +465,14 @@ The steps are the order of work, not cuts in scope, and there are no dates:
    ended, are done (v0.7.0). The core has a password generator, a field comparison and password history (v0.8.0); the
    web vault lists the previous passwords of an item and keeps them when a password is changed (v0.9.0) and can show or
    hide the password while an item is edited (v0.10.0), and it has a generator page (v0.11.0) and does not use the field comparison yet.
+   One server can hold several accounts, made from invitation links, with a Users page for administrators and an
+   Activity page for each account (v0.13.0). Sharing items between accounts is not released.
 5. The browser extension and the iOS and Android apps. The first Firefox extension is done (v0.7.0): sign-in, sync,
    suggestions and fill from the popup, copy, and auto-lock; since v0.9.0 it also checks what a form is for before it
    fills. Version 0.8.0 of the extension (v0.10.0) also offers to save new and changed passwords and has a password
    generator in its popup, version 0.9.0 (v0.11.0) unlocks with a PIN or a passkey and fills one-time codes, and version 0.12.0
-   (v0.12.0) is a passkey provider in Firefox; the web vault shows one-time codes and passkeys and unlocks with a passkey too. A health check and the rest of the 1.0 list are next. The apps are later.
+   (v0.12.0) is a passkey provider in Firefox, and version 0.14.0 (v0.14.0) edits items, makes new ones and moves them to
+   the trash from its popup; the web vault shows one-time codes and passkeys and unlocks with a passkey too. A health check and the rest of the 1.0 list are next. The apps are later.
 6. Hardening and 1.0 (later).
 
 The same overview, with more detail, is on the [website](https://hedgerow.tools/Faithful-Ferret/).
