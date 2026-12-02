@@ -424,10 +424,12 @@ impl fmt::Debug for Credential {
 /// `GET`/`PUT /api/sync/checkpoint`, `GET /api/sync/events`), the vault reads
 /// `GET /api/vault/unlock-methods` and `GET /api/vault/policy`, the sharing
 /// routes `GET`/`PUT /api/sharing/keys/self`, `POST /api/sharing/lookup` and
-/// `GET`/`PUT /api/sharing/contacts`, and `POST /api/auth/challenge` (for
-/// `user-keys.put` only): sixteen. The other seven sharing routes of § 8.9
-/// take it as they are added. Every other route takes a session extractor and
-/// refuses a token.
+/// `GET`/`PUT /api/sharing/contacts`, `POST /api/sharing/shares`,
+/// `GET /api/sharing/outgoing`, `PUT /api/sharing/row-sig`,
+/// `POST /api/sharing/shares/{share_id}/resume`, `POST /api/sharing/stop`,
+/// `GET /api/sharing/inbox` and `GET /api/sharing/rows/{share_id}`, and
+/// `POST /api/auth/challenge` (for `user-keys.put` only): all 23. Every other
+/// route takes a session extractor and refuses a token.
 ///
 /// **Without a token** (no `Authorization` with the scheme `DPoP`): the same
 /// checks as [`VaultSession`]. An `Authorization` of another scheme (`Basic`

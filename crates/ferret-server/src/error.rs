@@ -206,7 +206,8 @@ impl ApiError {
 /// item's current row waits for the sharer's signature: keep what you have)
 /// are 409; `grant_invalid`, `row_sig_invalid` and `user_keys_invalid` (a
 /// signature that does not verify, or user keys of a wrong size or epoch) are
-/// 422.
+/// 422. `pair_quota_exceeded` (one account shares 200 items with the
+/// recipient already) is 413.
 pub const CODE_STATUS: &[(&str, StatusCode)] = &[
     ("unauthorized", StatusCode::UNAUTHORIZED),
     ("denied", StatusCode::UNAUTHORIZED),
@@ -260,6 +261,7 @@ pub const CODE_STATUS: &[(&str, StatusCode)] = &[
     ("grant_invalid", StatusCode::UNPROCESSABLE_ENTITY),
     ("row_sig_invalid", StatusCode::UNPROCESSABLE_ENTITY),
     ("user_keys_invalid", StatusCode::UNPROCESSABLE_ENTITY),
+    ("pair_quota_exceeded", StatusCode::PAYLOAD_TOO_LARGE),
 ];
 
 /// The status of `code`. A code that is not in the table is a bug of the

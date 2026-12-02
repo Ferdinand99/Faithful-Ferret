@@ -2735,6 +2735,12 @@ pub const MAX_SHARES_OUT: usize = 1_000;
 /// The most shares one account receives, and the most in its inbox.
 pub const MAX_SHARES_IN: usize = 1_000;
 
+/// The most shares one account makes to one other account, so that no one
+/// sharer can fill a recipient's inbox (`413 pair_quota_exceeded`). A
+/// recipient who does not want what someone shares removes them as a
+/// contact: their shares then stay hidden (no recipient route ends a share).
+pub const MAX_SHARES_PER_PAIR: usize = 200;
+
 /// The most items in the outgoing list: the items of the account that are or
 /// were shared, at most the item quota of an account (§ 8.2).
 pub const MAX_OUTGOING_ITEMS: usize = 10_000;
@@ -3674,4 +3680,5 @@ pub const ERROR_CODES: &[&str] = &[
     "grant_invalid",
     "row_sig_invalid",
     "user_keys_invalid",
+    "pair_quota_exceeded",
 ];

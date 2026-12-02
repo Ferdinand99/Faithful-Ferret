@@ -1506,7 +1506,7 @@ test("sharing_codes_have_their_statuses_on_both_sides", () => {
   const codes = errorCodes();
   const sharing = [
     ["no_sharing_keys", 409], ["key_changed", 409], ["shares_changed", 409], ["row_unsigned", 409],
-    ["grant_invalid", 422], ["row_sig_invalid", 422], ["user_keys_invalid", 422],
+    ["grant_invalid", 422], ["row_sig_invalid", 422], ["user_keys_invalid", 422], ["pair_quota_exceeded", 413],
   ];
   for (const [code, status] of sharing) {
     assert.equal(statuses[code], status, code);

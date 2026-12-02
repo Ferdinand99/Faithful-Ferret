@@ -24,9 +24,9 @@ use crate::vault::quota::Limits;
 use crate::vault::store::{self as vault_store, Conflict, PutBody, PutOutcome, PutRequest};
 use crate::wire::{
     InboxShareJson, KEYS_WRAP_LEN, MAX_CONTACTS_BLOB, MAX_JSON_INT, MAX_KEY_GENERATION,
-    MAX_OUTGOING_ITEMS, MAX_RECIPIENTS_PER_ITEM, MAX_SHARES_IN, MAX_SHARES_OUT, OutgoingItemJson,
-    OutgoingRes, OutgoingShareJson, ResealJson, ResumeReq, RowSigReq, ShareCreateReq, SharedRowRes,
-    StopReq, StopWriteJson, UserKeysJson,
+    MAX_OUTGOING_ITEMS, MAX_RECIPIENTS_PER_ITEM, MAX_SHARES_IN, MAX_SHARES_OUT,
+    MAX_SHARES_PER_PAIR, OutgoingItemJson, OutgoingRes, OutgoingShareJson, ResealJson, ResumeReq,
+    RowSigReq, ShareCreateReq, SharedRowRes, StopReq, StopWriteJson, UserKeysJson,
 };
 
 /// The stored user keys of one account: the public part, the seeds sealed
@@ -183,7 +183,9 @@ pub fn user_keys_of(
 
 /// Stores `row` as the user keys of `account`: the first keys at any
 /// generation, or a rotation to a generation above the stored one. A
-/// generation that is not above the stored one writes nothing
+/// rotation marks every shared item of the account `rekey_due` (its grants
+/// and row signatures were made with the retired keys). A generation that
+/// is not above the stored one writes nothing
 /// ([`PutUserKeys::NotHigher`]), so a replayed or older upload changes
 /// nothing.
 ///
@@ -238,6 +240,14 @@ pub fn put_user_keys(
                      keys_wrap = ?6, vk_epoch = ?7, created_at = ?8
                  WHERE account_id = ?1",
                 values,
+            )?;
+            // Every grant and row signature of the account's shares was made
+            // with the retired keys: each shared item is marked for a re-key
+            // in the same transaction, so whichever device of the sharer
+            // syncs next re-keys it, also after the rotating tab is gone.
+            conn.execute(
+                "UPDATE ferret_shared_rows SET rekey_due = 1 WHERE sharer_id = ?1",
+                params![account.as_bytes().as_slice()],
             )?;
             Ok(PutUserKeys::Rotated)
         }
@@ -405,6 +415,9 @@ pub enum ShareRefusal {
     /// 10 recipients of the item, 1 000 shares of the sharer or 1 000 to the
     /// recipient: `413 quota_exceeded`.
     Quota,
+    /// 200 shares of the sharer to this recipient already: `413
+    /// pair_quota_exceeded`.
+    PairQuota,
     /// `grant_sig` does not verify under the sharer's stored `pk_s` (or she
     /// has none): `422 grant_invalid`.
     GrantInvalid,
@@ -735,7 +748,8 @@ pub(crate) fn drop_signatures_of_purged(
 ///    ([`ShareRefusal::CurrentRev`] for another one,
 ///    [`ShareRefusal::RowSigInvalid`]);
 /// 5. the limits: 10 recipients per item, 1 000 shares out and 1 000 in
-///    ([`ShareRefusal::Quota`]);
+///    ([`ShareRefusal::Quota`]), 200 from the sharer to this recipient
+///    ([`ShareRefusal::PairQuota`]);
 /// 6. the item is not shared with that recipient already, and the share id
 ///    is new ([`ShareRefusal::Conflict`]).
 ///
@@ -808,23 +822,27 @@ pub fn create_share(
         return Err(ShareRefusal::RowSigInvalid);
     }
 
-    let (of_item, out, into): (i64, i64, i64) = tx.query_row(
+    let (of_item, out, into, pair): (i64, i64, i64, i64) = tx.query_row(
         "SELECT
            (SELECT COUNT(*) FROM ferret_shares WHERE sharer_id = ?1 AND item_id = ?2),
            (SELECT COUNT(*) FROM ferret_shares WHERE sharer_id = ?1),
-           (SELECT COUNT(*) FROM ferret_shares WHERE recipient_id = ?3)",
+           (SELECT COUNT(*) FROM ferret_shares WHERE recipient_id = ?3),
+           (SELECT COUNT(*) FROM ferret_shares WHERE recipient_id = ?3 AND sharer_id = ?1)",
         params![
             sharer.as_bytes().as_slice(),
             item.as_bytes().as_slice(),
             recipient.as_bytes().as_slice()
         ],
-        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
     )?;
     if of_item >= limit_of(MAX_RECIPIENTS_PER_ITEM)
         || out >= limit_of(MAX_SHARES_OUT)
         || into >= limit_of(MAX_SHARES_IN)
     {
         return Err(ShareRefusal::Quota);
+    }
+    if pair >= limit_of(MAX_SHARES_PER_PAIR) {
+        return Err(ShareRefusal::PairQuota);
     }
     let taken: bool = tx.query_row(
         "SELECT EXISTS(SELECT 1 FROM ferret_shares
@@ -1655,12 +1673,12 @@ pub(crate) fn mark_received_due(
     tx: &Transaction<'_>,
     account: &AccountId,
 ) -> rusqlite::Result<usize> {
+    // Driven by the recipient's shares (the index `ferret_shares_recipient`),
+    // not by a scan of every signatures row on the server.
     tx.execute(
         "UPDATE ferret_shared_rows SET rekey_due = 1
-         WHERE EXISTS (SELECT 1 FROM ferret_shares s
-                       WHERE s.recipient_id = ?1
-                         AND s.sharer_id = ferret_shared_rows.sharer_id
-                         AND s.item_id = ferret_shared_rows.item_id)",
+         WHERE (sharer_id, item_id) IN (SELECT sharer_id, item_id FROM ferret_shares
+                                        WHERE recipient_id = ?1)",
         params![account.as_bytes().as_slice()],
     )
 }

@@ -179,6 +179,54 @@ async fn sign_in_again(app: &TestApp, who: &mut Party) {
     who.m.session = client_session(app, &who.m.client, SessionScope::Full, who.n).await;
 }
 
+// ------------------------------------------------------------------ rotation
+
+#[tokio::test]
+async fn a_rotation_marks_every_shared_item_of_the_sharer_for_a_re_key() {
+    let app = device_app().await;
+    let mut alice = party(&app, 1).await;
+    let bob = party(&app, 2).await;
+    let (one, two, bobs) = (item(1), item(2), item(3));
+    let first = write(&app, &alice, one, None, "one").await;
+    let second = write(&app, &alice, two, None, "two").await;
+    let own = write(&app, &bob, bobs, None, "Bob's").await;
+    share(&app, &alice, By::Session, one, &first, &bob, share_id(1)).await;
+    share(&app, &alice, By::Session, two, &second, &bob, share_id(2)).await;
+    share(&app, &bob, By::Session, bobs, &own, &alice, share_id(3)).await;
+    assert_eq!(rekey_due(&app, &alice, one).await, 0);
+
+    // Alice replaces the keys: every grant and row signature of Alice's was
+    // made with the retired ones, so each item Alice shares is due for a
+    // re-key, which any device of Alice's sees in the outgoing list. Bob's is
+    // not.
+    let res = rotate(&app, &mut alice, 2).await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    assert_eq!(rekey_due(&app, &alice, one).await, 1);
+    assert_eq!(rekey_due(&app, &alice, two).await, 1);
+    assert_eq!(rekey_due(&app, &bob, bobs).await, 0);
+    let list = outgoing(&app, &alice).await;
+    for entry in list["items"].as_array().expect("items") {
+        assert_eq!(entry["rekey_due"], json!(true), "{entry}");
+    }
+
+    // An upload that is not higher marks nothing.
+    exec(&app, "UPDATE ferret_shared_rows SET rekey_due = 0", vec![]).await;
+    let res = rotate(&app, &mut alice, 2).await;
+    assert_eq!(res.status, StatusCode::CONFLICT, "{}", res.text());
+    assert_eq!(rekey_due(&app, &alice, one).await, 0);
+}
+
+/// New keys of `who` at `generation`, uploaded with the session.
+async fn rotate(app: &TestApp, who: &mut Party, generation: u64) -> Res {
+    let sealed = support::sharing::new_keys(&mut who.m.client, generation);
+    support::sharing::put_keys_by_session(
+        app,
+        &who.m,
+        support::sharing::bytes_of(&support::sharing::keys_req(&sealed)),
+    )
+    .await
+}
+
 // ------------------------------------------------------------------ deletion
 
 #[tokio::test]

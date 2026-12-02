@@ -9,7 +9,9 @@ mod support;
 
 use axum::http::{Method, StatusCode};
 use ferret_core::ItemId;
-use ferret_server::wire::{MAX_RECIPIENTS_PER_ITEM, MAX_SHARES_IN, MAX_SHARES_OUT, b64url, hex16};
+use ferret_server::wire::{
+    MAX_RECIPIENTS_PER_ITEM, MAX_SHARES_IN, MAX_SHARES_OUT, MAX_SHARES_PER_PAIR, b64url, hex16,
+};
 use serde_json::{Value, json};
 use support::accounts::add_account_to_app;
 use support::device::device_app;
@@ -287,6 +289,32 @@ async fn ten_recipients_per_item_and_a_thousand_each_way() {
         "DELETE FROM ferret_shares WHERE recipient_id = ?1 AND rowid IN \
          (SELECT rowid FROM ferret_shares WHERE recipient_id = ?1 LIMIT 1)",
         vec![blob(bob.account().as_bytes())],
+    )
+    .await;
+    let res = post_share(&app, &alice, By::Session, &body).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
+
+    // Two hundred from one sharer to one recipient: no one sharer fills a
+    // recipient's inbox; another sharer can still share with that recipient.
+    exec(&app, "DELETE FROM ferret_shares", vec![]).await;
+    fill(
+        &app,
+        *alice.account().as_bytes(),
+        *bob.account().as_bytes(),
+        MAX_SHARES_PER_PAIR,
+    )
+    .await;
+    let res = post_share(&app, &alice, By::Session, &body).await;
+    assert_eq!(status_code(&res), (413, "pair_quota_exceeded".into()));
+    let carols = item(2);
+    let sealed = write(&app, &carol, carols, None, "Carol's").await;
+    let (grant, signed) = make_share(&carol, carols, &sealed, &bob, share_id(2));
+    let res = post_share(&app, &carol, By::Session, &share_body(&grant, &signed)).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", res.text());
+    exec(
+        &app,
+        "DELETE FROM ferret_shares WHERE sharer_id = ?1 AND rowid IN          (SELECT rowid FROM ferret_shares WHERE sharer_id = ?1 LIMIT 1)",
+        vec![blob(alice.account().as_bytes())],
     )
     .await;
     let res = post_share(&app, &alice, By::Session, &body).await;

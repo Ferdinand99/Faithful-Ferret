@@ -716,7 +716,7 @@ export const ERROR_STATUS = Object.freeze({
   dpop_invalid: 401, token_expired: 401, token_reused: 401, device_revoked: 401,
   invite_invalid: 403, email_taken: 409,
   no_sharing_keys: 409, key_changed: 409, shares_changed: 409, row_unsigned: 409,
-  grant_invalid: 422, row_sig_invalid: 422, user_keys_invalid: 422,
+  grant_invalid: 422, row_sig_invalid: 422, user_keys_invalid: 422, pair_quota_exceeded: 413,
 });
 
 /**

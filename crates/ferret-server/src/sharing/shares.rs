@@ -16,7 +16,9 @@
 //!    `key_generation` (`409 key_changed`); `grant_sig` under the caller's
 //!    stored `pk_s` (`422 grant_invalid`); `row_sig` for the item's current
 //!    revision (`409 {current_rev}`, `422 row_sig_invalid`); the limits
-//!    (`413 quota_exceeded`); not shared with her already (`409 conflict`).
+//!    (`413 quota_exceeded`; 200 shares to that recipient already, `413
+//!    pair_quota_exceeded`); not shared with that recipient already (`409
+//!    conflict`).
 //!    Then `201 {share_id}`, and the recipient's streams hear `shared`.
 //!
 //! `PUT row-sig {item_id, rev, ik_commit, row_sig}`: the same steps 1 to 3,
@@ -130,6 +132,7 @@ fn refused(refusal: ShareRefusal) -> Response {
         ShareRefusal::Conflict => "conflict",
         ShareRefusal::KeyChanged => "key_changed",
         ShareRefusal::Quota => "quota_exceeded",
+        ShareRefusal::PairQuota => "pair_quota_exceeded",
         ShareRefusal::GrantInvalid => "grant_invalid",
         ShareRefusal::RowSigInvalid => "row_sig_invalid",
         ShareRefusal::CurrentRev(current_rev) => {

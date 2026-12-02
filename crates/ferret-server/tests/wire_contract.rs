@@ -3991,6 +3991,7 @@ fn sharing_codes_have_their_statuses_on_both_sides() {
         ("grant_invalid", 422),
         ("row_sig_invalid", 422),
         ("user_keys_invalid", 422),
+        ("pair_quota_exceeded", 413),
     ];
     for (code, status) in sharing {
         assert!(ERROR_CODES.contains(&code), "{code}");

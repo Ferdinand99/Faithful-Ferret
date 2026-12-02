@@ -22,7 +22,7 @@ import { compareStep } from "./sharingCode.mjs";
 
 /** The refusals of sharing with a text of their own under `sharing.error.` (each may name `{email}`). */
 export const SHARE_ERRORS = Object.freeze([
-  "no_sharing_keys", "not_found", "key_changed", "quota_exceeded", "record_full", "sync_pending", "network", "throttled", "conflict",
+  "no_sharing_keys", "not_found", "key_changed", "quota_exceeded", "pair_quota_exceeded", "record_full", "sync_pending", "network", "throttled", "conflict",
   "contact_key_older", "contact_key_changed", "contact_unverified", "contacts_full", "user_keys_older", "shares_changed", "invalid_email",
   "offline", "unauthorized", "busy",
 ]);

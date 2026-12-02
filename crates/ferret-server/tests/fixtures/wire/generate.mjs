@@ -817,6 +817,7 @@ export const ERROR_CODES = [
   "grant_invalid",
   "row_sig_invalid",
   "user_keys_invalid",
+  "pair_quota_exceeded",
 ];
 
 /**
@@ -877,6 +878,7 @@ export const STATUS_OF = {
   grant_invalid: 422,
   row_sig_invalid: 422,
   user_keys_invalid: 422,
+  pair_quota_exceeded: 413,
 };
 
 /**

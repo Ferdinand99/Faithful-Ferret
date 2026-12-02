@@ -32,7 +32,7 @@ export const spokenOf = (groups) => groups.map((group) => [...group].join(" ")).
 export const SHARE_ERRORS = Object.freeze([
   "not_found", "no_sharing_keys", "throttled", "offline", "contact_key_older", "invalid_email", "sender_gone", "candidate_gone",
   "contacts_full", "contacts_changed", "shared_read_only", "not_shareable", "contact_unverified", "contact_key_changed", "key_changed",
-  "quota_exceeded", "conflict", "item_changed", "dialog_gone", "sync_pending", "record_full", "shares_changed", "stop_gone",
+  "quota_exceeded", "pair_quota_exceeded", "conflict", "item_changed", "dialog_gone", "sync_pending", "record_full", "shares_changed", "stop_gone",
   "contact_gone", "ended_gone", "vault_locked",
 ]);
 
