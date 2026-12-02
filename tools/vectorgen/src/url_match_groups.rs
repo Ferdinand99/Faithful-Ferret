@@ -1108,6 +1108,30 @@ fn slug(i: usize) -> String {
     format!("{:03}", i + 1)
 }
 
+/// Page addresses whose host grows when written as A-labels (`ä.` is 3 bytes,
+/// `xn--4ca.` is 8): with the path `/` the first is exactly 8 KiB as the URL
+/// Standard writes it, the second one byte more. Both are about 3 KiB as given.
+struct LongHost {
+    at_limit: String,
+    origin_at_limit: String,
+    over_limit: String,
+}
+
+impl LongHost {
+    fn new() -> Self {
+        let unicode = "ä.".repeat(1000);
+        let a_labels = "xn--4ca.".repeat(1000);
+        let tail = "a".repeat(183);
+        let origin_at_limit = format!("https://{a_labels}{tail}");
+        debug_assert_eq!(origin_at_limit.len() + "/".len(), 8 * 1024);
+        Self {
+            at_limit: format!("https://{unicode}{tail}"),
+            origin_at_limit,
+            over_limit: format!("https://{unicode}{tail}a"),
+        }
+    }
+}
+
 pub(crate) fn url_match() -> Result<Vec<u8>, Error> {
     let mut cases: Vec<Case> = Vec::new();
     for (i, (saved, kind, page, result)) in MATCHES.iter().enumerate() {
@@ -1118,6 +1142,34 @@ pub(crate) fn url_match() -> Result<Vec<u8>, Error> {
         cases.push(case(
             &format!("url-match/match/{}", slug(i)),
             &format!("{saved:?} ({kind}) against {page:?} is {result}"),
+            "url.match",
+            Value::Object(input),
+            Ok(json!({ "result": result })),
+        ));
+    }
+    let long = LongHost::new();
+    for (j, (page, result, title)) in [
+        (
+            &long.at_limit,
+            "host",
+            "a Unicode host that is exactly 8 KiB as written matches itself (host)",
+        ),
+        (
+            &long.over_limit,
+            "none",
+            "a Unicode host one byte over 8 KiB as written matches nothing, not even itself",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut input = serde_json::Map::new();
+        text_and_hex("entry", page, &mut input);
+        input.insert("match".into(), json!("host"));
+        text_and_hex("page", page, &mut input);
+        cases.push(case(
+            &format!("url-match/match/{}", slug(MATCHES.len() + j)),
+            title,
             "url.match",
             Value::Object(input),
             Ok(json!({ "result": result })),
@@ -1136,6 +1188,38 @@ pub(crate) fn url_match() -> Result<Vec<u8>, Error> {
         cases.push(case(
             &format!("url-match/page_origin/{}", slug(i)),
             &title,
+            "url.page_origin",
+            Value::Object(input),
+            expect,
+        ));
+    }
+    // The 8 KiB limit holds for the address as the standard writes it, not
+    // only as given (see `LongHost`).
+    for (j, (page, expect, title)) in [
+        (
+            &long.at_limit,
+            Ok(json!({
+                "origin": long.origin_at_limit,
+                "scheme": "https",
+                "host": &long.origin_at_limit["https://".len()..],
+                "port": 443,
+            })),
+            "a Unicode host that is exactly 8 KiB as written has an origin",
+        ),
+        (
+            &long.over_limit,
+            Err("malformed_origin"),
+            "a Unicode host one byte over 8 KiB as written has no origin",
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut input = serde_json::Map::new();
+        text_and_hex("page", page, &mut input);
+        cases.push(case(
+            &format!("url-match/page_origin/{}", slug(ORIGINS.len() + j)),
+            title,
             "url.page_origin",
             Value::Object(input),
             expect,

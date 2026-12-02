@@ -2,7 +2,7 @@
   "files": {
     "ERRORS.md": "50c1b9ac9260f0aeb432d7d0f396bb855890f2a6e744732da59de5a7e8e1961e",
     "OPS.md": "a27f9fe92a5cc94affc26ecd1e77d71c130e8382c5cfdb7284b1be1d4a1f7ec2",
-    "VERSION": "a4b2c5db15348c29451e18b8307e5ef81625ea638e807935f39ceaa8d9ac7758",
+    "VERSION": "b58a3da5fde2680191877ec88a1aa7d06927cc3b30cdf0d0db8c39b488891576",
     "external/SOURCE.md": "afe26b63233f4360c3c04c47d5e508fc1324e0313394f015bde26bc0ee91ee6d",
     "external/publicsuffix-test_psl.txt": "8f50ad958916d6a8f79fba2363501475571acce752757f9126fe9d2f17dd920d",
     "external/rfc4226-hotp.json": "11e6b75510b0eb55164447cb5db1c59f2ab6ccd8f135c2b35399ad054fde3198",
@@ -47,10 +47,10 @@
     "internal/totp.json": "0ba383fb99cfc91eee446c29de24146ad7cdc17a52848e3acef0b3f8bbda4c7d",
     "internal/unicode.json": "46b9dca7efaaedb4b2ff710924ec43be5907c04b20814c8b7996c2773211411d",
     "internal/unlock.json": "a7df8f91604fb786aaa42d63ed2d583d1776ad250f9a0488ddf99d56c0cfc8a7",
-    "internal/url-match.json": "bf2d020fd8cb6c686e2e9cce0fc4ac151ecfb6c5e2789c4ee4a8c8310859ef1c",
+    "internal/url-match.json": "ac521add40cdf80d66fbce75b1a8f67fd874d99e1c8b50fe89cb380dc1987710",
     "internal/wrap.json": "3a19d4d9bb34b44947c8e1a8f236a1ebafe13574cf23f95b5c15996f864217db",
     "schema/vector-file.schema.json": "c0f16538f50209f13f730f7609ba40a1617b20decf468a35bd92c1ccd5807560"
   },
   "format": "ferret-vectors-manifest/1",
-  "version": 36
+  "version": 37
 }
