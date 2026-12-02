@@ -23,7 +23,8 @@
         { "type": "toml", "path": "crates/ferret-server/Cargo.lock", "jsonpath": "$.package[?(@.name.value=='ferret-server')].version" },
         { "type": "json", "path": "extension/package.json", "jsonpath": "$.version" },
         { "type": "json", "path": "extension/package-lock.json", "jsonpath": "$.version" },
-        { "type": "json", "path": "extension/package-lock.json", "jsonpath": "$.packages[''].version" }
+        { "type": "json", "path": "extension/package-lock.json", "jsonpath": "$.packages[''].version" },
+        { "type": "generic", "path": "site/index.html" }
       ]
     }
   }
