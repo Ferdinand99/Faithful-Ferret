@@ -13,7 +13,7 @@
 //!   own-key pin of a device.
 //! * [`code`]: the fingerprint and the 30-digit sharing code.
 //! * [`contacts`]: the contact book under `K_contacts`, with the floors of
-//!   what the account received.
+//!   what the account received and the account's own shares.
 //! * [`record`]: the device's sharing record under `K_record`, with the pins
 //!   of the own keys, of each contact and of the book.
 //! * [`share`]: the sharer's side: IK sealed to a confirmed recipient with
@@ -35,7 +35,8 @@ pub mod user_keys;
 pub use code::{CODE_GROUP_DIGITS, CODE_GROUPS, sharing_code, user_key_fingerprint};
 pub use contacts::{
     CONTACTS_SCHEMA, Contact, ContactBook, ContactState, MAX_CONTACTS, MAX_CONTACTS_BLOB,
-    MAX_EMAIL_BYTES, MAX_FLOORS, SharerFloors, open_contacts, seal_contacts,
+    MAX_EMAIL_BYTES, MAX_FLOORS, MAX_OWN_SHARES, MAX_SHARES_PER_ITEM, OwnShare, SharerFloors,
+    open_contacts, seal_contacts,
 };
 pub use open::{
     OpenedShare, SharedFloor, SharedRow, decrypt_shared_item, open_share, verify_grant,

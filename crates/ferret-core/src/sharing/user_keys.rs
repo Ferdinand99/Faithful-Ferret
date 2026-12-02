@@ -111,7 +111,7 @@ impl PinnedKeys {
 
     /// Whether `shown` is older than this pin, or other keys at its
     /// generation: what a pin refuses as an attack (Fase 1 § 4.5).
-    pub(crate) fn refuses(&self, shown: &PinnedKeys) -> bool {
+    pub fn refuses(&self, shown: &PinnedKeys) -> bool {
         shown.key_generation < self.key_generation
             || (shown.key_generation == self.key_generation && !self.same_keys(shown))
     }

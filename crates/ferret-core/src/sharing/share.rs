@@ -34,7 +34,7 @@ use crate::prim::hkdf::hkdf_sha256;
 use crate::prim::hpke::hpke_seal_base;
 use crate::rng::SecureRng;
 use crate::secret::ItemKey;
-use crate::sharing::contacts::{ContactBook, ContactState};
+use crate::sharing::contacts::{ContactBook, ContactState, MAX_SHARES_PER_ITEM};
 use crate::sharing::record::SharingRecord;
 use crate::sharing::user_keys::{UserKeys, UserKeysPublic, check_generation};
 use crate::tlv::{SUITE, Tlv, tag};
@@ -443,6 +443,11 @@ pub struct ShareRekey {
     /// pins refuse): the client moves them into `stop` and names them in the
     /// dialog.
     pub ended: Vec<ShareId>,
+    /// Remaining shares the book does not hold as the user's own (another
+    /// share id, item or recipient, or keys older than the book's entry):
+    /// the server listed a share the user never made. They are never sealed
+    /// to; the client moves them into `stop` and warns.
+    pub unknown: Vec<ShareId>,
 }
 
 /// Re-keys a shared item: the row is checked and written again under a fresh
@@ -452,15 +457,24 @@ pub struct ShareRekey {
 /// unknown, refused by a pin, or keys that do not verify) is not resealed but
 /// listed in [`ShareRekey::ended`].
 ///
+/// **Only the user's own shares are sealed to.** The remaining shares come
+/// from the server's outgoing list. A share the book does not hold as an own
+/// share ([`ContactBook::own_share`]: the same share id, item and recipient,
+/// at the entry's generation or a newer one) is never sealed to, whoever its
+/// recipient is, and is listed in [`ShareRekey::unknown`]: a server cannot
+/// make the client seal the new item key to an account the user did not
+/// choose for this item.
+///
 /// The shares the caller stops are simply not in `remaining`. With nothing
 /// stopped, this is the re-key of "Continue sharing", a restore, a
 /// resurrection, a recipient's deletion or a "Keep mine".
 ///
 /// Refused before anything is drawn: keys that are not the vault account's
-/// or do not match their public part (see [`SharerKeys`]); one `share_id`
-/// or one recipient account listed twice in `remaining`
-/// (`malformed_entries`: one account holds at most one share of an item);
-/// a row that does not open (`decrypt`).
+/// or do not match their public part (see [`SharerKeys`]); more than 10
+/// remaining shares, or one `share_id` or one recipient account listed twice
+/// in `remaining` (`malformed_entries`: an item is shared with at most 10
+/// people, and one account holds at most one share of an item); a row that
+/// does not open (`decrypt`).
 ///
 /// Draws: the new IK (32), the nonce of its wrap (24), the nonce of the
 /// body (24), then one HPKE ephemeral key (32) per resealed share, in the
@@ -478,6 +492,9 @@ pub fn rekey_shared_item<R: SecureRng>(
     remaining: &[RemainingShare<'_>],
 ) -> Result<ShareRekey, Error> {
     let key_generation = sharer.generation(vault)?;
+    if remaining.len() > MAX_SHARES_PER_ITEM {
+        return Err(Error::Malformed(MalformedKind::Entries));
+    }
     for (n, share) in remaining.iter().enumerate() {
         let twice = remaining.iter().skip(n.saturating_add(1)).any(|other| {
             other.share_id == share.share_id
@@ -497,10 +514,21 @@ pub fn rekey_shared_item<R: SecureRng>(
     let signed = sign_row(vault, sharer.keys, key_generation, &new_row, &ik)?;
     let mut reseal = Vec::with_capacity(remaining.len());
     let mut ended = Vec::new();
+    let mut unknown = Vec::new();
     for share in remaining {
-        // Any refusal of the recipient ends her share; it never stops the
-        // stop (ruling R9).
-        if check_recipient(book, record, share.recipient).is_ok() {
+        let own = book.own_share(&share.share_id).is_some_and(|s| {
+            s.vouches(
+                &share.share_id,
+                &row.item_id,
+                &share.recipient.account_id,
+                share.recipient.key_generation,
+            )
+        });
+        if !own {
+            unknown.push(share.share_id);
+        } else if check_recipient(book, record, share.recipient).is_ok() {
+            // Any refusal of the recipient ends that share; it never stops
+            // the stop (ruling R9).
             reseal.push(seal_grant(
                 rng,
                 vault,
@@ -519,5 +547,6 @@ pub fn rekey_shared_item<R: SecureRng>(
         row: signed,
         reseal,
         ended,
+        unknown,
     })
 }

@@ -12,10 +12,10 @@ use common::{account, ctx, he, hex, hexn, label, t, u64s, vault, vectors_dir, vk
 use ferret_core::cbor::{self, Value as Cbor};
 use ferret_core::sharing::{
     BookFloor, ContactBook, ContactState, KEYS_WRAP_LEN, MAX_CONTACTS, MAX_EMAIL_BYTES, MAX_FLOORS,
-    MAX_KEY_GENERATION, OwnKeysAction, OwnKeysPin, PinnedKeys, SealedUserKeys, SharingRecord,
-    UserKeys, UserKeysPublic, new_user_keys, open_contacts, open_sharing_record, open_user_keys,
-    own_keys_action, seal_contacts, seal_sharing_record, sharing_code, user_key_fingerprint,
-    verify_user_keys_public,
+    MAX_KEY_GENERATION, MAX_OWN_SHARES, MAX_SHARES_PER_ITEM, OwnKeysAction, OwnKeysPin, OwnShare,
+    PinnedKeys, SealedUserKeys, ShareGrant, SharingRecord, UserKeys, UserKeysPublic, new_user_keys,
+    open_contacts, open_sharing_record, open_user_keys, own_keys_action, seal_contacts,
+    seal_sharing_record, sharing_code, user_key_fingerprint, verify_user_keys_public,
 };
 use ferret_core::testing::keys::derived_keys;
 use ferret_core::testing::vector::{self, Case, Outcome};
@@ -1189,6 +1189,202 @@ fn the_contacts_aad_is_the_specified_tlv() {
     assert_eq!(empty.get("contacts"), Some(&Cbor::Array(vec![])));
     assert_eq!(empty.get("floors_epoch"), Some(&Cbor::uint(0)));
     assert_eq!(empty.get("floors"), Some(&Cbor::Array(vec![])));
+}
+
+fn own_share(share: u32, item_n: u32, recipient: u32, generation: u64) -> OwnShare {
+    let mut id = [0x77u8; 16];
+    id[12..].copy_from_slice(&share.to_be_bytes());
+    OwnShare {
+        share_id: ShareId::from_bytes(id),
+        item_id: item(item_n),
+        recipient: sharer(recipient),
+        key_generation: generation,
+    }
+}
+
+#[test]
+fn the_books_own_shares_round_trip_and_only_the_users_own_vouch() {
+    let v = my_vault();
+    // A book with no own share writes no `shares` key (books before them
+    // read the same).
+    let empty = ContactBook::empty();
+    assert!(empty.own_shares().is_empty());
+    assert!(
+        cbor::decode(&empty.to_cbor().unwrap())
+            .unwrap()
+            .get("shares")
+            .is_none()
+    );
+    let mut book = ContactBook::from_cbor(&book_with_unknown_keys()).unwrap();
+    let a = own_share(1, 1, 1, 2);
+    let b = own_share(2, 1, 2, 1);
+    book.add_share(a).unwrap();
+    book.add_share(b).unwrap();
+    assert_eq!(book.own_shares(), [a, b]);
+    // Written after the floors, before the unknown keys; 56 bytes each.
+    let written = cbor::decode(&book.to_cbor().unwrap()).unwrap();
+    let Cbor::Map(m) = &written else { panic!() };
+    let keys: Vec<&str> = m.iter().map(|(k, _)| k.as_str()).collect();
+    assert_eq!(
+        keys,
+        [
+            "schema",
+            "contacts",
+            "floors_epoch",
+            "floors",
+            "shares",
+            "later"
+        ]
+    );
+    let Some(Cbor::Array(list)) = written.get("shares") else {
+        panic!()
+    };
+    let mut first = Vec::new();
+    first.extend_from_slice(a.share_id.as_bytes());
+    first.extend_from_slice(a.item_id.as_bytes());
+    first.extend_from_slice(a.recipient.as_bytes());
+    first.extend_from_slice(&2u64.to_be_bytes());
+    assert_eq!(list[0], Cbor::Bytes(first));
+    let blob = seal_contacts(&mut rng("shares"), &v, &book, 3).unwrap();
+    assert_eq!(open_contacts(&v, 3, &blob).unwrap(), book);
+    // Only the same share, item and recipient, at the entry's generation or
+    // a newer one, vouches.
+    let e = book.own_share(&a.share_id).unwrap();
+    assert!(e.vouches(&a.share_id, &a.item_id, &a.recipient, 2));
+    assert!(e.vouches(&a.share_id, &a.item_id, &a.recipient, 3));
+    assert!(!e.vouches(&a.share_id, &a.item_id, &a.recipient, 1));
+    assert!(!e.vouches(&a.share_id, &item(2), &a.recipient, 2));
+    assert!(!e.vouches(&a.share_id, &a.item_id, &sharer(9), 2));
+    assert!(!e.vouches(&b.share_id, &a.item_id, &a.recipient, 2));
+    // A new share to the same recipient of the same item replaces the entry.
+    let again = own_share(3, 1, 1, 2);
+    book.add_share(again).unwrap();
+    assert_eq!(book.own_shares(), [b, again]);
+    // After a re-key of item 1: the resealed share moves up to the
+    // generation it was sealed for (never down), a kept one (paused) stays,
+    // every other share of the item goes, another item's stay.
+    let other = own_share(4, 2, 1, 1);
+    let paused = own_share(5, 1, 3, 1);
+    book.add_share(other).unwrap();
+    book.add_share(paused).unwrap();
+    let grant = |s: &OwnShare, generation: u64| ShareGrant {
+        share_id: s.share_id,
+        sharer: account(1),
+        sharer_vault: vault(1),
+        item_id: s.item_id,
+        recipient: s.recipient,
+        key_generation: generation,
+        ik_seal: [0; 80],
+        grant_sig: [0; 64],
+    };
+    let unchanged = book.clone();
+    assert!(!book.after_rekey(
+        &item(1),
+        &[grant(&again, 2), grant(&b, 1)],
+        paused.share_id.as_bytes()
+    ));
+    assert_eq!(book, unchanged);
+    assert!(book.after_rekey(&item(1), &[grant(&again, 5)], paused.share_id.as_bytes()));
+    assert_eq!(
+        book.own_shares(),
+        [
+            OwnShare {
+                key_generation: 5,
+                ..again
+            },
+            other,
+            paused
+        ]
+    );
+    // A resurrection: nothing resealed, nothing kept.
+    assert!(book.after_rekey(&item(1), &[], &[]));
+    assert_eq!(book.own_shares(), [other]);
+    assert!(!book.after_rekey(&item(1), &[], &[]));
+}
+
+#[test]
+fn the_book_holds_at_most_ten_shares_of_an_item_and_a_thousand_in_all() {
+    let mut book = ContactBook::empty();
+    for n in 0..MAX_SHARES_PER_ITEM {
+        let n = u32::try_from(n).unwrap();
+        book.add_share(own_share(n, 1, n, 1)).unwrap();
+    }
+    let before = book.clone();
+    assert_eq!(
+        book.add_share(own_share(99, 1, 99, 1)),
+        Err(Error::ContactsFull)
+    );
+    assert_eq!(book, before);
+    // A generation outside 1 to 2^32 - 1 is refused.
+    assert_eq!(
+        book.add_share(own_share(98, 2, 98, 0)).err(),
+        Some(Error::Malformed(MalformedKind::UserKeys))
+    );
+    // In all: 1 000, or what still fits the padded body.
+    let mut book = ContactBook::empty();
+    let mut n = 0u32;
+    let refused = loop {
+        match book.add_share(own_share(n, n / 10, n % 10, 1)) {
+            Ok(()) => n += 1,
+            Err(e) => break e,
+        }
+    };
+    assert_eq!(refused, Error::ContactsFull);
+    assert!(book.own_shares().len() <= MAX_OWN_SHARES);
+    let v = my_vault();
+    seal_contacts(&mut rng("full"), &v, &book, 1).unwrap();
+}
+
+#[test]
+fn a_book_with_malformed_own_shares_is_refused() {
+    let entry = |s: &OwnShare| {
+        let mut b = Vec::new();
+        b.extend_from_slice(s.share_id.as_bytes());
+        b.extend_from_slice(s.item_id.as_bytes());
+        b.extend_from_slice(s.recipient.as_bytes());
+        b.extend_from_slice(&s.key_generation.to_be_bytes());
+        Cbor::Bytes(b)
+    };
+    let book = |shares: Cbor| {
+        cbor::encode(&Cbor::Map(vec![
+            ("schema".into(), Cbor::uint(1)),
+            ("contacts".into(), Cbor::Array(vec![])),
+            ("floors_epoch".into(), Cbor::uint(0)),
+            ("floors".into(), Cbor::Array(vec![])),
+            ("shares".into(), shares),
+        ]))
+        .unwrap()
+    };
+    let a = own_share(1, 1, 1, 1);
+    let Cbor::Bytes(ref short) = entry(&a) else {
+        panic!()
+    };
+    let many: Vec<Cbor> = (0..1_001).map(|n| entry(&own_share(n, n, n, 1))).collect();
+    for (name, shares) in [
+        ("not an array", Cbor::uint(1)),
+        ("not bytes", Cbor::Array(vec![Cbor::uint(1)])),
+        (
+            "55 bytes",
+            Cbor::Array(vec![Cbor::Bytes(short[..55].to_vec())]),
+        ),
+        (
+            "57 bytes",
+            Cbor::Array(vec![Cbor::Bytes([short.as_slice(), &[0]].concat())]),
+        ),
+        ("1 001 shares", Cbor::Array(many)),
+    ] {
+        assert_eq!(
+            ContactBook::from_cbor(&book(shares)).err(),
+            Some(Error::Malformed(MalformedKind::ContactBook)),
+            "{name}"
+        );
+    }
+    assert_eq!(
+        ContactBook::from_cbor(&book(Cbor::Array(vec![entry(&a)])))
+            .unwrap()
+            .own_shares(),
+        [a]
+    );
 }
 
 #[test]

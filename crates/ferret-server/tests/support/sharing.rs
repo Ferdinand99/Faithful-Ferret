@@ -11,9 +11,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode, header};
 use ferret_core::sharing::{
-    ContactBook, ItemRow, RemainingShare, SealedUserKeys, ShareGrant, ShareRekey, SharerKeys,
-    SharingRecord, SignedRow, UserKeys, UserKeysPublic, new_user_keys, rekey_shared_item,
-    seal_share, sign_shared_row,
+    ContactBook, ItemRow, OwnShare, RemainingShare, SealedUserKeys, ShareGrant, ShareRekey,
+    SharerKeys, SharingRecord, SignedRow, UserKeys, UserKeysPublic, new_user_keys,
+    rekey_shared_item, seal_share, sign_shared_row,
 };
 use ferret_core::{
     AccountId, AuthOp, ItemBody, ItemId, ItemType, OsRng, SealedItem, ShareId, VaultId, auth_sign,
@@ -489,7 +489,7 @@ pub fn make_rekey(
     remaining: &[(&Party, [u8; 16])],
 ) -> ShareRekey {
     let parties: Vec<&Party> = remaining.iter().map(|(p, _)| *p).collect();
-    let book = book_of(&parties);
+    let mut book = book_of(&parties);
     let remaining: Vec<RemainingShare<'_>> = remaining
         .iter()
         .map(|(p, share)| RemainingShare {
@@ -497,6 +497,16 @@ pub fn make_rekey(
             recipient: &p.public,
         })
         .collect();
+    // The remaining shares are the sharer's own: the sharer's book holds them.
+    for r in &remaining {
+        book.add_share(OwnShare {
+            share_id: r.share_id,
+            item_id: id,
+            recipient: r.recipient.account_id,
+            key_generation: r.recipient.key_generation,
+        })
+        .expect("an own share");
+    }
     rekey_shared_item(
         &mut OsRng,
         &sharer.m.client.vault,

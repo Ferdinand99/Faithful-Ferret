@@ -9,10 +9,10 @@ mod common;
 
 use common::{account, he, hex, hexn, label, t, u64s, vault, vectors_dir, vk};
 use ferret_core::sharing::{
-    ContactBook, IK_SEAL_LEN, ItemRow, OpenedShare, RemainingShare, ShareGrant, SharedFloor,
-    SharedRow, SharerKeys, SharingRecord, SignedRow, UserKeys, UserKeysPublic, decrypt_shared_item,
-    ik_commit, open_share, rekey_shared_item, reseal_with_new_ik, seal_share, sign_shared_row,
-    verify_grant, verify_shared_row,
+    ContactBook, IK_SEAL_LEN, ItemRow, OpenedShare, OwnShare, RemainingShare, ShareGrant,
+    SharedFloor, SharedRow, SharerKeys, SharingRecord, SignedRow, UserKeys, UserKeysPublic,
+    decrypt_shared_item, ik_commit, open_share, rekey_shared_item, reseal_with_new_ik, seal_share,
+    sign_shared_row, verify_grant, verify_shared_row,
 };
 use ferret_core::testing::item::{intermediate, seal_plaintext};
 use ferret_core::testing::keys::derived_keys;
@@ -48,6 +48,22 @@ fn item_id(b: u8) -> ItemId {
 
 fn share_id(b: u8) -> ShareId {
     ShareId::from_bytes([b; 16])
+}
+
+/// The book with each `(share, recipient)` recorded as an own share of the
+/// test item, at the recipient's generation.
+fn owning(book: &ContactBook, shares: &[(u8, &UserKeysPublic)]) -> ContactBook {
+    let mut book = book.clone();
+    for (id, recipient) in shares {
+        book.add_share(OwnShare {
+            share_id: share_id(*id),
+            item_id: item_id(0x71),
+            recipient: recipient.account_id,
+            key_generation: recipient.key_generation,
+        })
+        .unwrap();
+    }
+    book
 }
 
 fn sharer_ctx() -> VaultContext {
@@ -909,7 +925,7 @@ fn an_item_of_a_newer_schema_can_still_be_stopped() {
         &mut rng("stop future"),
         &w.sharer,
         &w.me(),
-        &w.sharer_book,
+        &owning(&w.sharer_book, &[(0x81, &w.recipient_public)]),
         &none(),
         &own_row(&item),
         &[RemainingShare {
@@ -954,8 +970,15 @@ fn a_stop_rekeys_reseals_the_confirmed_and_ends_the_others() {
     let gone = keys_of(([0x6c; 32], [0x6d; 32]))
         .public(account(0x37), 1)
         .unwrap();
-    let mut book = w.sharer_book.clone();
-    book.confirm("changed@example.test", changed_old, 4)
+    let mut book = owning(
+        &w.sharer_book,
+        &[
+            (0x91, &changed_old),
+            (0x92, &w.recipient_public),
+            (0x93, &gone),
+        ],
+    );
+    book.confirm("changed@example.test", changed_old.clone(), 4)
         .unwrap();
     let remaining = [
         RemainingShare {
@@ -1080,7 +1103,14 @@ fn a_stop_ends_a_recipient_the_pins_refuse_or_whose_keys_are_forged() {
     let third = keys_of(([0x72; 32], [0x73; 32]))
         .public(account(0x39), 1)
         .unwrap();
-    let mut book = w.sharer_book.clone();
+    let mut book = owning(
+        &w.sharer_book,
+        &[
+            (0x94, &w.recipient_public),
+            (0x95, &forged_keys),
+            (0x96, &third),
+        ],
+    );
     book.confirm("forged@example.test", forged_keys, 5).unwrap();
     book.confirm("third@example.test", third.clone(), 6)
         .unwrap();
@@ -1159,6 +1189,133 @@ fn a_stop_refuses_a_share_or_a_recipient_listed_twice() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn a_rekey_seals_only_to_the_users_own_shares() {
+    let w = world();
+    // Carol is a confirmed contact, but the user never shared the item with
+    // Carol: the server lists a share to Carol anyway.
+    let carol = keys_of(([0x74; 32], [0x75; 32]))
+        .public(account(0x3a), 1)
+        .unwrap();
+    let mut book = owning(&w.sharer_book, &[(0xa1, &w.recipient_public)]);
+    book.confirm("carol@example.test", carol.clone(), 7)
+        .unwrap();
+    // Entries that do not vouch for what the server lists: another item,
+    // another recipient, a newer generation than the server shows.
+    for (id, item, recipient, generation) in [
+        (0xa3, item_id(0x72), carol.account_id, 1),
+        (0xa4, item_id(0x71), account(0x3b), 1),
+        (0xa5, item_id(0x71), carol.account_id, 2),
+    ] {
+        let mut b = book.clone();
+        b.add_share(OwnShare {
+            share_id: share_id(id),
+            item_id: item,
+            recipient,
+            key_generation: generation,
+        })
+        .unwrap();
+        let r = rekey_shared_item(
+            &mut rng("entry"),
+            &w.sharer,
+            &w.me(),
+            &b,
+            &none(),
+            &own_row(&w.item),
+            &[RemainingShare {
+                share_id: share_id(id),
+                recipient: &carol,
+            }],
+        )
+        .unwrap();
+        assert!(r.reseal.is_empty(), "{id:#x}");
+        assert_eq!(r.unknown, vec![share_id(id)], "{id:#x}");
+        assert!(r.ended.is_empty(), "{id:#x}");
+    }
+    // Draws: IK, wrap nonce, body nonce, and one ephemeral key: only the
+    // user's own share is sealed to.
+    let mut draws = ReplayRng::new(vec![
+        vec![0xe1; 32],
+        vec![0xe2; 24],
+        vec![0xe3; 24],
+        vec![0xe4; 32],
+    ]);
+    let r = rekey_shared_item(
+        &mut draws,
+        &w.sharer,
+        &w.me(),
+        &book,
+        &none(),
+        &own_row(&w.item),
+        &[
+            RemainingShare {
+                share_id: share_id(0xa2),
+                recipient: &carol,
+            },
+            RemainingShare {
+                share_id: share_id(0xa1),
+                recipient: &w.recipient_public,
+            },
+        ],
+    )
+    .unwrap();
+    draws.finish().unwrap();
+    assert_eq!(r.unknown, vec![share_id(0xa2)]);
+    assert!(r.ended.is_empty());
+    assert_eq!(r.reseal.len(), 1);
+    assert_eq!(r.reseal[0].share_id, share_id(0xa1));
+    assert_eq!(r.reseal[0].recipient, w.recipient_public.account_id);
+    // A book with no own share seals to nobody.
+    let r = rekey_shared_item(
+        &mut rng("none"),
+        &w.sharer,
+        &w.me(),
+        &w.sharer_book,
+        &none(),
+        &own_row(&w.item),
+        &[RemainingShare {
+            share_id: share_id(0xa1),
+            recipient: &w.recipient_public,
+        }],
+    )
+    .unwrap();
+    assert!(r.reseal.is_empty());
+    assert_eq!(r.unknown, vec![share_id(0xa1)]);
+}
+
+#[test]
+fn a_rekey_refuses_more_than_ten_remaining_shares() {
+    let w = world();
+    let people: Vec<UserKeysPublic> = (0..11u8)
+        .map(|n| {
+            keys_of(([0x80 + n; 32], [0x90 + n; 32]))
+                .public(account(0x40 + n), 1)
+                .unwrap()
+        })
+        .collect();
+    let remaining: Vec<RemainingShare<'_>> = people
+        .iter()
+        .enumerate()
+        .map(|(n, p)| RemainingShare {
+            share_id: share_id(0xb0 + u8::try_from(n).unwrap()),
+            recipient: p,
+        })
+        .collect();
+    assert_eq!(
+        rekey_shared_item(
+            &mut ReplayRng::new(vec![]),
+            &w.sharer,
+            &w.me(),
+            &w.sharer_book,
+            &none(),
+            &own_row(&w.item),
+            &remaining,
+        )
+        .err(),
+        Some(Error::Malformed(ferret_core::MalformedKind::Entries))
+    );
 }
 
 #[test]
@@ -1815,6 +1972,16 @@ fn run_share_case(case: &Case, rng: &mut ReplayRng) -> Result<Outcome, Error> {
             for (n, c) in i["confirmed"].as_array().unwrap().iter().enumerate() {
                 book.confirm(&format!("c{n}@example.test"), public_of(c), 1)
                     .unwrap();
+            }
+            // The remaining shares are the user's own: the book holds them
+            // (a case the core refuses anyway may not fit the book).
+            for r in &remaining {
+                let _ = book.add_share(OwnShare {
+                    share_id: r.share_id,
+                    item_id: ItemId::from_bytes(hexn(&i["item_id"])),
+                    recipient: r.recipient.account_id,
+                    key_generation: r.recipient.key_generation,
+                });
             }
             let keys = keys_in(i);
             let own = public_of(&i["own"]);

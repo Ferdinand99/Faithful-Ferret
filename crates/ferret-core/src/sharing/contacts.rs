@@ -14,8 +14,16 @@
 //!   "contacts": [ { "a": bytes(16), "e": text, "s": bytes(32), "x": bytes(32),
 //!                   "g": u64, "v": u64 } ],
 //!   "floors_epoch": u64,
-//!   "floors": [ { "a": bytes(16), "f": [ bytes(24): item_id ‖ u64be rev ] } ] }
+//!   "floors": [ { "a": bytes(16), "f": [ bytes(24): item_id ‖ u64be rev ] } ],
+//!   "shares": [ bytes(56): share_id ‖ item_id ‖ recipient_id ‖
+//!               u64be key_generation ]? }
 //! ```
+//!
+//! `shares` are the account's own shares, as the user made them on any of
+//! their devices: only a share in the book is ever sealed to again (a re-key,
+//! a stop, a resume), so the server cannot make the client seal an item key
+//! to an account the user did not choose. A book without the key holds no
+//! own share; the key is written only when it has one.
 //!
 //! Unknown keys of the book, of a contact and of a sharer's floors are kept
 //! and written back after the known keys, in the order they were read.
@@ -35,11 +43,12 @@
 
 use crate::cbor::{self, Entries, Value};
 use crate::error::{Error, InputError, MalformedKind};
-use crate::ids::{AccountId, ItemId};
+use crate::ids::{AccountId, ItemId, ShareId};
 use crate::item::pad::{MAX_PLAINTEXT, pad, unpad};
 use crate::keys::UnlockedVault;
 use crate::prim::aead::{aead_open, aead_seal};
 use crate::rng::SecureRng;
+use crate::sharing::share::ShareGrant;
 use crate::sharing::user_keys::{
     PinnedKeys, UserKeysPublic, check_generation, verify_user_keys_public,
 };
@@ -50,6 +59,11 @@ use zeroize::Zeroizing;
 pub const MAX_CONTACTS: usize = 100;
 /// The most floors a book holds, over all sharers.
 pub const MAX_FLOORS: usize = 1_000;
+/// The most own shares a book holds (the most shares one account makes).
+pub const MAX_OWN_SHARES: usize = 1_000;
+/// The most own shares of one item (an item is shared with at most 10
+/// people).
+pub const MAX_SHARES_PER_ITEM: usize = 10;
 /// The longest e-mail of a contact, in bytes.
 pub const MAX_EMAIL_BYTES: usize = 254;
 /// The `schema` this version reads and writes.
@@ -99,12 +113,68 @@ pub struct SharerFloors {
     pub extra: Vec<(String, Value)>,
 }
 
+/// One share the account made: the share, the item and the recipient with
+/// the generation of the recipient's keys the share was made for.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct OwnShare {
+    /// The share.
+    pub share_id: ShareId,
+    /// The shared item.
+    pub item_id: ItemId,
+    /// The account it is shared with.
+    pub recipient: AccountId,
+    /// The recipient's generation the share was made or last sealed for.
+    pub key_generation: u64,
+}
+
+impl OwnShare {
+    /// Whether this entry vouches for a share the server lists: the same
+    /// share, item and recipient, and keys of this generation or a newer
+    /// one.
+    pub fn vouches(
+        &self,
+        share_id: &ShareId,
+        item_id: &ItemId,
+        recipient: &AccountId,
+        key_generation: u64,
+    ) -> bool {
+        self.share_id == *share_id
+            && self.item_id == *item_id
+            && self.recipient == *recipient
+            && key_generation >= self.key_generation
+    }
+
+    fn from_bytes(b: &[u8]) -> Result<Self, Error> {
+        let b: &[u8; 56] = b.try_into().map_err(|_| bad())?;
+        let (share, rest) = b.split_first_chunk::<16>().ok_or_else(bad)?;
+        let (item, rest) = rest.split_first_chunk::<16>().ok_or_else(bad)?;
+        let (recipient, generation) = rest.split_first_chunk::<16>().ok_or_else(bad)?;
+        let generation: [u8; 8] = generation.try_into().map_err(|_| bad())?;
+        Ok(Self {
+            share_id: ShareId::from_bytes(*share),
+            item_id: ItemId::from_bytes(*item),
+            recipient: AccountId::from_bytes(*recipient),
+            key_generation: u64::from_be_bytes(generation),
+        })
+    }
+
+    fn to_value(self) -> Value {
+        let mut b = Vec::with_capacity(56);
+        b.extend_from_slice(self.share_id.as_bytes());
+        b.extend_from_slice(self.item_id.as_bytes());
+        b.extend_from_slice(self.recipient.as_bytes());
+        b.extend_from_slice(&self.key_generation.to_be_bytes());
+        Value::Bytes(b)
+    }
+}
+
 /// The contact book of an account.
 #[derive(Clone, PartialEq, Eq)]
 pub struct ContactBook {
     contacts: Vec<Contact>,
     floors_epoch: u64,
     floors: Vec<SharerFloors>,
+    shares: Vec<OwnShare>,
     extra: Vec<(String, Value)>,
 }
 
@@ -132,6 +202,7 @@ impl core::fmt::Debug for ContactBook {
             .field("contacts", &self.contacts.len())
             .field("floors_epoch", &self.floors_epoch)
             .field("floors", &self.floor_count())
+            .field("shares", &self.shares.len())
             .finish_non_exhaustive()
     }
 }
@@ -262,8 +333,78 @@ impl ContactBook {
             contacts: Vec::new(),
             floors_epoch: 0,
             floors: Vec::new(),
+            shares: Vec::new(),
             extra: Vec::new(),
         }
+    }
+
+    /// The account's own shares, in the order they were made.
+    pub fn own_shares(&self) -> &[OwnShare] {
+        &self.shares
+    }
+
+    /// The entry of an own share, if the book holds it.
+    pub fn own_share(&self, share_id: &ShareId) -> Option<&OwnShare> {
+        self.shares.iter().find(|s| s.share_id == *share_id)
+    }
+
+    /// Records a share the user makes. An entry of the same share, or of the
+    /// same item and recipient (one account holds at most one share of an
+    /// item), is replaced. An 11th share of an item, a 1 001st share, or a
+    /// book that would not fit any more is `contacts_full`, and the book is
+    /// left as it was.
+    ///
+    /// Spec: Fase 1 § 4.4 ("Sharing IK") and § 4.5.
+    pub fn add_share(&mut self, share: OwnShare) -> Result<(), Error> {
+        check_generation(share.key_generation)?;
+        let mut next = self.clone();
+        next.shares.retain(|s| {
+            s.share_id != share.share_id
+                && !(s.item_id == share.item_id && s.recipient == share.recipient)
+        });
+        let of_item = next
+            .shares
+            .iter()
+            .filter(|s| s.item_id == share.item_id)
+            .count();
+        if of_item >= MAX_SHARES_PER_ITEM || next.shares.len() >= MAX_OWN_SHARES {
+            return Err(Error::ContactsFull);
+        }
+        next.shares.push(share);
+        if !next.fits() {
+            return Err(Error::ContactsFull);
+        }
+        *self = next;
+        Ok(())
+    }
+
+    /// After a re-key of `item` (a stop, a resume, a re-key of the upkeep,
+    /// a resurrection): the item's own shares are those `resealed` (each at
+    /// the generation it was sealed for now, never lower) and those `kept`
+    /// (shares that stay without a new grant: paused ones; 16-byte share ids
+    /// one after the other). Every other own share of the item goes: one the
+    /// stop ended, one whose recipient could not be sealed to, one a
+    /// deletion ended. Nothing is added. Returns whether the book changed.
+    pub fn after_rekey(&mut self, item: &ItemId, resealed: &[ShareGrant], kept: &[u8]) -> bool {
+        let mut changed = false;
+        self.shares.retain_mut(|s| {
+            if s.item_id != *item || kept.chunks(16).any(|k| k == s.share_id.as_bytes()) {
+                return true;
+            }
+            match resealed.iter().find(|g| g.share_id == s.share_id) {
+                Some(g) if g.key_generation > s.key_generation => {
+                    s.key_generation = g.key_generation;
+                    changed = true;
+                    true
+                }
+                Some(_) => true,
+                None => {
+                    changed = true;
+                    false
+                }
+            }
+        });
+        changed
     }
 
     /// The contacts, in the order of the book.
@@ -657,10 +798,21 @@ impl ContactBook {
             }
             floors.push(g);
         }
+        let mut shares: Vec<OwnShare> = Vec::new();
+        if let Some(list) = e.take("shares") {
+            let list = list.into_array().map_err(|_| bad())?;
+            if list.len() > MAX_OWN_SHARES {
+                return Err(bad());
+            }
+            for v in list {
+                shares.push(OwnShare::from_bytes(&v.into_bytes().map_err(|_| bad())?)?);
+            }
+        }
         Ok(Self {
             contacts,
             floors_epoch,
             floors,
+            shares,
             extra: e.into_rest(),
         })
     }
@@ -680,6 +832,12 @@ impl ContactBook {
                 Value::Array(self.floors.iter().map(SharerFloors::to_value).collect()),
             ),
         ];
+        if !self.shares.is_empty() {
+            m.push((
+                "shares".to_owned(),
+                Value::Array(self.shares.iter().map(|s| s.to_value()).collect()),
+            ));
+        }
         m.extend(self.extra.iter().cloned());
         Value::Map(m)
     }

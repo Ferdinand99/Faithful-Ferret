@@ -20,7 +20,7 @@ use crate::groups::{generator, invalid_case, pattern, valid_case};
 use crate::{Error, render};
 use ferret_core::cbor::{Value as Cbor, encode};
 use ferret_core::sharing::{
-    ContactBook, ItemRow, PinnedKeys, RemainingShare, ShareGrant, SharedFloor, SharedRow,
+    ContactBook, ItemRow, OwnShare, PinnedKeys, RemainingShare, ShareGrant, SharedFloor, SharedRow,
     SharerKeys, SharingRecord, SignedRow, UserKeys, UserKeysPublic, decrypt_shared_item, ik_commit,
     open_share, rekey_shared_item, seal_share, sign_shared_row, verify_grant, verify_shared_row,
 };
@@ -319,6 +319,21 @@ fn book_with(keys: &[&UserKeysPublic]) -> Result<ContactBook, Error> {
         book.confirm(&format!("c{n}@example.test"), (*k).clone(), 1)?;
     }
     Ok(book)
+}
+
+/// `book` with the remaining shares recorded as the user's own shares of
+/// `item` (the runners do the same: the remaining shares of a re-key case
+/// are the user's own). A case the core refuses anyway may not fit.
+fn owning(mut book: ContactBook, item: ItemId, remaining: &[RemainingShare<'_>]) -> ContactBook {
+    for r in remaining {
+        let _ = book.add_share(OwnShare {
+            share_id: r.share_id,
+            item_id: item,
+            recipient: r.recipient.account_id,
+            key_generation: r.recipient.key_generation,
+        });
+    }
+    book
 }
 
 /// What every case of the file starts from.
@@ -1302,7 +1317,6 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
     ];
     let confirmed_set = [&recipient_pub, &changed_old];
     for (id, title, sealed, remaining, draws) in rekey_cases {
-        let book = book_with(&confirmed_set)?;
         let rem: Vec<RemainingShare<'_>> = remaining
             .iter()
             .map(|(s, k)| RemainingShare {
@@ -1310,6 +1324,7 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
                 recipient: k,
             })
             .collect();
+        let book = owning(book_with(&confirmed_set)?, f.item_id, &rem);
         let r = rekey_shared_item(
             &mut ReplayRng::new(draws.clone()),
             &sv,
@@ -1405,7 +1420,7 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             &mut ReplayRng::new(vec![]),
             &sv,
             &who,
-            &book_with(&confirmed_set)?,
+            &owning(book_with(&confirmed_set)?, f.item_id, &rem),
             &SharingRecord::empty(),
             &row,
             &rem,

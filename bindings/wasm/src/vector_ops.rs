@@ -1469,9 +1469,9 @@ fn generator_ops(method: &str, i: &Value, rng: &mut ReplayRng) -> Result<Value, 
 mod sharing_ops {
     use super::{he, hn, hx, u64s, vault_of};
     use ferret_core::sharing::{
-        ContactBook, ItemRow, OpenedShare, OwnKeysPin, PinnedKeys, RemainingShare, SealedUserKeys,
-        ShareGrant, SharedFloor, SharedRow, SharerKeys, SharingRecord, UserKeys, UserKeysPublic,
-        decrypt_shared_item, ik_commit, new_user_keys, open_contacts, open_share,
+        ContactBook, ItemRow, OpenedShare, OwnKeysPin, OwnShare, PinnedKeys, RemainingShare,
+        SealedUserKeys, ShareGrant, SharedFloor, SharedRow, SharerKeys, SharingRecord, UserKeys,
+        UserKeysPublic, decrypt_shared_item, ik_commit, new_user_keys, open_contacts, open_share,
         open_sharing_record, open_user_keys, rekey_shared_item, seal_contacts, seal_share,
         seal_sharing_record, sharing_code, sign_shared_row, user_key_fingerprint, verify_grant,
         verify_shared_row, verify_user_keys_public,
@@ -1758,6 +1758,16 @@ mod sharing_ops {
                 for (n, c) in i["confirmed"].as_array().unwrap().iter().enumerate() {
                     book.confirm(&format!("c{n}@example.test"), public_of(c), 1)
                         .unwrap();
+                }
+                // The remaining shares are the user's own: the book holds
+                // them (a case the core refuses anyway may not fit).
+                for r in &remaining {
+                    let _ = book.add_share(OwnShare {
+                        share_id: r.share_id,
+                        item_id: ItemId::from_bytes(hn(&i["item_id"])),
+                        recipient: r.recipient.account_id,
+                        key_generation: r.recipient.key_generation,
+                    });
                 }
                 let keys = keys_in(i);
                 let own = public_of(&i["own"]);
