@@ -171,6 +171,9 @@ async function rekeyOpen(env, handle, itemId, out, stop, afterRestore) {
   const ofItem = out.shares.filter((/** @type {any} */ s) => s.item_id === itemId && !stop.includes(s.share_id));
   const active = ofItem.filter((/** @type {any} */ s) => !s.paused);
   const keep = idsOf(ofItem.filter((/** @type {any} */ s) => s.paused).map((/** @type {any} */ s) => s.share_id));
+  // The newest book first: a share another device of the user made since this one read the book is the user's own, and a
+  // re-key with an older book would end it as unknown. A book that cannot be read now leaves the one that is open.
+  await loadContacts(env).catch(() => {});
   const made = await bookTurn(env, async () => {
     let m;
     try {
@@ -345,6 +348,7 @@ async function resumeOnce(env, shareId) {
     const ofItem = out.shares.filter((/** @type {any} */ s) => s.item_id === itemId);
     const keep = ofItem.filter((/** @type {any} */ s) => !s.paused || s.share_id === shareId);
     const stillPaused = idsOf(ofItem.filter((/** @type {any} */ s) => s.paused && s.share_id !== shareId).map((/** @type {any} */ s) => s.share_id));
+    await loadContacts(env).catch(() => {}); // the newest book first, as for a stop
     const opened = await guard.open(itemId);
     /** @type {string[]} */
     let cannot = [];

@@ -325,3 +325,39 @@ test("a_write_refused_under_the_current_keys_reads_them_again_and_goes_once_more
   const toCid = [...w.server.shares.values()].find((sh) => sh.item === item && sh.recipient === w.cid).id;
   await assert.rejects(stopSharing(w.env, item, [toCid]), (e) => e instanceof ApiError && e.code === "grant_invalid");
 });
+
+test("a_withheld_rekey_due_after_the_only_recipients_deletion_still_re_keys_at_the_next_write", async () => {
+  const w = await world();
+  const item = newItem();
+  w.write(item);
+  const toBea = await w.share(item, w.bea);
+  await maintainShares({ ...w.env, own: w.sharer.own });
+  const commitBea = w.server.sigs.get(`${w.ada}.${item}`).ik_commit;
+  // Bea's account is deleted: the server ends the share, and a lying server leaves `rekey_due` out of the outgoing list.
+  w.server.shares.delete(toBea);
+  w.server.rekeyDue.delete(`${w.ada}.${item}`);
+  let done = await maintainShares({ ...w.env, own: w.sharer.own });
+  assert.deepEqual(acts(done), { signed: [], rekeyed: [], skipped: [] }, "no new version yet: Bea holds only what she had");
+  // Ada's next write: a row under the item key Bea held, of an item with no share left, is re-keyed, never signed as it is.
+  w.write(item, { item_type: "login", name: "Netflix (new)" });
+  const stops = w.requests("POST", "/api/sharing/stop");
+  done = await maintainShares({ ...w.env, own: w.sharer.own });
+  assert.deepEqual(done.rekeyed, [item]);
+  assert.equal(w.requests("POST", "/api/sharing/stop"), stops + 1, "a re-key, in one request");
+  assert.equal(w.requests("PUT", "/api/sharing/row-sig"), 0, "and no signature of the row under the old key");
+  assert.notEqual(w.server.sigs.get(`${w.ada}.${item}`)?.ik_commit, commitBea, "the version after the deletion is under another item key");
+});
+
+test("a_re_key_reads_the_newest_book_first", async () => {
+  const w = await world();
+  const item = newItem();
+  w.write(item);
+  const toBea = await w.share(item, w.bea);
+  // A share another device of the user made since this one read the book is in the server's book: a stop reads it before the
+  // re-key, so that share is the user's own there and is sealed again, never ended as unknown.
+  w.server.log.length = 0;
+  await stopSharing(w.env, item, [toBea]);
+  const sent = order(w);
+  const read = sent.indexOf("GET /api/sharing/contacts");
+  assert.ok(read >= 0 && read < sent.indexOf("POST /api/sharing/stop"), sent.join(", "));
+});
