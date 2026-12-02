@@ -480,6 +480,10 @@ pub fn row_sig_body(id: ItemId, signed: &SignedRow) -> Value {
     })
 }
 
+/// The item key the sharer's book entries in [`make_rekey`] say the grants
+/// are for (passed to the re-key as the signed row's key).
+const OWN_COMMIT: [u8; 32] = [0xc0; 32];
+
 /// A re-key of item `id` (at `sealed`) of `sharer`: the new row and the new
 /// grants of `remaining` (each confirmed).
 pub fn make_rekey(
@@ -504,6 +508,7 @@ pub fn make_rekey(
             item_id: id,
             recipient: r.recipient.account_id,
             key_generation: r.recipient.key_generation,
+            ik_commit: OWN_COMMIT,
         })
         .expect("an own share");
     }
@@ -515,6 +520,8 @@ pub fn make_rekey(
         &SharingRecord::empty(),
         &row_of(id, sealed),
         &remaining,
+        Some(&OWN_COMMIT),
+        None,
     )
     .expect("a re-key")
 }

@@ -46,13 +46,27 @@ fn item_id(b: u8) -> ItemId {
     ItemId::from_bytes([b; 16])
 }
 
+/// The item key the vector runner's book entries say the remaining shares'
+/// grants are for (the runner passes it as the signed row's key).
+const VECTOR_COMMIT: [u8; 32] = [0xc0; 32];
+
 fn share_id(b: u8) -> ShareId {
     ShareId::from_bytes([b; 16])
 }
 
 /// The book with each `(share, recipient)` recorded as an own share of the
-/// test item, at the recipient's generation.
+/// test item, at the recipient's generation, with a grant for the item key
+/// of the world's item (its `ik_commit`).
 fn owning(book: &ContactBook, shares: &[(u8, &UserKeysPublic)]) -> ContactBook {
+    owning_at(book, shares, world_commit())
+}
+
+/// [`owning`] with grants for the item key `commit`.
+fn owning_at(
+    book: &ContactBook,
+    shares: &[(u8, &UserKeysPublic)],
+    commit: [u8; 32],
+) -> ContactBook {
     let mut book = book.clone();
     for (id, recipient) in shares {
         book.add_share(OwnShare {
@@ -60,10 +74,31 @@ fn owning(book: &ContactBook, shares: &[(u8, &UserKeysPublic)]) -> ContactBook {
             item_id: item_id(0x71),
             recipient: recipient.account_id,
             key_generation: recipient.key_generation,
+            ik_commit: commit,
         })
         .unwrap();
     }
     book
+}
+
+/// The `ik_commit` of the world's item (rev 5).
+fn world_commit() -> [u8; 32] {
+    let w = world();
+    commit_of(&w, &w.item)
+}
+
+/// The `ik_commit` of a sealed row of the test item.
+fn commit_of(w: &World, item: &SealedItem) -> [u8; 32] {
+    let ik = intermediate(
+        &w.sharer,
+        item_id(0x71),
+        item.rev,
+        &item.envelope,
+        &item.tag,
+    )
+    .unwrap()
+    .ik;
+    ik_commit_by_hand(&ik)
 }
 
 fn sharer_ctx() -> VaultContext {
@@ -925,13 +960,19 @@ fn an_item_of_a_newer_schema_can_still_be_stopped() {
         &mut rng("stop future"),
         &w.sharer,
         &w.me(),
-        &owning(&w.sharer_book, &[(0x81, &w.recipient_public)]),
+        &owning_at(
+            &w.sharer_book,
+            &[(0x81, &w.recipient_public)],
+            commit_of(&w, &item),
+        ),
         &none(),
         &own_row(&item),
         &[RemainingShare {
             share_id: share_id(0x81),
             recipient: &w.recipient_public,
         }],
+        None,
+        None,
     )
     .unwrap();
     let after = decrypt_item(
@@ -1010,6 +1051,8 @@ fn a_stop_rekeys_reseals_the_confirmed_and_ends_the_others() {
         &none(),
         &own_row(&w.item),
         &remaining,
+        None,
+        None,
     )
     .unwrap();
     draws.finish().unwrap();
@@ -1044,6 +1087,8 @@ fn a_stop_rekeys_reseals_the_confirmed_and_ends_the_others() {
         &none(),
         &own_row(&w.item),
         &[],
+        None,
+        None,
     )
     .unwrap();
     assert!(alone.reseal.is_empty() && alone.ended.is_empty());
@@ -1077,6 +1122,8 @@ fn a_stop_rekeys_reseals_the_confirmed_and_ends_the_others() {
                     ..own_row(&w.item)
                 },
                 &remaining,
+                None,
+                None,
             )
             .err(),
             Some(want)
@@ -1136,6 +1183,8 @@ fn a_stop_ends_a_recipient_the_pins_refuse_or_whose_keys_are_forged() {
         &record,
         &own_row(&w.item),
         &remaining,
+        None,
+        None,
     )
     .unwrap();
     assert_eq!(r.ended, vec![share_id(0x94), share_id(0x95)]);
@@ -1183,6 +1232,8 @@ fn a_stop_refuses_a_share_or_a_recipient_listed_twice() {
                 &none(),
                 &own_row(&w.item),
                 &remaining,
+                None,
+                None,
             )
             .err(),
             Some(Error::Malformed(ferret_core::MalformedKind::Entries)),
@@ -1215,6 +1266,7 @@ fn a_rekey_seals_only_to_the_users_own_shares() {
             item_id: item,
             recipient,
             key_generation: generation,
+            ik_commit: world_commit(),
         })
         .unwrap();
         let r = rekey_shared_item(
@@ -1228,6 +1280,8 @@ fn a_rekey_seals_only_to_the_users_own_shares() {
                 share_id: share_id(id),
                 recipient: &carol,
             }],
+            None,
+            None,
         )
         .unwrap();
         assert!(r.reseal.is_empty(), "{id:#x}");
@@ -1259,6 +1313,8 @@ fn a_rekey_seals_only_to_the_users_own_shares() {
                 recipient: &w.recipient_public,
             },
         ],
+        None,
+        None,
     )
     .unwrap();
     draws.finish().unwrap();
@@ -1279,10 +1335,145 @@ fn a_rekey_seals_only_to_the_users_own_shares() {
             share_id: share_id(0xa1),
             recipient: &w.recipient_public,
         }],
+        None,
+        None,
     )
     .unwrap();
     assert!(r.reseal.is_empty());
     assert_eq!(r.unknown, vec![share_id(0xa1)]);
+}
+
+#[test]
+fn a_stop_leaves_the_stopped_share_at_the_old_item_key_so_no_book_seals_to_it_again() {
+    let w = world();
+    let carol = keys_of(([0x74; 32], [0x75; 32]))
+        .public(account(0x3a), 1)
+        .unwrap();
+    let mut before = owning(
+        &w.sharer_book,
+        &[(0xc1, &w.recipient_public), (0xc2, &carol)],
+    );
+    before
+        .confirm("carol@example.test", carol.clone(), 7)
+        .unwrap();
+    // The stop of Carol's share: Bob's share is sealed to the new key, and the
+    // book moves Bob's entry to it and drops Carol's.
+    let stopped = rekey_shared_item(
+        &mut rng("stop carol"),
+        &w.sharer,
+        &w.me(),
+        &before,
+        &none(),
+        &own_row(&w.item),
+        &[RemainingShare {
+            share_id: share_id(0xc1),
+            recipient: &w.recipient_public,
+        }],
+        None,
+        None,
+    )
+    .unwrap();
+    let mut after = before.clone();
+    let mut drop = share_id(0xc2).as_bytes().to_vec();
+    drop.extend(stopped.unknown.iter().flat_map(|s| *s.as_bytes()));
+    assert!(after.after_rekey(
+        &item_id(0x71),
+        &stopped.row.ik_commit,
+        &stopped.reseal,
+        &drop
+    ));
+    assert_eq!(
+        after.own_share(&share_id(0xc1)).unwrap().ik_commit,
+        stopped.row.ik_commit
+    );
+    assert!(after.own_share(&share_id(0xc2)).is_none());
+    let both = [
+        RemainingShare {
+            share_id: share_id(0xc1),
+            recipient: &w.recipient_public,
+        },
+        RemainingShare {
+            share_id: share_id(0xc2),
+            recipient: &carol,
+        },
+    ];
+    // A device whose book never learned of the stop re-keys the row after it
+    // (the server lists Carol's share again): Carol's entry is at the key from
+    // before the stop, so nothing is sealed to her (nor, from that old book, to
+    // Bob: a book that old seals nothing).
+    let lagging = rekey_shared_item(
+        &mut rng("lagging"),
+        &w.sharer,
+        &w.me(),
+        &before,
+        &none(),
+        &own_row(&stopped.item),
+        &both,
+        None,
+        None,
+    )
+    .unwrap();
+    assert!(lagging.reseal.is_empty());
+    assert_eq!(lagging.unknown, vec![share_id(0xc1), share_id(0xc2)]);
+    // With the book after the stop, Bob is sealed to, Carol never.
+    let current = rekey_shared_item(
+        &mut rng("current"),
+        &w.sharer,
+        &w.me(),
+        &after,
+        &none(),
+        &own_row(&stopped.item),
+        &both,
+        None,
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        current
+            .reseal
+            .iter()
+            .map(|g| g.share_id)
+            .collect::<Vec<_>>(),
+        [share_id(0xc1)]
+    );
+    assert_eq!(current.unknown, vec![share_id(0xc2)]);
+    // A version this device sealed under a fresh key itself ("Keep mine"): the
+    // shares' grants are for the item's last signed key, which the caller names.
+    let kept = rekey_shared_item(
+        &mut rng("kept"),
+        &w.sharer,
+        &w.me(),
+        &after,
+        &none(),
+        &own_row(&w.item),
+        &both[..1],
+        Some(&stopped.row.ik_commit),
+        None,
+    )
+    .unwrap();
+    assert_eq!(kept.reseal.len(), 1);
+    // "Continue sharing" of a share whose grant is for an older key: the user's
+    // explicit choice seals to it.
+    let resumed = rekey_shared_item(
+        &mut rng("resumed"),
+        &w.sharer,
+        &w.me(),
+        &before,
+        &none(),
+        &own_row(&stopped.item),
+        &both[1..],
+        None,
+        Some(&share_id(0xc2)),
+    )
+    .unwrap();
+    assert_eq!(
+        resumed
+            .reseal
+            .iter()
+            .map(|g| g.share_id)
+            .collect::<Vec<_>>(),
+        [share_id(0xc2)]
+    );
 }
 
 #[test]
@@ -1312,6 +1503,8 @@ fn a_rekey_refuses_more_than_ten_remaining_shares() {
             &none(),
             &own_row(&w.item),
             &remaining,
+            None,
+            None,
         )
         .err(),
         Some(Error::Malformed(ferret_core::MalformedKind::Entries))
@@ -1650,6 +1843,8 @@ fn a_shared_row_must_be_signed_by_the_sharer_and_under_the_grants_key() {
                 &none(),
                 &own_row(&w.item),
                 &[],
+                None,
+                None,
             )
             .err(),
             Some(want),
@@ -1981,6 +2176,7 @@ fn run_share_case(case: &Case, rng: &mut ReplayRng) -> Result<Outcome, Error> {
                     item_id: ItemId::from_bytes(hexn(&i["item_id"])),
                     recipient: r.recipient.account_id,
                     key_generation: r.recipient.key_generation,
+                    ik_commit: VECTOR_COMMIT,
                 });
             }
             let keys = keys_in(i);
@@ -1996,6 +2192,9 @@ fn run_share_case(case: &Case, rng: &mut ReplayRng) -> Result<Outcome, Error> {
                 &SharingRecord::empty(),
                 &own_row_of(i).view(),
                 &remaining,
+                // The runner's book holds the remaining shares at this key.
+                Some(&VECTOR_COMMIT),
+                None,
             )?;
             json!({
                 "item": { "rev": r.item.rev.to_string(), "envelope": he(&r.item.envelope), "tag": he(&r.item.tag) },

@@ -355,7 +355,9 @@ test("rekey_item_gives_a_new_ik_and_reseals_follow_it", () => {
   const { alice, bob } = pair();
   const item = aliceItem(alice);
   const { s, opened } = share(alice, bob, item);
-  const r = alice.vault.rekey_item(item.handle, [{ share_id: s.share_id, recipient: bob.pub }], false);
+  const r = alice.vault.rekey_item(item.handle, [{ share_id: s.share_id, recipient: bob.pub }], false, ids());
+  // Bob's entry in the book moves to the new item key (the book goes up before the request).
+  alice.vault.contacts_commit(r.book.rev);
   assert.equal(r.item.rev, 2);
   assert.notDeepEqual(r.ik_commit, s.ik_commit);
   assert.equal(r.reseal.length, 1);
@@ -376,7 +378,7 @@ test("rekey_item_gives_a_new_ik_and_reseals_follow_it", () => {
   // A stop of the only share, and a recipient whose key changed is ended, never resealed.
   const rotated = bob.vault.user_keys_rotate();
   bob.vault.user_keys_commit();
-  const ended = alice.vault.rekey_item(item.handle, [{ share_id: s.share_id, recipient: publicOf(bob.vault, rotated) }], false);
+  const ended = alice.vault.rekey_item(item.handle, [{ share_id: s.share_id, recipient: publicOf(bob.vault, rotated) }], false, ids());
   assert.deepEqual(ended.reseal, []);
   assert.deepEqual(ended.ended, [s.share_id]);
   // The re-key after a restore lowers the record's entry once per newer accepted epoch.
@@ -497,6 +499,8 @@ test("a_re_key_that_keeps_a_share_needs_the_book_and_a_stop_does_not", () => {
   const item = aliceItem({ vault });
   const keep = [{ share_id: fill(16, 0x91), recipient: publicOf(vault, up) }];
   assert.equal(code(() => vault.rekey_item(item.handle, keep, false)), "invalid_state");
+  // A stop is never made without the book (the stopped share must leave it); a re-key of this device alone is.
+  assert.equal(code(() => vault.rekey_item(item.handle, [], false, new Uint8Array(0))), "invalid_state");
   assert.equal(vault.rekey_item(item.handle, [], false).item.rev, 2);
 });
 
@@ -671,11 +675,13 @@ test("a_re_key_seals_only_to_shares_the_book_holds_and_a_stop_drops_them_first",
   assert.deepEqual(r.unknown, [injected], "the share the server made up is never sealed to");
   assert.deepEqual(r.ended, []);
   assert.deepEqual(r.reseal.map((g) => g.share_id), [s.share_id]);
-  assert.equal(r.book, null, "nothing of the book changes");
-  // A share the caller keeps without a new grant (a paused one) stays in the book.
-  assert.equal(alice.vault.rekey_item(item.handle, [], false, ids(s.share_id)).book, null);
+  assert.ok(r.book, "Bob's entry moves to the new item key");
+  alice.vault.contacts_commit(r.book.rev);
+  // A share the server's list did not show (another device made it meanwhile, or it is paused) stays in the book.
+  const unlisted = alice.vault.rekey_item(item.handle, [], false, ids());
+  assert.equal(unlisted.book, null, "nothing of the book changes");
   // A stop of Bob's share: the book without it goes up first; afterwards that share is unknown too.
-  const stopped = alice.vault.rekey_item(item.handle, [], false, ids());
+  const stopped = alice.vault.rekey_item(item.handle, [], false, ids(s.share_id));
   assert.ok(stopped.book && stopped.book.rev > 0, "the book without the share is staged");
   alice.vault.contacts_commit(stopped.book.rev);
   const after = alice.vault.rekey_item(item.handle, [{ share_id: s.share_id, recipient: bob.pub }], false, ids());
@@ -706,7 +712,7 @@ test("the_book_holds_the_users_shares_for_every_device", () => {
   assert.deepEqual(r.unknown, []);
   // A resurrection re-keys with nothing remaining and nothing kept: the item's shares leave the book (a deletion ended them),
   // so a server that lists the old share again afterwards gets no seal.
-  const resurrected = other.rekey_item(h, [], false, ids());
+  const resurrected = other.rekey_item(h, [], false, ids(item.id));
   other.contacts_commit(resurrected.book.rev);
   const gone = other.rekey_item(h, [{ share_id: s.share_id, recipient: bob.pub }], false, ids());
   assert.deepEqual(gone.unknown, [s.share_id]);
@@ -719,7 +725,7 @@ test("share_seal_refuses_a_row_under_another_item_key_than_the_last_signatures",
   const item = aliceItem(alice);
   share(alice, bob, item);
   // A stop gives the item a new key; the record holds its commitment.
-  const stopped = alice.vault.rekey_item(item.handle, [], false, ids());
+  const stopped = alice.vault.rekey_item(item.handle, [], false, ids(fill(16, 0x91)));
   alice.vault.contacts_commit(stopped.book.rev);
   // A version from before the stop (an older client's "Keep mine") is never sealed to anyone.
   const old = alice.vault.open_item(item.id, 1, item.sealed.envelope, item.sealed.tag);
@@ -759,4 +765,48 @@ test("a_contact_no_longer_in_the_book_can_be_forgotten_on_this_device", () => {
   assert.equal(deviceB.contact_candidate(first, "bob@example.test").state, "unknown");
   // An account the device neither has in the book nor pins is still refused.
   assert.equal(code(() => deviceB.contact_remove(fill(16, 0x77))), "invalid_input");
+});
+
+test("a_book_that_never_learned_of_a_stop_seals_nothing_to_the_stopped_share", () => {
+  const { alice, bob } = pair();
+  const carol = withKeys(otherAccount("sharing-stale-carol", 0x50));
+  confirm(alice, carol, "carol@example.test");
+  confirm(carol, alice, "alice@example.test");
+  const item = aliceItem(alice);
+  const toBob = share(alice, bob, item).s;
+  const toCarol = share(alice, carol, item, fill(16, 0x92)).s;
+  const before = alice.vault.contacts_seal(); // the book with both shares, as a device that lags behind holds it
+  alice.vault.contacts_rollback();
+  // Carol's share is stopped: Bob's moves to the new item key, Carol's leaves the book.
+  const stopped = alice.vault.rekey_item(item.handle, [{ share_id: toBob.share_id, recipient: bob.pub }], false, ids(toCarol.share_id));
+  alice.vault.contacts_commit(stopped.book.rev);
+  // Another device of Alice opens the book from before the stop and the row after it; the server lists Carol's share again.
+  const lagging = signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
+  lagging.sharing_record_open(null, 0);
+  lagging.user_keys_open(alice.up);
+  lagging.contacts_open(before.rev, before.blob);
+  const h = lagging.open_item(item.id, 2, stopped.item.envelope, stopped.item.tag);
+  const both = [{ share_id: toBob.share_id, recipient: bob.pub }, { share_id: toCarol.share_id, recipient: carol.pub }];
+  const r = lagging.rekey_item(h, both, false, ids());
+  assert.ok(!r.reseal.some((g) => g.share_id.every((b, n) => b === toCarol.share_id[n])), "nothing is sealed to the stopped share");
+  assert.ok(r.unknown.some((id) => id.every((b, n) => b === toCarol.share_id[n])));
+});
+
+test("a_share_another_device_made_stays_when_this_device_re_keys_without_it", () => {
+  const { alice, bob } = pair();
+  const item = aliceItem(alice);
+  const s = sealFor(alice, item, bob.pub, fill(16, 0x91));
+  alice.vault.contacts_commit(s.book.rev);
+  // Device B opens the book that holds the share, and re-keys the item from an outgoing list that does not show it yet.
+  const other = signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
+  other.sharing_record_open(null, 0);
+  other.user_keys_open(alice.up);
+  other.contacts_open(s.book.rev, s.book.blob);
+  const h = other.open_item(item.id, 1, item.sealed.envelope, item.sealed.tag);
+  assert.equal(other.rekey_item(h, [], false, ids()).book, null, "the share stays in the book");
+  // The server refuses that re-key (its list of shares changed): the item is opened again from the server's row, and the
+  // re-key that lists the share seals to it, as the entry was kept.
+  const again = other.open_item(item.id, 1, item.sealed.envelope, item.sealed.tag);
+  const listed = other.rekey_item(again, [{ share_id: s.share_id, recipient: bob.pub }], false, ids());
+  assert.deepEqual(listed.reseal.map((g) => g.share_id), [s.share_id]);
 });

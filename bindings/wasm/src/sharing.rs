@@ -1023,6 +1023,7 @@ impl Vault {
                 item_id: row.item_id,
                 recipient: recipient.account_id,
                 key_generation: recipient.key_generation,
+                ik_commit: signed.ik_commit,
             })?;
             let grant = seal_share(
                 &mut OsRng,
@@ -1100,11 +1101,18 @@ impl Vault {
     /// reading it, so an item of a newer schema can be stopped too.
     /// `remaining` is `[{ share_id, recipient }]`, the shares that stay, with
     /// the keys the server shows for each recipient now (`[]` for a stop of
-    /// every share). `keep` is the shares of the item that stay without a
-    /// new grant (16-byte ids, one after the other: the paused ones the
-    /// caller does not stop), or `null` for a re-key of this device alone
-    /// that leaves the book as it is (a kept version, re-keyed again with its
-    /// shares later).
+    /// every share). `drop` is the shares the caller ends (16-byte ids, one
+    /// after the other; the item's own id ends every share of it, as after a
+    /// deletion), or `null` for a re-key of this device alone that leaves
+    /// the book as it is (a kept version, re-keyed again with its shares
+    /// later); with a `drop`, the book must be open (`invalid_state`: a stop
+    /// is never made without the book). `signed_commit` is the `ik_commit` of
+    /// the item's last signed row as the outgoing list gives it: every grant
+    /// is made with a signed row, so the shares sealed to again are those
+    /// whose grants are for that key, also when the open row is under a fresh
+    /// one ("Keep mine", a restore from the trash); `null` takes the row's
+    /// key. `resumed` is the share the user continues ("Continue sharing"),
+    /// or `null`.
     ///
     /// Returns `{ item: { rev, envelope, tag }, ik_commit, row_sig, reseal:
     /// [{ share_id, key_generation, ik_seal, grant_sig }],
@@ -1112,13 +1120,14 @@ impl Vault {
     /// that the book holds as the user's own and whose recipient is still
     /// exactly confirmed gets a new grant; one whose recipient is not is in
     /// `ended` (that share ends too: name the person in the dialog); one the book
-    /// does not hold is in `unknown` (the server lists a share the user never
-    /// made: it is never sealed to; end it and warn). `book` is `null`, or
-    /// the contact book in which the item's own shares are only those
-    /// resealed (at the generations just sealed for) and those in `keep`
-    /// (`ContactBook::after_rekey`: a stopped share, one that ended, one a
-    /// deletion ended goes), kept aside as for `contact_confirm`: it goes up
-    /// before the stop. The open item holds the new row from then on.
+    /// does not hold with a grant for the row's item key is in `unknown` (the
+    /// server lists a share the user never made, or one a stop ended: it is
+    /// never sealed to; end it and warn). `book` is `null`, or the contact
+    /// book without the shares in `drop`, `ended` and `unknown`, and with the
+    /// resealed ones at the new item key (`ContactBook::after_rekey`; an
+    /// entry the server's list did not show stays), kept aside as for
+    /// `contact_confirm`: it goes up before the stop. The open item holds the
+    /// new row from then on.
     /// Keeping a share needs the contact book open (`contacts_open`):
     /// without it, a non-empty `remaining` is `invalid_state`.
     ///
@@ -1133,7 +1142,9 @@ impl Vault {
         handle: u32,
         remaining: JsValue,
         after_restore: bool,
-        keep: Option<Vec<u8>>,
+        drop: Option<Vec<u8>>,
+        signed_commit: Option<Vec<u8>>,
+        resumed: Option<Vec<u8>>,
     ) -> Result<JsValue, JsValue> {
         run(|| {
             let list: Vec<RemainingDto> = from_js_list(remaining)?;
@@ -1146,14 +1157,20 @@ impl Vault {
                     recipient: k,
                 })
                 .collect();
+            let signed_commit = signed_commit.as_deref().map(arr::<32>).transpose()?;
+            let resumed = resumed
+                .as_deref()
+                .map(arr::<16>)
+                .transpose()?
+                .map(ShareId::from_bytes);
             let inner = self.inner_mut()?;
             let row = own_row(inner.item(handle)?)?;
             let sharing = &inner.sharing;
             let held = sharing.held()?;
-            // A stop of every share never waits for the book; keeping a
-            // share needs the book its recipient is confirmed in.
+            // A re-key of this device alone seals to nobody and needs no book;
+            // keeping a share, and a stop, need the book.
             let empty = ContactBook::empty();
-            let book = match (&sharing.book, remaining.is_empty()) {
+            let book = match (&sharing.book, remaining.is_empty() && drop.is_none()) {
                 (Some(b), _) => &b.book,
                 (None, true) => &empty,
                 (None, false) => return Err(Error::InvalidState.into()),
@@ -1166,13 +1183,18 @@ impl Vault {
                 sharing.record_ref()?,
                 &row,
                 &remaining,
+                signed_commit.as_ref(),
+                resumed.as_ref(),
             )?;
-            // The book in which the item's own shares are the resealed and
-            // the kept ones.
-            let next = match (&sharing.book, keep) {
-                (Some(b), Some(keep)) => {
+            // The book without the shares that end, with the resealed ones at
+            // the new item key.
+            let next = match (&sharing.book, drop) {
+                (Some(b), Some(mut drop)) => {
+                    for s in r.ended.iter().chain(&r.unknown) {
+                        drop.extend_from_slice(s.as_bytes());
+                    }
                     let mut next = b.book.clone();
-                    next.after_rekey(&row.item_id, &r.reseal, &keep)
+                    next.after_rekey(&row.item_id, &r.row.ik_commit, &r.reseal, &drop)
                         .then_some(next)
                 }
                 _ => None,

@@ -15,15 +15,19 @@
 //!                   "g": u64, "v": u64 } ],
 //!   "floors_epoch": u64,
 //!   "floors": [ { "a": bytes(16), "f": [ bytes(24): item_id ‖ u64be rev ] } ],
-//!   "shares": [ bytes(56): share_id ‖ item_id ‖ recipient_id ‖
-//!               u64be key_generation ]? }
+//!   "shares": [ bytes(88): share_id ‖ item_id ‖ recipient_id ‖
+//!               u64be key_generation ‖ ik_commit ]? }
 //! ```
 //!
 //! `shares` are the account's own shares, as the user made them on any of
-//! their devices: only a share in the book is ever sealed to again (a re-key,
-//! a stop, a resume), so the server cannot make the client seal an item key
-//! to an account the user did not choose. A book without the key holds no
-//! own share; the key is written only when it has one.
+//! their devices, each with the `ik_commit` of the item key its current
+//! grant seals: only a share in the book whose grant is for the item key of
+//! the row being re-keyed is ever sealed to again (a re-key, a stop, a
+//! resume), so the server cannot make the client seal an item key to an
+//! account the user did not choose, nor to one a stop ended (a stop leaves
+//! that share's entry at the item key before the stop, also in a book that
+//! never learned of the stop). A book without the key holds no own share;
+//! the key is written only when it has one.
 //!
 //! Unknown keys of the book, of a contact and of a sharer's floors are kept
 //! and written back after the known keys, in the order they were read.
@@ -114,7 +118,8 @@ pub struct SharerFloors {
 }
 
 /// One share the account made: the share, the item and the recipient with
-/// the generation of the recipient's keys the share was made for.
+/// the generation of the recipient's keys the share was made for, and the
+/// `ik_commit` of the item key its current grant seals.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct OwnShare {
     /// The share.
@@ -125,45 +130,52 @@ pub struct OwnShare {
     pub recipient: AccountId,
     /// The recipient's generation the share was made or last sealed for.
     pub key_generation: u64,
+    /// The commitment to the item key the share's current grant seals.
+    pub ik_commit: [u8; 32],
 }
 
 impl OwnShare {
     /// Whether this entry vouches for a share the server lists: the same
-    /// share, item and recipient, and keys of this generation or a newer
-    /// one.
+    /// share, item and recipient, keys of this generation or a newer one,
+    /// and a grant for the item key `ik_commit` (`None`: the user's explicit
+    /// "Continue sharing" of this share, which seals to it anew).
     pub fn vouches(
         &self,
         share_id: &ShareId,
         item_id: &ItemId,
         recipient: &AccountId,
         key_generation: u64,
+        ik_commit: Option<&[u8; 32]>,
     ) -> bool {
         self.share_id == *share_id
             && self.item_id == *item_id
             && self.recipient == *recipient
             && key_generation >= self.key_generation
+            && ik_commit.is_none_or(|c| *c == self.ik_commit)
     }
 
     fn from_bytes(b: &[u8]) -> Result<Self, Error> {
-        let b: &[u8; 56] = b.try_into().map_err(|_| bad())?;
         let (share, rest) = b.split_first_chunk::<16>().ok_or_else(bad)?;
         let (item, rest) = rest.split_first_chunk::<16>().ok_or_else(bad)?;
-        let (recipient, generation) = rest.split_first_chunk::<16>().ok_or_else(bad)?;
-        let generation: [u8; 8] = generation.try_into().map_err(|_| bad())?;
+        let (recipient, rest) = rest.split_first_chunk::<16>().ok_or_else(bad)?;
+        let (generation, rest) = rest.split_first_chunk::<8>().ok_or_else(bad)?;
+        let ik_commit: [u8; 32] = rest.try_into().map_err(|_| bad())?;
         Ok(Self {
             share_id: ShareId::from_bytes(*share),
             item_id: ItemId::from_bytes(*item),
             recipient: AccountId::from_bytes(*recipient),
-            key_generation: u64::from_be_bytes(generation),
+            key_generation: u64::from_be_bytes(*generation),
+            ik_commit,
         })
     }
 
     fn to_value(self) -> Value {
-        let mut b = Vec::with_capacity(56);
+        let mut b = Vec::with_capacity(88);
         b.extend_from_slice(self.share_id.as_bytes());
         b.extend_from_slice(self.item_id.as_bytes());
         b.extend_from_slice(self.recipient.as_bytes());
         b.extend_from_slice(&self.key_generation.to_be_bytes());
+        b.extend_from_slice(&self.ik_commit);
         Value::Bytes(b)
     }
 }
@@ -378,31 +390,39 @@ impl ContactBook {
         Ok(())
     }
 
-    /// After a re-key of `item` (a stop, a resume, a re-key of the upkeep,
-    /// a resurrection): the item's own shares are those `resealed` (each at
-    /// the generation it was sealed for now, never lower) and those `kept`
-    /// (shares that stay without a new grant: paused ones; 16-byte share ids
-    /// one after the other). Every other own share of the item goes: one the
-    /// stop ended, one whose recipient could not be sealed to, one a
-    /// deletion ended. Nothing is added. Returns whether the book changed.
-    pub fn after_rekey(&mut self, item: &ItemId, resealed: &[ShareGrant], kept: &[u8]) -> bool {
+    /// After a re-key of `item` to the item key `ik_commit`: each share
+    /// `resealed` now has a grant for that key (its entry moves to it, and to
+    /// the generation it was sealed for, never lower), and the shares `drop`
+    /// names go (16-byte ids one after the other: the shares the re-key ends,
+    /// or the item's id for every share of it, as after a deletion). Every
+    /// other entry stays as it is, also one the server's list did not show
+    /// (a share another device made meanwhile). Nothing is added. Returns
+    /// whether the book changed.
+    pub fn after_rekey(
+        &mut self,
+        item: &ItemId,
+        ik_commit: &[u8; 32],
+        resealed: &[ShareGrant],
+        drop: &[u8],
+    ) -> bool {
         let mut changed = false;
         self.shares.retain_mut(|s| {
-            if s.item_id != *item || kept.chunks(16).any(|k| k == s.share_id.as_bytes()) {
+            if s.item_id != *item {
                 return true;
             }
-            match resealed.iter().find(|g| g.share_id == s.share_id) {
-                Some(g) if g.key_generation > s.key_generation => {
-                    s.key_generation = g.key_generation;
-                    changed = true;
-                    true
-                }
-                Some(_) => true,
-                None => {
-                    changed = true;
-                    false
-                }
+            let gone = drop
+                .chunks(16)
+                .any(|d| d == s.share_id.as_bytes() || d == s.item_id.as_bytes());
+            if let Some(g) = resealed.iter().find(|g| g.share_id == s.share_id)
+                && !gone
+            {
+                let generation = s.key_generation.max(g.key_generation);
+                changed |= generation != s.key_generation || s.ik_commit != *ik_commit;
+                s.key_generation = generation;
+                s.ik_commit = *ik_commit;
             }
+            changed |= gone;
+            !gone
         });
         changed
     }

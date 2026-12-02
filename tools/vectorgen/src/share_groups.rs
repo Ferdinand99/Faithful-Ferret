@@ -331,10 +331,15 @@ fn owning(mut book: ContactBook, item: ItemId, remaining: &[RemainingShare<'_>])
             item_id: item,
             recipient: r.recipient.account_id,
             key_generation: r.recipient.key_generation,
+            ik_commit: OWN_COMMIT,
         });
     }
     book
 }
+
+/// The item key the book entries of [`owning`] say the grants are for
+/// (passed to the re-key as the signed row's key).
+const OWN_COMMIT: [u8; 32] = [0xc0; 32];
 
 /// What every case of the file starts from.
 struct Fixture {
@@ -1176,6 +1181,8 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
         &SharingRecord::empty(),
         &row_of(&f, &f.item),
         &[],
+        Some(&OWN_COMMIT),
+        None,
     )?;
     let item_refusals: Vec<ItemRefusal<'_>> = vec![
         (
@@ -1333,6 +1340,8 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             &SharingRecord::empty(),
             &row_of(&f, sealed),
             &rem,
+            Some(&OWN_COMMIT),
+            None,
         )?;
         let new_ik = intermediate(&sv, f.item_id, r.item.rev, &r.item.envelope, &r.item.tag)?.ik;
         if new_ik.to_vec() != draws[0] {
@@ -1424,6 +1433,8 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             &SharingRecord::empty(),
             &row,
             &rem,
+            Some(&OWN_COMMIT),
+            None,
         ) {
             Ok(_) => return Err(format!("{id} re-keyed").into()),
             Err(e) => e.code(),

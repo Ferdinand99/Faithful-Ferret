@@ -1504,6 +1504,10 @@ mod sharing_ops {
         UserKeys::from_test_seeds(hn(&i["seed_s"]), hn(&i["seed_x"]))
     }
 
+    /// The item key the runner's book entries say the remaining shares'
+    /// grants are for (passed to the re-key as the signed row's key).
+    const OWN_COMMIT: [u8; 32] = [0xc0; 32];
+
     /// A book with the confirmed keys of the input (`null`: an empty book).
     fn book_of(v: &Value) -> ContactBook {
         let mut book = ContactBook::empty();
@@ -1767,6 +1771,7 @@ mod sharing_ops {
                         item_id: ItemId::from_bytes(hn(&i["item_id"])),
                         recipient: r.recipient.account_id,
                         key_generation: r.recipient.key_generation,
+                        ik_commit: OWN_COMMIT,
                     });
                 }
                 let keys = keys_in(i);
@@ -1782,6 +1787,8 @@ mod sharing_ops {
                     &SharingRecord::empty(),
                     &own_row_of(i).view(),
                     &remaining,
+                    Some(&OWN_COMMIT),
+                    None,
                 )?;
                 json!({
                     "item": { "rev": r.item.rev.to_string(), "envelope": he(&r.item.envelope), "tag": he(&r.item.tag) },

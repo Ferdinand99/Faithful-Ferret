@@ -288,7 +288,7 @@ export const BYTES_ARGS = {
   contact_remove: [[0, false, false]],
   share_seal: [[2, false, false], [3, true, false]],
   row_sign: [[1, true, false]],
-  rekey_item: [[3, true, false]],
+  rekey_item: [[3, true, false], [4, true, false], [5, true, false]],
 };
 
 /** Arguments that are master or export password text: a string is encoded. */

@@ -1199,6 +1199,7 @@ fn own_share(share: u32, item_n: u32, recipient: u32, generation: u64) -> OwnSha
         item_id: item(item_n),
         recipient: sharer(recipient),
         key_generation: generation,
+        ik_commit: [0x0c; 32],
     }
 }
 
@@ -1221,7 +1222,7 @@ fn the_books_own_shares_round_trip_and_only_the_users_own_vouch() {
     book.add_share(a).unwrap();
     book.add_share(b).unwrap();
     assert_eq!(book.own_shares(), [a, b]);
-    // Written after the floors, before the unknown keys; 56 bytes each.
+    // Written after the floors, before the unknown keys; 88 bytes each.
     let written = cbor::decode(&book.to_cbor().unwrap()).unwrap();
     let Cbor::Map(m) = &written else { panic!() };
     let keys: Vec<&str> = m.iter().map(|(k, _)| k.as_str()).collect();
@@ -1244,25 +1245,34 @@ fn the_books_own_shares_round_trip_and_only_the_users_own_vouch() {
     first.extend_from_slice(a.item_id.as_bytes());
     first.extend_from_slice(a.recipient.as_bytes());
     first.extend_from_slice(&2u64.to_be_bytes());
+    first.extend_from_slice(&[0x0c; 32]);
     assert_eq!(list[0], Cbor::Bytes(first));
     let blob = seal_contacts(&mut rng("shares"), &v, &book, 3).unwrap();
     assert_eq!(open_contacts(&v, 3, &blob).unwrap(), book);
     // Only the same share, item and recipient, at the entry's generation or
-    // a newer one, vouches.
+    // a newer one, with a grant for the item key given, vouches; `None` (the
+    // user's "Continue sharing") skips the item key.
     let e = book.own_share(&a.share_id).unwrap();
-    assert!(e.vouches(&a.share_id, &a.item_id, &a.recipient, 2));
-    assert!(e.vouches(&a.share_id, &a.item_id, &a.recipient, 3));
-    assert!(!e.vouches(&a.share_id, &a.item_id, &a.recipient, 1));
-    assert!(!e.vouches(&a.share_id, &item(2), &a.recipient, 2));
-    assert!(!e.vouches(&a.share_id, &a.item_id, &sharer(9), 2));
-    assert!(!e.vouches(&b.share_id, &a.item_id, &a.recipient, 2));
+    let key = Some(&[0x0c; 32]);
+    assert!(e.vouches(&a.share_id, &a.item_id, &a.recipient, 2, key));
+    assert!(e.vouches(&a.share_id, &a.item_id, &a.recipient, 3, key));
+    assert!(!e.vouches(&a.share_id, &a.item_id, &a.recipient, 1, key));
+    assert!(!e.vouches(&a.share_id, &item(2), &a.recipient, 2, key));
+    assert!(!e.vouches(&a.share_id, &a.item_id, &sharer(9), 2, key));
+    assert!(!e.vouches(&b.share_id, &a.item_id, &a.recipient, 2, key));
+    assert!(
+        !e.vouches(&a.share_id, &a.item_id, &a.recipient, 2, Some(&[0x0d; 32])),
+        "a grant for another item key"
+    );
+    assert!(e.vouches(&a.share_id, &a.item_id, &a.recipient, 2, None));
     // A new share to the same recipient of the same item replaces the entry.
     let again = own_share(3, 1, 1, 2);
     book.add_share(again).unwrap();
     assert_eq!(book.own_shares(), [b, again]);
-    // After a re-key of item 1: the resealed share moves up to the
-    // generation it was sealed for (never down), a kept one (paused) stays,
-    // every other share of the item goes, another item's stay.
+    // After a re-key of item 1 to the item key K: the resealed share moves to
+    // K and up to the generation it was sealed for (never down); exactly the
+    // shares named go; every other entry stays, also one the server's list
+    // did not show (a paused share, one another device made meanwhile).
     let other = own_share(4, 2, 1, 1);
     let paused = own_share(5, 1, 3, 1);
     book.add_share(other).unwrap();
@@ -1277,29 +1287,32 @@ fn the_books_own_shares_round_trip_and_only_the_users_own_vouch() {
         ik_seal: [0; 80],
         grant_sig: [0; 64],
     };
+    let k = [0x0e; 32];
     let unchanged = book.clone();
     assert!(!book.after_rekey(
         &item(1),
+        &[0x0c; 32],
         &[grant(&again, 2), grant(&b, 1)],
-        paused.share_id.as_bytes()
+        &[]
     ));
     assert_eq!(book, unchanged);
-    assert!(book.after_rekey(&item(1), &[grant(&again, 5)], paused.share_id.as_bytes()));
+    assert!(book.after_rekey(&item(1), &k, &[grant(&again, 5)], b.share_id.as_bytes()));
     assert_eq!(
         book.own_shares(),
         [
             OwnShare {
                 key_generation: 5,
+                ik_commit: k,
                 ..again
             },
             other,
             paused
         ]
     );
-    // A resurrection: nothing resealed, nothing kept.
-    assert!(book.after_rekey(&item(1), &[], &[]));
+    // A resurrection names the item: every share of it goes, another item's stay.
+    assert!(book.after_rekey(&item(1), &k, &[], item(1).as_bytes()));
     assert_eq!(book.own_shares(), [other]);
-    assert!(!book.after_rekey(&item(1), &[], &[]));
+    assert!(!book.after_rekey(&item(1), &k, &[], item(1).as_bytes()));
 }
 
 #[test]
@@ -1343,6 +1356,7 @@ fn a_book_with_malformed_own_shares_is_refused() {
         b.extend_from_slice(s.item_id.as_bytes());
         b.extend_from_slice(s.recipient.as_bytes());
         b.extend_from_slice(&s.key_generation.to_be_bytes());
+        b.extend_from_slice(&s.ik_commit);
         Cbor::Bytes(b)
     };
     let book = |shares: Cbor| {
@@ -1369,6 +1383,10 @@ fn a_book_with_malformed_own_shares_is_refused() {
         ),
         (
             "57 bytes",
+            Cbor::Array(vec![Cbor::Bytes(short[..57].to_vec())]),
+        ),
+        (
+            "89 bytes",
             Cbor::Array(vec![Cbor::Bytes([short.as_slice(), &[0]].concat())]),
         ),
         ("1 001 shares", Cbor::Array(many)),

@@ -364,6 +364,7 @@ const EXPECTED_BYTE_PATHS = [
   "rekey_item:reseal[].ik_seal",
   "rekey_item:reseal[].share_id",
   "rekey_item:row_sig",
+  "rekey_item:book.blob",
   "sharing_record_seal:",
   "sharing_record_open (stored):items[].item_id",
 ];
