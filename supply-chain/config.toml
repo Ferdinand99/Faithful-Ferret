@@ -409,9 +409,9 @@ criteria = "safe-to-deploy"
 notes = "Exempted 2026-10-30; review by 2027-04-30. No audit from the imported sets (Mozilla, Google, Bytecode Alliance) covers this version."
 
 [[exemptions.pin-project-lite]]
-version = "0.2.17"
+version = "0.2.19"
 criteria = "safe-to-deploy"
-notes = "Exempted 2026-10-30; review by 2027-04-30. No audit from the imported sets (Mozilla, Google, Bytecode Alliance) covers this version."
+notes = "Exempted 2026-12-02; review by 2027-06-02. No audit from the imported sets (Mozilla, Google, Bytecode Alliance) covers this version."
 
 [[exemptions.pkcs8]]
 version = "0.11.0"
