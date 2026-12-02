@@ -269,6 +269,7 @@ export function sharingData({ sync, engine, source = sharedSourceOf(sync) }) {
         recordFull: health?.recordFull === true,
         refused: Array.isArray(health?.refused) ? health.refused.length : 0,
         offline: health?.offline === true,
+        overfull: env()?.overfull ?? 0,
         ended: (env()?.ended ?? []).map((/** @type {any} */ e) => ({ shareId: e.shareId, email: e.email, name: nameOf(e.itemId), ...(e.why === "unknown" ? { why: "unknown" } : {}) })),
       };
     },

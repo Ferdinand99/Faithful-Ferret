@@ -86,6 +86,8 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
     freshFor: 0,
     /** When the keys were last read again from the server by `keysCheck` (the unlock read them). */
     keysReadAt: now(),
+    /** The items the server listed with more than 10 shares at the last run (left as they were). @type {string[]} */
+    overfull: /** @type {string[]} */ ([]),
   };
 
   /** @param {EndedShare[]} list */
@@ -167,6 +169,7 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
             now0.push(...unknownNow);
             endedNow.push(...now0);
             state.outgoing = done.shares.filter((share) => !gone.has(share.shareId));
+            state.overfull = done.overfull ?? [];
             remember(now0);
             // After a rotation every shared item is re-keyed under the new keys; one with a change waiting is done at a later run.
             if (rekeyAll && done.skipped.length === 0) state.rekeyAll = false;
@@ -250,8 +253,9 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
       const resurrect = why.resurrect === true;
       for (let tries = 0; ; tries += 1) {
         const made = await bookTurn(flows, async () => {
-          // `keep` empty: nothing stays of the item's shares in the book; `null`: the book is left as it is.
-          const m = await vault.rekey_item(below, [], false, resurrect ? new Uint8Array(0) : null);
+          // A resurrection names the item: none of its shares stays in the book (a deletion ended them); otherwise the book is
+          // left as it is, and the upkeep re-keys the version with the shares of the item's last signed key.
+          const m = await vault.rekey_item(below, [], false, resurrect ? itemId : null, null, null);
           return !m.book || (await putBook(flows, m.book)) ? m : null;
         });
         if (made !== null) {
@@ -303,6 +307,8 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
     running: () => state.running,
     outgoing: () => state.outgoing,
     lastError: () => state.lastError,
+    /** How many items the server listed with more than 10 shares at the last run (they were left as they were). */
+    overfull: () => state.overfull.length,
     ended: () => state.ended.map((e) => ({ ...e })),
     /** @param {string} shareId @returns {boolean} whether one was dismissed */
     dismissEnded(shareId) {

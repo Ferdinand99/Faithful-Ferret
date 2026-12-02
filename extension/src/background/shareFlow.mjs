@@ -86,13 +86,13 @@ export const SHARE_REASONS = Object.freeze({
   share_create: [
     "contact_unverified", "contact_key_changed", "no_sharing_keys", "not_found", "key_changed", "quota_exceeded", "pair_quota_exceeded",
     "conflict", "item_changed",
-    "dialog_gone", "offline", "throttled", "sync_pending", "record_full", "user_keys_missing", "keys_provisional", "shares_changed", "internal",
+    "dialog_gone", "offline", "throttled", "sync_pending", "record_full", "user_keys_missing", "keys_provisional", "shares_changed", "contacts_unreadable", "internal",
     "sync_not_running",
   ],
   share_outgoing: ["offline", "user_keys_missing", "throttled", "internal", "sync_not_running"],
   share_stop_preview: ["shares_changed", "offline", "user_keys_missing", "throttled", "internal", "sync_not_running"],
-  share_stop: ["sync_pending", "shares_changed", "item_changed", "stop_gone", "offline", "user_keys_missing", "keys_provisional", "throttled", "internal", "sync_not_running"],
-  share_resume: ["not_found", "key_changed", "sync_pending", "shares_changed", "offline", "user_keys_missing", "keys_provisional", "throttled", "internal", "sync_not_running"],
+  share_stop: ["sync_pending", "shares_changed", "contacts_unreadable", "item_changed", "stop_gone", "offline", "user_keys_missing", "keys_provisional", "throttled", "internal", "sync_not_running"],
+  share_resume: ["not_found", "key_changed", "contacts_unreadable", "sync_pending", "shares_changed", "offline", "user_keys_missing", "keys_provisional", "throttled", "internal", "sync_not_running"],
   sharing_overview: ["internal", "sync_not_running"],
   sharing_remove: ["contact_gone", "contacts_changed", "offline", "throttled", "internal", "sync_not_running"],
   sharing_dismiss: ["ended_gone", "internal", "sync_not_running"],
@@ -139,6 +139,7 @@ export class ShareFlowError extends Error {
  *   held?: () => string[],
  *   ended?: () => Array<{ shareId: string, itemId: string, email: string, why?: "unknown" }>,
  *   dismissEnded?: (shareId: string) => boolean,
+ *   overfull?: () => number,
  *   rotate?: () => Promise<{ code: string, ended: Array<{ shareId: string, itemId: string, email: string }> }>,
  * }} SharingEnv `held`: the items whose "Keep mine" or restore the engine holds until the sharing keys open; `ended` and
  *   `dismissEnded`: the shares a re-key of the sharer's side ended, named until dismissed
@@ -632,6 +633,8 @@ export function createShareFlow({
         book_older: env.health()?.bookCode === "contacts_older",
         // The book the server holds does not open here: never taken as an empty one, and said.
         book_unreadable: env.health()?.bookCode === "decrypt",
+        // An item the server lists with more than 10 shares was left as it is.
+        overfull: (env.overfull?.() ?? 0) > 0,
       };
     });
   }

@@ -214,6 +214,16 @@ test("the_sharing_page_says_when_the_contact_book_does_not_open_and_names_a_shar
   });
 });
 
+test("the_sharing_page_says_when_an_item_with_more_than_ten_shares_was_left_as_it_is", async () => {
+  await withDom(async () => {
+    const { root } = await page({
+      health: () => ({ restored: [], bookCode: null, recordUnreadable: false, recordFull: false, refused: 0, offline: false, ended: [], overfull: 1 }),
+    });
+    const notes = textOf(find(root, "sharing-notes"));
+    assert.ok(notes.includes("more than 10 shares"), notes);
+  });
+});
+
 test("the_sharing_route_needs_an_open_vault", async () => {
   assert.equal(route.path, "/sharing");
   assert.equal(route.menu, "account");

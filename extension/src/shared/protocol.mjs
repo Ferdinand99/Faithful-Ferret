@@ -1066,8 +1066,10 @@ export const UI_TYPES = defineTypes({
         book_older: boolean(),
         // The book the server holds does not open on this device (never taken as an empty one).
         book_unreadable: boolean(),
+        // An item the server lists with more than 10 shares was left as it is.
+        overfull: boolean(),
       },
-      { optional: ["reason", "contacts", "held", "ended", "unlock", "book_older", "book_unreadable"] },
+      { optional: ["reason", "contacts", "held", "ended", "unlock", "book_older", "book_unreadable", "overfull"] },
     ),
   },
   // "Remove" on a contact: the book without the person, uploaded (no share ends by it; her shares wait for a new

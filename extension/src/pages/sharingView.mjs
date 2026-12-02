@@ -375,13 +375,15 @@ export function createSharingSection(flow, texts, options = {}) {
   /**
    * @param {Array<{ ended_ref: string, item_name: string, email: string, unknown?: boolean }>} ended @param {boolean} [bookOlder] the
    * server showed an older contact book (refused) @param {boolean} [bookUnreadable] the server's book does not open on this device
+   * @param {boolean} [overfull] an item the server lists with more than 10 shares was left as it is
    */
-  function drawNotes(ended, bookOlder = false, bookUnreadable = false) {
+  function drawNotes(ended, bookOlder = false, bookUnreadable = false, overfull = false) {
     // The server showed an older contact book than this device has seen: refused, and said (an attack warning). A book that does
     // not open is never taken as an empty one, and is said too.
     const book = [
       ...(bookOlder ? [el("p", { class: "ff-sharing-note ff-sharing-warn", role: "alert", "data-role": "sharing-note", "data-note": "contacts_older" }, t("sharing.health.contacts_older"))] : []),
       ...(bookUnreadable ? [el("p", { class: "ff-sharing-note ff-sharing-warn", role: "alert", "data-role": "sharing-note", "data-note": "book_unreadable" }, t("sharing.health.book_unreadable"))] : []),
+      ...(overfull ? [el("p", { class: "ff-sharing-note ff-sharing-warn", role: "alert", "data-role": "sharing-note", "data-note": "overfull" }, t("sharing.health.overfull"))] : []),
     ];
     mount(notes, ...book, ...ended.map((e) => {
       const name = e.item_name === "" ? t("sharing.out.unnamed_item") : e.item_name;
@@ -538,7 +540,7 @@ export function createSharingSection(flow, texts, options = {}) {
       if (add.childNodes.length === 0) drawAdd();
     }
     if (overview !== null && overview.ok) {
-      drawNotes(overview.ended ?? [], overview.book_older === true, overview.book_unreadable === true);
+      drawNotes(overview.ended ?? [], overview.book_older === true, overview.book_unreadable === true, overview.overfull === true);
       drawHeld(overview.held ?? []);
     }
     if (out !== null) drawOutgoing(out);
@@ -547,7 +549,7 @@ export function createSharingSection(flow, texts, options = {}) {
     if (count !== null) summary.textContent = t("settings.sharing.summary", { count });
     if (overview !== null && overview.ok) {
       drawnUnlock = typeof overview.unlock === "number" ? overview.unlock : null;
-      drawnFrom.set("notes", JSON.stringify([overview.ended ?? [], overview.book_older === true, overview.book_unreadable === true]));
+      drawnFrom.set("notes", JSON.stringify([overview.ended ?? [], overview.book_older === true, overview.book_unreadable === true, overview.overfull === true]));
       drawnFrom.set("held", JSON.stringify(overview.held ?? []));
       drawnFrom.set("contacts", JSON.stringify((overview.contacts ?? []).map((/** @type {any} */ c) => ({ email: c.email, code: c.sharing_code, state: c.state, contactId: c.contact_id }))));
     }
@@ -580,8 +582,8 @@ export function createSharingSection(flow, texts, options = {}) {
       reopened();
       return;
     }
-    const notesNow = [overview.ended ?? [], overview.book_older === true, overview.book_unreadable === true];
-    if (changedPart("notes", notesNow)) drawNotes(notesNow[0], notesNow[1], notesNow[2]);
+    const notesNow = [overview.ended ?? [], overview.book_older === true, overview.book_unreadable === true, overview.overfull === true];
+    if (changedPart("notes", notesNow)) drawNotes(notesNow[0], notesNow[1], notesNow[2], notesNow[3]);
     if (changedPart("held", overview.held ?? [])) drawHeld(overview.held ?? []);
     const list = (overview.contacts ?? []).map((/** @type {any} */ c) => ({ email: c.email, code: c.sharing_code, state: c.state, contactId: c.contact_id }));
     if (!comparing && changedPart("contacts", list)) drawContacts(list);

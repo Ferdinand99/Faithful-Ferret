@@ -37,6 +37,47 @@ export function codeOf(accountId, keys) {
 }
 
 const hexOf = (/** @type {Uint8Array} */ b) => Buffer.from(b).toString("hex");
+
+/**
+ * A store of one object store per name in memory, with what the shared store's `run` uses of IndexedDB (a transaction that
+ * completes once the work is done; `get` and `put` requests that answer on the next turn). Enough for the meta record the
+ * flow reads and writes when it reads the contact book.
+ */
+function memoryStore() {
+  /** @type {Map<string, Map<string, any>>} */
+  const data = new Map();
+  /** @param {any} result */
+  const request = (result) => {
+    /** @type {any} */
+    const r = { result };
+    setTimeout(() => r.onsuccess?.(), 0);
+    return r;
+  };
+  const db = {
+    transaction: (/** @type {string[]} */ names) => {
+      /** @type {any} */
+      const tx = {
+        objectStore: (/** @type {string} */ name) => {
+          if (!data.has(name)) data.set(name, new Map());
+          const rows = /** @type {Map<string, any>} */ (data.get(name));
+          return {
+            get: (/** @type {any} */ key) => request(structuredClone(rows.get(JSON.stringify(key)))),
+            put: (/** @type {any} */ value) => {
+              rows.set(JSON.stringify([value.serverUrl, value.accountId, value.shareId]), structuredClone(value));
+              return request(undefined);
+            },
+          };
+        },
+        abort: () => setTimeout(() => tx.onabort?.(), 0),
+      };
+      void names;
+      // The transaction completes after the work's requests have answered.
+      setTimeout(() => setTimeout(() => setTimeout(() => tx.oncomplete?.(), 0), 0), 0);
+      return tx;
+    },
+  };
+  return { db };
+}
 const bytesOf = (/** @type {string} */ h) => Uint8Array.from(Buffer.from(h, "hex"));
 const b64uOf = (/** @type {string} */ s) => Uint8Array.from(Buffer.from(s, "base64url"));
 
@@ -83,6 +124,8 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
       return { shares: server.shares.map((s) => ({ ...s, recipient_keys: [...server.accounts.values()].find((a) => a.id === s.recipient_id)?.keys })), items };
     }
     if (method === "GET" && path === "/api/sharing/inbox") return { shares: server.inbox };
+    // The contact book: the fake core holds it; the server has none of its own (revision 0).
+    if (method === "GET" && path === "/api/sharing/contacts") return { rev: 0 };
     if (method === "POST" && path === "/api/sharing/lookup") {
       const found = server.accounts.get(parsed.email);
       if (!found) throw new ApiError(404, "not_found", null, { error: "not_found" });
@@ -154,6 +197,8 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
       core.candidates.set(pending, { id, email, wire });
       return { code: codeOf(id, wire), state, pending };
     },
+    // The book is the fake's own (`book`): opening the server's (revision 0) leaves it as it is.
+    contacts_open: () => undefined,
     contacts_list: () =>
       [...core.book.entries()].map(([id, c]) => ({
         account_id: bytesOf(id), email: c.email, key_generation: c.keys.key_generation, verified_at: 1, code: codeOf(id, c.keys), here: c.here, refused: c.refused === true,
@@ -199,8 +244,9 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
     ended: /** @type {Array<{ shareId: string, itemId: string, email: string }>} */ ([]) };
   /** The handles the guard opened, and closed. */
   const opened = { open: 0, closed: 0 };
+  const db = memoryStore();
   const env = {
-    api, client, store: { open: async () => ({}) }, scope: { serverUrl: "https://vault.example", accountId: ME },
+    api, client, store: { open: async () => db }, scope: { serverUrl: "https://vault.example", accountId: ME },
     guard: {
       pending: (/** @type {string} */ id) => pending.has(id),
       open: async (/** @type {string} */ id) => {
@@ -215,6 +261,7 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
     online: () => state.online,
     active: () => new Uint8Array(0),
     health: () => ({ offline: !state.online, waiting: state.waiting, refused: [], bookCode: /** @type {any} */ (state).bookCode ?? null }),
+    overfull: () => /** @type {any} */ (state).overfull ?? 0,
     received: () => received,
     own: () => own,
     refresh: async () => void (state.refreshes += 1),

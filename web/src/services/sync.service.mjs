@@ -842,6 +842,7 @@ export default {
           held: () => (typeof one.engine.heldChoices === "function" ? one.engine.heldChoices() : []),
           // The shares a re-key of the sharer's side ended (a rotation, an accepted restore, `rekey_due`): named until dismissed.
           ended: one.side.ended(),
+          overfull: one.side.overfull(),
           /** @param {string} shareId */
           dismissEnded: (shareId) => {
             if (one.side.dismissEnded(shareId)) announceSharing();

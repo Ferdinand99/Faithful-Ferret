@@ -636,6 +636,17 @@ test("the_overview_says_when_the_server_showed_an_older_contact_book", async () 
   assert.deepEqual(decode(encode("sharing_overview", unreadable, { id: "b".repeat(16), reply: true }), UI_TYPES, { reply: true }).body, unreadable);
 });
 
+test("the_overview_says_when_an_item_with_more_than_ten_shares_was_left_as_it_is", async () => {
+  const w = await shareWorld();
+  assert.equal((await w.call("sharing_overview", {})).overfull, false);
+  /** @type {any} */ (w.state).overfull = 1;
+  const reply = await w.call("sharing_overview", {});
+  assert.equal(reply.overfull, true);
+  const { load } = await (await import("./sessionHelpers.mjs")).pkg();
+  const { encode, decode, UI_TYPES } = await load("shared/protocol.mjs");
+  assert.deepEqual(decode(encode("sharing_overview", reply, { id: "c".repeat(16), reply: true }), UI_TYPES, { reply: true }).body, reply);
+});
+
 test("removing_a_contact_lets_a_new_comparison_take_older_keys", async () => {
   const w = await shareWorld();
   // Kari was confirmed at her second generation; she restored her account from a backup, so the server shows her first keys.

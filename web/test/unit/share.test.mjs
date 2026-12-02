@@ -264,7 +264,7 @@ test("a_resurrection_takes_the_items_shares_out_of_the_book", async () => {
   const toBea = await w.share(item, w.bea);
   // The seam's re-key of a version that brings the deleted item back keeps nothing of the item's shares in the book.
   const handle = w.clients[w.ada].openOwn(item);
-  const made = w.clients[w.ada].vault.rekey_item(handle, [], false, new Uint8Array(0));
+  const made = w.clients[w.ada].vault.rekey_item(handle, [], false, hex16.decode(item));
   assert.ok(made.book, "the book without the item's shares is staged");
   w.clients[w.ada].vault.contacts_commit(made.book.rev);
   assert.equal(w.clients[w.ada].bookShares()[toBea], undefined);
@@ -360,4 +360,76 @@ test("a_re_key_reads_the_newest_book_first", async () => {
   const sent = order(w);
   const read = sent.indexOf("GET /api/sharing/contacts");
   assert.ok(read >= 0 && read < sent.indexOf("POST /api/sharing/stop"), sent.join(", "));
+});
+
+test("a_share_another_device_made_stays_in_the_book_when_this_one_re_keys_without_it", async () => {
+  const w = await world();
+  const item = newItem();
+  w.write(item);
+  const toBea = await w.share(item, w.bea);
+  // The upkeep re-keys the item from an outgoing list that does not show the share (another device's POST is not in yet).
+  const hidden = w.server.shares.get(toBea);
+  w.server.shares.delete(toBea);
+  w.server.rekeyDue.add(`${w.ada}.${item}`);
+  await maintainShares({ ...w.env, own: w.sharer.own });
+  assert.ok(w.clients[w.ada].bookShares()[toBea], "the share stays in the book");
+  w.server.shares.set(toBea, hidden);
+});
+
+test("a_stop_is_refused_while_the_contact_book_cannot_be_read", async () => {
+  const w = await world();
+  const item = newItem();
+  w.write(item);
+  const toBea = await w.share(item, w.bea);
+  const stops = w.requests("POST", "/api/sharing/stop");
+  // The server's book does not open on this device.
+  const book = { ...w.server.account(w.ada).book };
+  w.server.account(w.ada).book = { rev: book.rev + 1, blob: book.blob };
+  await assert.rejects(stopSharing(w.env, item, [toBea]), (e) => e.code === "contacts_unreadable");
+  assert.equal(w.requests("POST", "/api/sharing/stop"), stops, "nothing was sent");
+  assert.ok(w.server.shares.has(toBea));
+  // The upkeep leaves the item for a later round instead of re-keying it with the book that is open.
+  w.server.rekeyDue.add(`${w.ada}.${item}`);
+  const done = await maintainShares({ ...w.env, own: w.sharer.own });
+  assert.deepEqual(done.skipped, [item]);
+  assert.equal(w.requests("POST", "/api/sharing/stop"), stops);
+  w.server.account(w.ada).book = book;
+});
+
+test("a_stop_on_a_version_under_a_fresh_key_seals_to_the_shares_of_the_last_signed_key", async () => {
+  const w = await world();
+  const item = newItem();
+  w.write(item);
+  const toBea = await w.share(item, w.bea);
+  const toCid = await w.share(item, w.cid);
+  const signed = w.server.sigs.get(`${w.ada}.${item}`).ik_commit;
+  // A "Keep mine" sealed the version under a fresh item key (the seam), and the user stops Cid's share before the upkeep ran.
+  const handle = w.clients[w.ada].openOwn(item);
+  const fresh = w.clients[w.ada].vault.rekey_item(handle, [], false, null);
+  w.clients[w.ada].vault.close_item(handle);
+  w.server.writeRow(w.ada, item, { rev: fresh.item.rev, blob: b64u.encode(fresh.item.envelope), tag: b64u.encode(fresh.item.tag) });
+  const result = await stopSharing(w.env, item, [toCid]);
+  assert.deepEqual(result, { ended: [], unknown: [] }, "Bea's grant is for the last signed key: sealed again, not ended");
+  assert.equal(w.clients[w.ada].state.rekeys.at(-1).signed, Buffer.from(b64u.decode(signed)).toString("hex"));
+  assert.ok(w.server.shares.has(toBea));
+  assert.equal(w.server.shares.has(toCid), false);
+});
+
+test("an_item_listed_with_more_than_ten_shares_is_left_alone_and_the_others_are_looked_after", async () => {
+  const w = await world();
+  const crowded = newItem();
+  const other = newItem();
+  w.write(crowded);
+  w.write(other);
+  await w.share(crowded, w.bea);
+  await w.share(other, w.bea);
+  for (let n = 0; n < 11; n += 1) {
+    const id = `${n.toString(16).padStart(2, "0")}`.repeat(16);
+    w.server.shares.set(id, { id, sharer: w.ada, item: crowded, recipient: w.cid, key_generation: 1, ik_seal: "A", grant_sig: "B", paused: false });
+  }
+  w.server.rekeyDue.add(`${w.ada}.${crowded}`);
+  w.server.rekeyDue.add(`${w.ada}.${other}`);
+  const done = await maintainShares({ ...w.env, own: w.sharer.own });
+  assert.deepEqual(done.overfull, [crowded]);
+  assert.deepEqual(done.rekeyed, [other]);
 });

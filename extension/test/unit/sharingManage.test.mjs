@@ -179,6 +179,15 @@ test("the_item_view_says_a_recipient_is_no_longer_a_contact_and_a_received_item_
   ]);
 });
 
+test("the_sharing_page_says_when_an_item_with_more_than_ten_shares_was_left_as_it_is", async () => {
+  const u = await uiWorld();
+  /** @type {any} */ (u.w.state).overfull = 1;
+  const p = await u.sharingPage();
+  const note = p.all("sharing-note").find((n) => n.getAttribute("data-note") === "overfull");
+  assert.ok(note);
+  assert.equal(note.textContent, u.texts.t("sharing.health.overfull"));
+});
+
 test("the_sharing_page_warns_when_the_server_showed_an_older_contact_book", async () => {
   const u = await uiWorld();
   const p = await u.sharingPage();

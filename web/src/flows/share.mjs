@@ -51,6 +51,9 @@ export class ShareError extends Error {
   }
 }
 
+/** The most people one item is shared with. */
+const MAX_RECIPIENTS = 10;
+
 /** The contact book changed on the server between the read and the upload: read again and make the change once more. */
 const BOOK_CHANGED = "book_changed";
 
@@ -125,7 +128,7 @@ export async function outgoingShares(env) {
 /** The shares that stay, as the binding takes them. @param {any[]} shares */
 const remainingOf = (shares) => shares.map((s) => ({ share_id: hex16.decode(s.share_id), recipient: publicOf(s.recipient_id, s.recipient_keys) }));
 
-/** Share ids (hex) as the binding's `keep` takes them: 16 bytes each, one after the other. @param {string[]} ids */
+/** Ids (hex) as the binding takes a list of them: 16 bytes each, one after the other. @param {string[]} ids */
 function idsOf(ids) {
   const out = new Uint8Array(16 * ids.length);
   ids.forEach((id, n) => out.set(hex16.decode(id), 16 * n));
@@ -156,32 +159,51 @@ function rekeyBody(itemId, made, stop) {
 }
 
 /**
+ * Reads the newest contact book before a re-key, a stop or a resume. A book that cannot be read stops the step (it is tried
+ * again later): an older open book could end a share another device of the user just made, and a stop is never made without
+ * the book (the stopped share must leave it). Without a network the step fails as offline.
+ * @param {ShareEnv} env
+ */
+async function newestBook(env) {
+  try {
+    await loadContacts(env);
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 0 || error.status === 429)) throw error;
+    throw new ShareError("contacts_unreadable");
+  }
+}
+
+/**
  * Gives the open item a new item key and sends it in one request: the shares in `stop` end, every other active share of the
- * item that the contact book holds as the user's own is sealed again, and a paused one stays as it is. A remaining recipient who
- * cannot be sealed to ends too (`ended`), and so does a share the book does not hold (`unknown`: the user never made it). The book
- * without the shares that end goes up first, so a share that ends here is never sealed to again, whatever the server lists later.
- * A book that changed on the server meanwhile is read again and the re-key is refused with `book_changed` (the open item holds
- * a row the server never got: open it again).
+ * item that the contact book holds as the user's own, with a grant for the item's current key, is sealed again, and a paused
+ * one stays as it is. A remaining recipient who cannot be sealed to ends too (`ended`), and so does a share the book does not
+ * hold with a grant for that key (`unknown`: the user never made it, or a stop on another device ended it). The book without
+ * exactly the shares that end goes up first, so a share that ends here is never sealed to again, whatever the server lists
+ * later; an entry the outgoing list did not show (a share another device made meanwhile) stays. A book that changed on the
+ * server meanwhile is read again and the re-key is refused with `book_changed` (the open item holds a row the server never
+ * got: open it again). The item key the grants must be for is the one of the item's last signed row as the outgoing list
+ * gives it (every grant is made with a signed row): a row under a fresh key ("Keep mine", a restore from the trash, an older
+ * client's version from before a stop) keeps the shares of the signed key and never takes those of its own. An item the
+ * list has no signed row for takes the row's key.
  * @param {ShareEnv} env @param {number} handle @param {string} itemId @param {any} out the outgoing list
  * @param {string[]} stop @param {boolean} afterRestore
  * @returns {Promise<{ ended: string[], unknown: string[] }>}
  */
 async function rekeyOpen(env, handle, itemId, out, stop, afterRestore) {
   const { api, client } = env;
+  const signed = out.items.find((/** @type {any} */ i) => i.item_id === itemId)?.ik_commit;
+  const signedCommit = typeof signed === "string" ? b64u.decode(signed) : null;
   const ofItem = out.shares.filter((/** @type {any} */ s) => s.item_id === itemId && !stop.includes(s.share_id));
   const active = ofItem.filter((/** @type {any} */ s) => !s.paused);
-  const keep = idsOf(ofItem.filter((/** @type {any} */ s) => s.paused).map((/** @type {any} */ s) => s.share_id));
-  // The newest book first: a share another device of the user made since this one read the book is the user's own, and a
-  // re-key with an older book would end it as unknown. A book that cannot be read now leaves the one that is open.
-  await loadContacts(env).catch(() => {});
+  await newestBook(env);
   const made = await bookTurn(env, async () => {
     let m;
     try {
-      m = await client.vault.rekey_item(handle, remainingOf(active), afterRestore, keep);
+      m = await client.vault.rekey_item(handle, remainingOf(active), afterRestore, idsOf(stop), signedCommit, null);
     } catch (error) {
       // The record takes the re-key after a restore once per restore epoch: a second one is an ordinary re-key.
       if (!afterRestore || codeOf(error) !== "invalid_state") throw error;
-      m = await client.vault.rekey_item(handle, remainingOf(active), false, keep);
+      m = await client.vault.rekey_item(handle, remainingOf(active), false, idsOf(stop), signedCommit, null);
     }
     if (m.book && !(await putBook(env, m.book))) return null;
     return m;
@@ -347,14 +369,14 @@ async function resumeOnce(env, shareId) {
   for (let tries = 0; tries < 3; tries += 1) {
     const ofItem = out.shares.filter((/** @type {any} */ s) => s.item_id === itemId);
     const keep = ofItem.filter((/** @type {any} */ s) => !s.paused || s.share_id === shareId);
-    const stillPaused = idsOf(ofItem.filter((/** @type {any} */ s) => s.paused && s.share_id !== shareId).map((/** @type {any} */ s) => s.share_id));
-    await loadContacts(env).catch(() => {}); // the newest book first, as for a stop
+    await newestBook(env); // the newest book first, as for a stop
     const opened = await guard.open(itemId);
     /** @type {string[]} */
     let cannot = [];
     try {
       const step = await bookTurn(env, async () => {
-        const made = await client.vault.rekey_item(opened.handle, remainingOf(keep), false, stillPaused);
+        // The user's explicit "Continue sharing": the resumed share's grant may be for the key from before the restore.
+        const made = await client.vault.rekey_item(opened.handle, remainingOf(keep), false, idsOf([]), null, hex16.decode(shareId));
         const unknown = hexes(made.unknown ?? []);
         if (unknown.includes(shareId)) throw new ShareError("not_found");
         if (unknown.length > 0) env.noteUnknown?.(namedOf(out, unknown));
@@ -424,8 +446,10 @@ export async function afterRestoreDone({ store, scope }, epoch) {
  * share any more (it may be an older client's resurrection under the key from before). A newer row under a fresh key
  * of this device (a "Keep mine" or a restore from the trash of the engine) is re-keyed when the item has active
  * shares, so they get the new key, and signed when it has none.
+ *
+ * An item the server lists with more than 10 shares is left as it is (`overfull`) and the others are looked after.
  * @param {ShareEnv & { own: { list(): Array<{ id: string, rev: number }> }, afterRestore?: string[], rekeyAll?: boolean }} env
- * @returns {Promise<{ signed: string[], rekeyed: string[], skipped: string[], ended: string[], unknown: string[], items: string[], shares: OutgoingShare[] }>}
+ * @returns {Promise<{ signed: string[], rekeyed: string[], skipped: string[], ended: string[], unknown: string[], overfull: string[], items: string[], shares: OutgoingShare[] }>}
  *   `shares` is the outgoing list as it was read at the start (as `outgoingShares` gives it), for the pages that show it
  */
 export async function maintainShares(env) {
@@ -437,9 +461,9 @@ export async function maintainShares(env) {
   /** @type {Map<string, any>} */
   const items = new Map(out.items.map((/** @type {any} */ i) => [i.item_id, i]));
   for (const id of restoreSet) if (!items.has(id)) items.set(id, null); // shared before the backup, and the set lost the share
-  /** @type {{ signed: string[], rekeyed: string[], skipped: string[], ended: string[], unknown: string[], items: string[], shares: OutgoingShare[] }} */
+  /** @type {{ signed: string[], rekeyed: string[], skipped: string[], ended: string[], unknown: string[], overfull: string[], items: string[], shares: OutgoingShare[] }} */
   const done = {
-    signed: [], rekeyed: [], skipped: [], ended: [], unknown: [],
+    signed: [], rekeyed: [], skipped: [], ended: [], unknown: [], overfull: [],
     items: [...new Set([...out.items.map((/** @type {any} */ i) => i.item_id), ...out.shares.map((/** @type {any} */ s) => s.item_id)])],
     shares: sharesOf(out),
   };
@@ -451,6 +475,11 @@ export async function maintainShares(env) {
     const signedRev = item?.signed_rev ?? 0;
     const afterRestore = restoreSet.has(id);
     const active = shares.filter((/** @type {any} */ s) => !s.paused);
+    // An item is shared with at most 10 people: a list with more is left alone, and the other items are still looked after.
+    if (active.length > MAX_RECIPIENTS) {
+      done.overfull.push(id);
+      continue;
+    }
     let rekey = env.rekeyAll === true || afterRestore || item === null || item.rekey_due === true || (rev > signedRev && paused);
     if (!rekey && rev <= signedRev) continue;
     if (guard.pending(id)) {
@@ -484,8 +513,8 @@ export async function maintainShares(env) {
         done.unknown.push(...r.unknown);
         done.rekeyed.push(id);
       } catch (error) {
-        if ((error instanceof ApiError && error.status === 409) || codeOf(error) === BOOK_CHANGED) {
-          done.skipped.push(id); // the item, its shares or the contact book changed meanwhile
+        if ((error instanceof ApiError && error.status === 409) || codeOf(error) === BOOK_CHANGED || codeOf(error) === "contacts_unreadable") {
+          done.skipped.push(id); // the item, its shares or the contact book changed meanwhile, or the book could not be read now
           continue;
         }
         throw error;

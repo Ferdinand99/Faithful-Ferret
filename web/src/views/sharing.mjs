@@ -55,7 +55,7 @@ import { compareStep, sharingCodeView } from "./sharingCode.mjs";
  * @property {() => string[]} held the names of the choices that wait for the sharing keys
  * @property {() => {
  *   restored: string[], bookCode: string | null, recordUnreadable: boolean, recordFull: boolean, refused: number, offline: boolean,
- *   ended: Array<{ shareId: string, email: string, name: string | null, why?: "unknown" }>,
+ *   ended: Array<{ shareId: string, email: string, name: string | null, why?: "unknown" }>, overfull?: number,
  * }} health
  * @property {() => boolean} online
  * @property {() => Promise<unknown>} refresh reads the feed again (after a confirmation)
@@ -138,6 +138,8 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     if (health.bookCode === "contacts_older") note("warning", t("sharing.health.contacts_older"));
     // A book that does not open is never taken as an empty one; the page says so.
     if (health.bookCode === "decrypt") note("warning", t("sharing.health.book_unreadable"));
+    // An item the server lists with more than 10 shares is left as it is (the others are looked after).
+    if ((health.overfull ?? 0) > 0) note("warning", t("sharing.health.overfull"));
     if (health.recordUnreadable) note("info", t("sharing.health.record_unreadable"));
     if (health.recordFull) note("info", t("sharing.health.record_full"));
     if (health.refused > 0) note("info", t("sharing.health.refused"));
