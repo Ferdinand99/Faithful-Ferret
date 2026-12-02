@@ -282,8 +282,8 @@ server can read or change a master password.
   The page shows the link once, on a page that is not cached: copy it and give it to the person yourself. Anyone who has
   the link can make the account, so send it only to the person you mean. It works once, for 7 days, and at most 50 can be
   open at once. "Send again" makes a new link and stops the old one; "Revoke" stops it at once, also for a person who is
-  in the middle of signing up with it. The person opens the link, sees who invited her, chooses a master password, gets
-  a secret key and the emergency sheet, and has an account and a vault of her own. An invited account is a normal user,
+  in the middle of signing up with it. The person opens the link, sees who invited them, chooses a master password, gets
+  a secret key and the emergency sheet, and has an account and a vault of their own. An invited account is a normal user,
   never an administrator.
 * **What needs your master password again.** Inviting someone, sending an invitation again, making a sign-in code,
   enabling an account and deleting one give access, so the page asks you to confirm it is you (the master password on
@@ -312,11 +312,11 @@ server can read or change a master password.
 
 ## Sharing between accounts
 
-A person can share an item of her vault with another account on the same server, in the web vault or in the browser
+A person can share an item of their vault with another account on the same server, in the web vault or in the browser
 extension. Both compare a 30-digit sharing code once (on a call or face to face), and the recipient sees the item, read
-only, beside her own, until the person who shares stops it. The item stays encrypted: the server stores the item key
-sealed to the recipient's public key and the signatures that let her check it, and it cannot open, change or redirect a
-share (the design is in `docs/design/phase-1-security-design.md`, § 4.4, § 4.5 and § 8.9).
+only, beside their own, until the person who shares stops it. The item stays encrypted: the server stores the item key
+sealed to the recipient's public key and the signatures that let the recipient check it, and it cannot open, change or
+redirect a share (the design is in `docs/design/phase-1-security-design.md`, § 4.4, § 4.5 and § 8.9).
 
 * **Sharing keys.** An account gets its sharing keys the first time it opens its vault in a client of this version (the
   web vault, or an extension of the same version). Until then it cannot receive a share: the person who wants to share
@@ -325,13 +325,13 @@ share (the design is in `docs/design/phase-1-security-design.md`, § 4.4, § 4.5
 * **What you see as the administrator.** Nothing of the shares themselves: there is no action on shares, and the Users
   page shows no share and no shared item. Only the deletion step shows the counts (above). Making, stopping and
   continuing a share are the account's own.
-* **Disable** leaves the shares in place, both ways. A disabled recipient reads nothing until she is enabled (her sessions
+* **Disable** leaves the shares in place, both ways. A disabled recipient reads nothing until they are enabled (their sessions
   and devices ended), and the items of a disabled person who shares stay shared at their last version. Nobody can start a
   new share with a disabled account.
 * **Deleting an account ends its shares**, both ways, in the same step: its shares, its sharing keys and its contacts go
   with it. Each account that shared items with it or received items from it gets "Shares ended: an account you shared
   with was deleted" on its Activity page, with your e-mail. The items it shared leave its recipients' lists at their next
-  sync, and the client of a person who shared with it gives those items a new key at her next sync, so the deleted
+  sync, and the client of a person who shared with it gives those items a new key at their next sync, so the deleted
   account's old key opens nothing written afterwards. The shares stay in the backup sets made before the deletion, like the rest of the account.
 * **Backups hold the shares.** The sharing tables are in the database, so every backup set has them and nothing extra is
   set up. A set made before the upgrade to this version restores into it with no shares.
@@ -346,11 +346,18 @@ share (the design is in `docs/design/phase-1-security-design.md`, § 4.4, § 4.5
   expected after a restore, and their contacts may also see "The data of <e-mail> was restored".
 * **Older clients.** The upgrade adds sharing beside what is there, and an older extension or an older tab that stays
   open keeps working: it shows no shared item and nothing wrong. An older client of a person who shares can still edit
-  and delete her own shared item. An edit reaches the recipients when a client of this version of hers next syncs (it
-  signs the new version for them; until then they keep the last version she signed), and a deletion ends the share. Ask
+  and delete their own shared item. An edit reaches the recipients when a client of this version of theirs next syncs (it
+  signs the new version for them; until then they keep the last version that person signed), and a deletion ends the share. Ask
   everyone to update the extension, and to reload open vault tabs after the upgrade, as after any deploy.
-* **Limits.** At most 10 recipients per item, 1 000 shares out and 1 000 in per account, 100 contacts per account, and
-  20 lookups of an e-mail a minute per account. The e-mail of a lookup is never in an address or a log line.
+* **Sharing keys can be replaced** by each person under **Sharing**, "Replace my sharing keys", in the web vault or in the
+  extension. Their contacts then see "Key changed" and compare the codes again; nothing is needed on the server. If someone
+  fears that a web vault served to them was changed, they replace the keys from the extension and compare again there.
+* **A recipient cannot end a share**, only the person who shares can. Someone who does not want what a person shares with
+  them removes that person as a contact under **Sharing**: those shares then stay hidden. One account can share at most
+  200 items with another.
+* **Limits.** At most 10 recipients per item, 1 000 shares out and 1 000 in per account, 200 from one account to another,
+  100 contacts per account, and 20 lookups of an e-mail a minute per account. The e-mail of a lookup is never in an
+  address or a log line.
 
 ## The stack for real data
 
@@ -471,8 +478,8 @@ proof of the key (DPoP, RFC 9449). The web vault is not a device: it keeps its c
   is `DPoP`; a `Basic` header that a proxy asks for, or that a browser repeats on requests to the same address, passes
   untouched, and the web vault works as before. A device client cannot answer a prompt of that kind (its own `Authorization`
   header is the token) and has no cookie, so a layer that asks for a sign-in on the vault address (Basic or a single
-  sign-on) has to let the paths a device uses through: `/api/auth/opaque/*`, `/api/auth/token/*`, `/api/sync/*` and
-  `/api/vault/unlock-methods`. The web vault's own routes under the same paths then become reachable without that layer
+  sign-on) has to let the paths a device uses through: `/api/auth/opaque/*`, `/api/auth/token/*`, `/api/sync/*`,
+  `/api/vault/unlock-methods`, `/api/vault/policy`, and since sharing `/api/sharing/*` and `/api/auth/challenge`. The web vault's own routes under the same paths then become reachable without that layer
   too; they still need Ferret's session, and the server's limits per address apply.
 * **Add no CORS headers** and do not answer pre-flight requests: the server sends none, on purpose, and a page of another
   site must not be able to send a token request. A browser extension needs permission for the vault address in its own
