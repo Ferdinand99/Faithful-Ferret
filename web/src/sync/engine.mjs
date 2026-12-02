@@ -136,9 +136,11 @@ export { SyncError };
  *   (the sharer's side answers yes for every kept version: the server's list of shared items never decides that an old item key
  *   goes up again). `resurrect` is set for a write that brings a deleted item back (over a tombstone, from the trash, after a
  *   quarantined deletion or a purged tombstone)
- * @property {(id: string, rev: number, handle: number, why: { resurrect: boolean }) => Promise<{ envelope: Uint8Array, tag: Uint8Array }>} seal
+ * @property {(id: string, rev: number, handle: number, why: { resurrect: boolean, held?: { rev: number, envelope: Uint8Array, tag: Uint8Array } }) => Promise<{ envelope: Uint8Array, tag: Uint8Array }>} seal
  *   the version of `handle` as the row at `rev` under a fresh item key (a resurrection also ends what is left of the item's
- *   shares on the sharer's side). It rejects with `user_keys_missing` (or `sharing_keys`) while the
+ *   shares on the sharer's side). `held` is the server's row this device holds and the version is kept over (the server's
+ *   side of the conflict, or the last good row under a damaged one): the shares of that row's item key go with the fresh
+ *   key. A resurrection has none (the deletion ended the shares). It rejects with `user_keys_missing` (or `sharing_keys`) while the
  *   user keys are not open, and the choice is then held (`heldChoices`, `retryHeld`); with `sharing_web_vault` where this
  *   client cannot make a fresh key at all (the choice is refused: it is made in the web vault); any other refusal is the
  *   choice's own error
@@ -2567,13 +2569,15 @@ export function createSyncEngine({
    * @param {string} id @param {number} rev @param {number} handle the version, open
    * @param {(() => Promise<void>) | null} again the user's choice, to make again once the keys are open (null: none is held)
    * @param {boolean} [resurrect] the write brings a deleted item back
+   * @param {CachedRow | null} [over] the server's row this device holds that the version is kept over
    */
-  async function sealKept(id, rev, handle, again, resurrect = false) {
+  async function sealKept(id, rev, handle, again, resurrect = false, over = null) {
     if (freshKey === undefined || !(await freshKey.needed(id, { resurrect }))) return seal(id, rev, {}, handle);
     /** @type {{ envelope: Uint8Array, tag: Uint8Array }} */
     let sealed;
     try {
-      sealed = await freshKey.seal(id, rev, handle, { resurrect });
+      const held = !resurrect && over && !over.deleted && over.envelope && over.tag ? { rev: over.rev, envelope: over.envelope, tag: over.tag } : null;
+      sealed = await freshKey.seal(id, rev, handle, held ? { resurrect, held } : { resurrect });
     } catch (error) {
       if (stopped || isFatal(error)) throw error;
       const code = codeOf(error);
@@ -3263,7 +3267,7 @@ export function createSyncEngine({
     } else {
       const handle = await client.vault.open_item(hex16.decode(id), last.baseRev + 1, last.body.blob, last.body.tag);
       try {
-        const made = await sealKept(id, base + 1, handle, () => engine.resolve(id, "mine", seen), row.deleted);
+        const made = await sealKept(id, base + 1, handle, () => engine.resolve(id, "mine", seen), row.deleted, row);
         body = { blob: made.sealed.envelope, tag: made.sealed.tag };
         summary = made.summary;
       } finally {
@@ -3317,7 +3321,7 @@ export function createSyncEngine({
       throw new SyncError("damaged", "There is no good version of this item to keep.");
     }
     try {
-      const { sealed, summary } = await sealKept(id, flagRev + 1, handle, () => engine.keepMine(id));
+      const { sealed, summary } = await sealKept(id, flagRev + 1, handle, () => engine.keepMine(id), false, good);
       await queue(id, flagRev, { blob: sealed.envelope, tag: sealed.tag }, { rev: flagRev + 1, deleted: false, envelope: sealed.envelope, tag: sealed.tag }, summary);
     } finally {
       await Promise.resolve(client.vault.close_item(handle)).catch(() => {});

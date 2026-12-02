@@ -89,7 +89,7 @@
   "sharing.health.dismiss": "Skjul",
   "sharing.health.ended": "Delingen av «{name}» med {email} er avsluttet: nøkkelen deres er endret. Sammenlign kodene på nytt for å dele den igjen.",
   "sharing.health.ended_dismiss_label": "Skjul merknaden om «{name}» og {email}",
-  "sharing.health.unknown": "Serveren viste en deling av «{name}» med {email} som du aldri har laget. Den er stoppet, og {email} fikk ingen nøkkel til elementet fra deg. Vil du dele det med {email}, del det på nytt.",
+  "sharing.health.unknown": "Serveren viste en deling av «{name}» med {email} som denne enheten ikke kunne bekrefte som din for elementets nåværende versjon (den kan aldri ha blitt laget, eller den ble stoppet eller endret på en annen enhet). Den er stoppet, og {email} fikk ingen ny nøkkel til elementet fra deg. Vil du dele det med {email}, del det på nytt.",
   "sharing.held.body": "Disse valgene tas vare på og gjøres så snart delingsnøklene dine åpnes. Låser du hvelvet før det, må du gjøre dem på nytt.",
   "sharing.held.heading": "Venter på delingsnøklene",
   "sharing.held.unnamed": "Et element fra papirkurven",

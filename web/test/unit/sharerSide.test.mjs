@@ -82,3 +82,43 @@ test("a_share_the_user_never_made_is_named_until_dismissed", async () => {
   assert.equal(s.dismissEnded("cd".repeat(16)), true);
   assert.deepEqual(s.ended(), []);
 });
+
+test("a_kept_version_names_the_servers_row_so_its_shares_go_with_the_fresh_key", async () => {
+  /** @type {any[]} */
+  const calls = [];
+  let next = 50;
+  const vault = {
+    encrypt_item: (/** @type {Uint8Array} */ _id, /** @type {number} */ rev) => ({ envelope: new Uint8Array([rev]), tag: new Uint8Array(32) }),
+    open_item: (/** @type {Uint8Array} */ _id, /** @type {number} */ rev) => {
+      const h = next++;
+      calls.push(["open_item", rev, h]);
+      return h;
+    },
+    rekey_item: (/** @type {any[]} */ ...args) => {
+      calls.push(["rekey_item", ...args]);
+      return { item: { rev: 3, envelope: new Uint8Array([3]), tag: new Uint8Array(32) }, book: null };
+    },
+    close_item: (/** @type {number} */ h) => void calls.push(["close_item", h]),
+  };
+  const s = createSharerSide({
+    alive: () => true,
+    keys: () => ({ code: "11111 22222 33333 44444 55555 66666", offline: false, generation: 1, read: true }),
+    openKeys: async () => {},
+    feed: { recordInfo: () => ({ items: [], restoreEpoch: 0 }), saveRecord: async () => {}, refresh: async () => {} },
+    env: () => ({ api: {}, client: { vault }, store: {}, scope: { serverUrl: SERVER, accountId: "12".repeat(16) }, guard: {} }),
+    own: () => [],
+    now: () => 1,
+  });
+  const held = { rev: 2, envelope: new Uint8Array([2]), tag: new Uint8Array(32) };
+  await s.seal(ITEM, 3, 7, { held });
+  // The version below (50) and the server's row (51) are opened; the re-key names the server's row; both are closed.
+  assert.deepEqual(calls.filter((c) => c[0] !== "rekey_item"), [["open_item", 2, 50], ["open_item", 2, 51], ["close_item", 50], ["close_item", 51]]);
+  const rekey = calls.find((c) => c[0] === "rekey_item");
+  assert.deepEqual([rekey[1], rekey[2], rekey[3], rekey[4], rekey[5], rekey[6]], [50, [], false, null, null, 51]);
+  // A resurrection names no row: the deletion ended the item's shares, which leave the book.
+  calls.length = 0;
+  await s.seal(ITEM, 3, 7, { resurrect: true, held });
+  const again = calls.find((c) => c[0] === "rekey_item");
+  assert.equal(again[6], null);
+  assert.equal(calls.filter((c) => c[0] === "open_item").length, 1);
+});

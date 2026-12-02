@@ -547,12 +547,14 @@ export function fakeSharingClient({ accountId }) {
     },
     rekey_item(
       /** @type {number} */ h, /** @type {any[]} */ remaining, /** @type {boolean} */ afterRestore, /** @type {Uint8Array | null | undefined} */ drop = null,
-      /** @type {Uint8Array | null | undefined} */ resumed = null,
+      /** @type {Uint8Array | null | undefined} */ resumed = null, /** @type {number | null | undefined} */ server = null,
     ) {
       const it = ownHandle(h);
       if (keys === null) fail("user_keys_missing");
       if (typeof afterRestore !== "boolean") fail("invalid_input");
-      if ((remaining.length > 0 || (drop !== null && drop !== undefined)) && !book) fail("invalid_state");
+      // The item key of the server's row this device holds (a version kept over it).
+      const from = server === null || server === undefined ? null : hex(commitOf(ownHandle(server).ik));
+      if ((remaining.length > 0 || (drop !== null && drop !== undefined) || from !== null) && !book) fail("invalid_state");
       if (remaining.length > 10) fail("malformed_entries");
       // The item key the book's entries must name: always the open row's own.
       const current = hex(commitOf(it.ik));
@@ -597,7 +599,8 @@ export function fakeSharingClient({ accountId }) {
       r.items[it.item] = { rev, commit: hex(commit), epoch, restored: afterRestore || r.items[it.item]?.restored === true };
       /** @type {any} */
       let staged = null;
-      if (book && drop !== null && drop !== undefined) {
+      if (book && ((drop !== null && drop !== undefined) || from !== null)) {
+        drop ??= new Uint8Array(0);
         const gone = new Set(Array.from({ length: Math.floor(drop.length / 16) }, (_, n) => hex16.encode(drop.subarray(16 * n, 16 * n + 16))));
         for (const x of [...ended, ...unknown]) gone.add(hex16.encode(x));
         const b = structuredClone({ contacts: book.contacts, floors: book.floors, floorsEpoch: book.floorsEpoch, shares: book.shares ?? {} });
@@ -615,6 +618,16 @@ export function fakeSharingClient({ accountId }) {
           if (g) {
             entry.gen = Math.max(entry.gen, g.key_generation);
             entry.prev = current;
+            entry.commit = hex(commit);
+            changed = true;
+          }
+        }
+        // A version kept over the server's row: the entries that name that row's key move to the fresh key.
+        if (from !== null) {
+          for (const e of Object.values(b.shares)) {
+            const entry = /** @type {any} */ (e);
+            if (entry.item !== it.item || (entry.commit !== from && entry.prev !== from)) continue;
+            entry.prev = from;
             entry.commit = hex(commit);
             changed = true;
           }

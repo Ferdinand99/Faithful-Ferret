@@ -10,7 +10,8 @@
 import { randomBytes, createHmac } from "node:crypto";
 import { joinedPerson } from "./accounts.mjs";
 import {
-  createItem, editItem, expect, findRows, freshContext, noViolations, openItem, readStores, requireAccount, secrets, shot, signInOn, synced, test,
+  createItem, editItem, expect, findRows, freshContext, noViolations, openItem, openList, readStores, requireAccount, secrets, shot, signInOn, synced,
+  test,
 } from "./support.mjs";
 
 test.describe.configure({ mode: "serial" });
@@ -215,6 +216,44 @@ test("a_share_from_an_unverified_sender_waits_on_the_sharing_page", async () => 
   const codeA = await ownCode(ay.page);
   await confirmOnB(codeA);
   await expect(await sharedRow()).toHaveCount(1, { timeout: 30_000 });
+});
+
+test("keep_mine_on_another_device_of_the_sharer_keeps_the_share_and_the_recipient_sees_the_kept_version", async ({ browser }) => {
+  test.setTimeout(600_000);
+  const { a: ay, b: bee } = people();
+  // A second device of A holds the shared item, changes it offline while A's first device changes it too, and keeps its own
+  // version in the conflict: the version goes up under a fresh item key, and B's share goes with it.
+  const context = await freshContext(browser);
+  try {
+    const page = await context.newPage();
+    await signInOn(page);
+    await openList(page);
+    await expect(await findRows(page, NAME)).toHaveCount(1, { timeout: 30_000 });
+    await synced(page);
+    await context.setOffline(true);
+    await editItem(page, NAME, { username: "ingrid-kept" });
+    await editItem(ay.page, NAME, { username: "ingrid-server" });
+    await synced(ay.page);
+    await context.setOffline(false);
+    await openList(page);
+    await expect(page.locator('[data-role="conflict-note"]')).toBeVisible({ timeout: 60_000 });
+    await page.locator('[data-role="first-conflict"]').click();
+    await page.locator('[data-role="keep-mine"]').click();
+    await page.locator('[data-role="dialog-confirm"]').click();
+    await synced(page);
+    // B reads the kept version with the key the re-key sealed to her.
+    await goTo(bee.page, `/items/${shareId}`);
+    const user = bee.page.locator('[data-role="field"][data-key="f0"] [data-role="value"]');
+    await expect(user).toHaveText("ingrid-kept", { timeout: 120_000 });
+    // The share is still A's, on both devices, and no note says it ended.
+    for (const p of [page, ay.page]) {
+      await goTo(p, "/sharing");
+      await expect(p.locator('[data-role="outgoing-share"]', { hasText: bee.email })).toHaveCount(1, { timeout: 30_000 });
+      await expect(p.locator('[data-role="sharing-note"]', { hasText: bee.email })).toHaveCount(0);
+    }
+  } finally {
+    await context.close().catch(() => {});
+  }
 });
 
 test("stop_sharing_removes_it_from_the_recipients_list_and_storage", async () => {

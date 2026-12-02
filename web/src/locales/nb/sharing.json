@@ -81,7 +81,7 @@
   "sharing.health.contacts_older": "Serveren viser en eldre kontaktbok enn denne enheten har sett. Den ble avvist, og den nyere brukes fortsatt.",
   "sharing.health.ended": "Delingen av «{name}» med {email} er avsluttet: nøkkelen deres er endret. Sammenlign kodene på nytt for å dele den igjen.",
   "sharing.health.ended_dismiss_label": "Skjul merknaden om «{name}» og {email}",
-  "sharing.health.unknown": "Serveren viste en deling av «{name}» med {email} som du aldri har laget. Den er stoppet, og {email} fikk ingen nøkkel til elementet fra deg. Vil du dele det med {email}, del det på nytt.",
+  "sharing.health.unknown": "Serveren viste en deling av «{name}» med {email} som denne enheten ikke kunne bekrefte som din for elementets nåværende versjon (den kan aldri ha blitt laget, eller den ble stoppet eller endret på en annen enhet). Den er stoppet, og {email} fikk ingen ny nøkkel til elementet fra deg. Vil du dele det med {email}, del det på nytt.",
   "sharing.health.offline": "Fikk ikke kontakt med serveren. De delte elementene denne enheten har, vises.",
   "sharing.health.record_full": "Denne enheten holder rede på omtrent 900 delte elementer, og det er nådd. Slutt å dele noen elementer for å få plass.",
   "sharing.health.record_unreadable": "Denne enheten kunne ikke åpne delingsposten sin etter at hvelvnøklene ble byttet. Den virker uten til den har laget en ny.",

@@ -23,6 +23,8 @@ function seam(client, { shared = [ID_A] } = {}) {
   const s = {
     ready: true,
     sealed: [],
+    /** The `why` of each seal: `held` is the server's row the device holds (its revision, envelope and tag). */
+    whys: [],
     asked: [],
     /** A code the seal refuses with (for revision `refuseAt` only, when that is set). */
     failWith: null,
@@ -32,7 +34,8 @@ function seam(client, { shared = [ID_A] } = {}) {
       s.asked.push([id, why?.resurrect === true]);
       return why?.resurrect === true || shared.includes(id);
     },
-    seal: async (id, rev, handle) => {
+    seal: async (id, rev, handle, why) => {
+      s.whys.push(why);
       if (!s.ready) throw Object.assign(new Error("user_keys_missing"), { code: "user_keys_missing" });
       if (s.failWith !== null && (s.refuseAt === null || s.refuseAt === rev)) throw Object.assign(new Error(s.failWith), { code: s.failWith });
       s.sealed.push([id, rev]);
@@ -256,4 +259,44 @@ test("an_item_written_again_after_its_tombstone_was_purged_goes_through_the_seam
   await until(() => no.d.engine.list().find((i) => i.id === no.id)?.conflict === true, "a conflict");
   assert.equal(no.d.model.items.has(no.id), false, "nothing was written under the old key");
   no.d.engine.stop();
+});
+
+test("keep_mine_hands_the_seam_the_server_row_the_device_holds_and_a_resurrection_none", async () => {
+  const { d, keys } = await conflictWorld();
+  await d.engine.resolve(ID_A, "mine");
+  await until(() => d.model.items.get(ID_A).rev === 3, "revision 3 on the server");
+  const held = keys.whys.at(-1).held;
+  // The server's revision 2, as this device holds it: its sealed body, so the seam can tell which shares are the current ones.
+  assert.equal(held.rev, 2);
+  const server = await (async () => {
+    const h = await d.client.vault.open_item(hex16.decode(ID_A), held.rev, held.envelope, held.tag);
+    try {
+      return d.client.vault.handles.get(h).body;
+    } finally {
+      await d.client.vault.close_item(h);
+    }
+  })();
+  assert.equal(server.name, "Server name");
+  d.engine.stop();
+  // A Keep mine over a deletion brings the item back: the deletion ended its shares, and no row is handed over.
+  const gone = await conflictWorld({ deletedThere: true });
+  await gone.d.engine.resolve(ID_A, "mine");
+  await until(() => gone.d.model.items.get(ID_A).deleted === false, "back on the server");
+  assert.equal(gone.keys.whys.at(-1).held, undefined);
+  gone.d.engine.stop();
+});
+
+test("keep_mine_of_a_damaged_row_hands_the_seam_the_last_good_row", async () => {
+  const model = new Model();
+  const client = createFakeClient();
+  setRow(model, client, ID_A, 1, body("Kept"));
+  const keys = seam(client);
+  const d = await syncDevice({ model, client, freshKey: keys });
+  await d.engine.start();
+  model.set(ID_A, { rev: 2, blob: b64u.encode(new Uint8Array(40).fill(9)), tag: b64u.encode(new Uint8Array(32).fill(8)) });
+  await d.engine.syncNow();
+  await d.engine.keepMine(ID_A);
+  await until(() => d.model.items.get(ID_A).rev === 3, "written");
+  assert.equal(keys.whys.at(-1).held.rev, 1, "the last row of the server this device could open");
+  d.engine.stop();
 });

@@ -209,7 +209,8 @@ test("the_sharing_page_says_when_the_contact_book_does_not_open_and_names_a_shar
     });
     const notes = textOf(find(root, "sharing-notes"));
     assert.ok(notes.includes("could not be opened on this device"), notes);
-    assert.ok(notes.includes("that you never made"), notes);
+    assert.ok(notes.includes("could not confirm as yours"), notes);
+    assert.ok(!notes.includes("that you never made"), "never says the user did not make a share");
     assert.ok(notes.includes("cid@example.test"), notes);
   });
 });

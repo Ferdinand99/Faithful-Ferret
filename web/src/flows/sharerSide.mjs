@@ -234,12 +234,15 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
 
   /**
    * The version of `handle` as the row at `rev` under a fresh item key: the version at the revision below, under its old key,
-   * in memory only, re-keyed to `rev`. The contact book is left as it is: the seam holds no key of the server's row to tell the
-   * item's current shares from stale entries of stopped ones, so it moves none, and the upkeep's re-key of the version ends
-   * the item's shares as unknown (the user shares again). A version that brings a deleted item back (`resurrect`) takes the
-   * item's shares out of the book first (a deletion ended them), so a server that lists one of them again later never gets it
-   * sealed to. Refused with `sharing_keys` while keys the server answered are not open.
-   * @param {string} id @param {number} rev @param {number} handle @param {{ resurrect?: boolean }} [why]
+   * in memory only, re-keyed to `rev`. With the server's row the version is kept over (`held`), the item's shares whose
+   * contact book entries name that row's item key move to the fresh key first (the book goes up before the version), so the
+   * upkeep's re-key of the version seals to them, and so does a re-key of the server's row if the version never goes up; a
+   * stale entry for another key (a stopped share in an older book) never moves. Without one, or without a book on this
+   * device, the book is left as it is and the next re-key ends the item's shares. A version that brings a deleted item back
+   * (`resurrect`) takes the item's shares out of the book first (a deletion ended them), so a server that lists one of them
+   * again later never gets it sealed to. Refused with `sharing_keys` while keys the server answered are not open.
+   * @param {string} id @param {number} rev @param {number} handle
+   * @param {{ resurrect?: boolean, held?: { rev: number, envelope: Uint8Array, tag: Uint8Array } }} [why]
    */
   async function seal(id, rev, handle, why = {}) {
     if (!alive() || !keysFresh()) throw keysNotOpen();
@@ -251,13 +254,24 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
     if (rev < 2) return vault.encrypt_item(itemId, rev, {}, handle, now());
     const step = await vault.encrypt_item(itemId, rev - 1, {}, handle, now());
     const below = await vault.open_item(itemId, rev - 1, step.envelope, step.tag);
+    const resurrect = why.resurrect === true;
+    /** The server's row the version is kept over, open: the shares of its item key go with the fresh key. @type {number | null} */
+    let server = null;
     try {
-      const resurrect = why.resurrect === true;
+      if (!resurrect && why.held) server = await vault.open_item(itemId, why.held.rev, why.held.envelope, why.held.tag);
       for (let tries = 0; ; tries += 1) {
         const made = await bookTurn(flows, async () => {
-          // A resurrection names the item: none of its shares stays in the book (a deletion ended them); otherwise the book is
-          // left as it is.
-          const m = await vault.rekey_item(below, [], false, resurrect ? itemId : null, null);
+          // A resurrection names the item: none of its shares stays in the book (a deletion ended them); otherwise the shares of
+          // the server row's key move to the fresh key.
+          let m;
+          try {
+            m = await vault.rekey_item(below, [], false, resurrect ? itemId : null, null, server);
+          } catch (error) {
+            // No book open on this device: the version still goes up, with the book left as it is (its shares end at the
+            // next re-key).
+            if (server === null || /** @type {any} */ (error)?.code !== "invalid_state") throw error;
+            m = await vault.rekey_item(below, [], false, null, null, null);
+          }
           return !m.book || (await putBook(flows, m.book)) ? m : null;
         });
         if (made !== null) {
@@ -269,6 +283,7 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
       }
     } finally {
       await Promise.resolve(vault.close_item(below)).catch(() => {});
+      if (server !== null) await Promise.resolve(vault.close_item(server)).catch(() => {});
     }
   }
 
@@ -334,7 +349,7 @@ export function freshKeySeam(sideOf) {
       const side = sideOf();
       return side === null ? true : side.needed(id, why);
     },
-    /** @param {string} id @param {number} rev @param {number} handle @param {{ resurrect?: boolean }} [why] */
+    /** @param {string} id @param {number} rev @param {number} handle @param {{ resurrect?: boolean, held?: { rev: number, envelope: Uint8Array, tag: Uint8Array } }} [why] */
     seal: async (id, rev, handle, why = {}) => {
       const side = sideOf();
       if (side === null) throw keysNotOpen();

@@ -89,7 +89,7 @@
   "sharing.health.dismiss": "Dismiss",
   "sharing.health.ended": "The share of “{name}” with {email} ended: their key has changed. Compare the codes again to share it again.",
   "sharing.health.ended_dismiss_label": "Dismiss the note about “{name}” and {email}",
-  "sharing.health.unknown": "The server listed a share of “{name}” with {email} that you never made. It was stopped, and {email} got no key to the item from you. To share it with {email}, share it again.",
+  "sharing.health.unknown": "The server listed a share of “{name}” with {email} that this device could not confirm as yours for the item’s current version (it may never have been made, or it was stopped or changed on another device). It was stopped, and {email} got no new key to the item from you. To share it with {email}, share it again.",
   "sharing.held.body": "These choices are kept and made as soon as your sharing keys open. If you lock the vault before that, make them again.",
   "sharing.held.heading": "Waiting for the sharing keys",
   "sharing.held.unnamed": "An item from the trash",
