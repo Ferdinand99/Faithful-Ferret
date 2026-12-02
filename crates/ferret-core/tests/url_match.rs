@@ -536,6 +536,39 @@ fn inputs_over_8_kib_never_match() {
     assert_eq!(host_of("https://example.com", &over), NoMatch);
 }
 
+/// The 8 KiB limit holds for the address as the URL Standard writes it too, not
+/// only as it is given: a host in Unicode grows when it is written as A-labels,
+/// and an origin over 8 KiB would be one the core gives but does not read again.
+/// Found by the `fuzz_url_match` target.
+#[test]
+fn an_address_over_8_kib_as_a_labels_is_refused() {
+    // "ä." is 3 bytes as given and 8 as an A-label ("xn--4ca.").
+    let grows = format!("https://{}a", "ä.".repeat(2000));
+    assert!(grows.len() <= 8 * 1024);
+    // Every origin the core gives is read again as itself.
+    if let Ok(o) = page_origin(&grows) {
+        assert_eq!(page_origin(o.as_str()), Ok(o.clone()));
+    }
+    assert_eq!(page_origin(&grows), Err(BAD_ORIGIN));
+    assert_eq!(display_host(&grows), Err(BAD_ORIGIN));
+    assert_eq!(host_of(&grows, &grows), NoMatch);
+    assert_eq!(domain_of(&grows, &grows), NoMatch);
+    assert_eq!(exact_of(&grows, &grows), NoMatch);
+    assert!(!same_site(&grows, &grows));
+
+    // Exactly 8 KiB as written (with the path `/`) is still read, and its
+    // origin reads again.
+    let at_limit = format!("https://{}{}", "ä.".repeat(1000), "a".repeat(183));
+    let o = page_origin(&at_limit).unwrap();
+    assert_eq!(o.as_str().len() + "/".len(), 8 * 1024);
+    assert_eq!(page_origin(o.as_str()), Ok(o.clone()));
+    assert_eq!(host_of(&at_limit, o.as_str()), Host);
+    assert!(display_host(&at_limit).is_ok());
+    let over = format!("{at_limit}a");
+    assert_eq!(page_origin(&over), Err(BAD_ORIGIN));
+    assert_eq!(host_of(&over, &over), NoMatch);
+}
+
 #[test]
 fn opaque_and_non_http_pages_never_match() {
     for kind in [UrlMatch::Host, UrlMatch::Domain, UrlMatch::Exact] {
