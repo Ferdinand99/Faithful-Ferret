@@ -24,9 +24,11 @@
 //!                contact_confirm(pending, now_ms, active | null) -> { rev, blob }   (PUT the book)
 //! restored:      contacts_rebase(own_rev, own_blob) -> { rev, blob }       (the newer copy goes up again)
 //!                contacts_commit(rev) after the server took it, else contacts_rollback()
-//! share:         share_seal(handle, recipient, share_id)        (POST shares)
+//! share:         share_seal(handle, recipient, share_id, ik_commit | null)
+//!                  -> PUT the book it gives, then POST shares
 //! after an edit: row_sign(handle, ik_commit | null)             (PUT row-sig)
-//! stop, re-key:  rekey_item(handle, remaining, after_restore)   (POST stop)
+//! stop, re-key:  rekey_item(handle, remaining, after_restore, keep | null)
+//!                  -> PUT the book it gives (if any), then POST stop
 //! receive:       share_open(grant, sharer) -> share
 //!                open_shared_item(share, row, device_floor) -> handle
 //!                contacts_floor(share, rev) -> { rev, blob } | null
@@ -49,9 +51,9 @@ use crate::convert::{
 use crate::error::{Fail, Res, run};
 use crate::vault::{Inner, MAX_OPEN, OpenItem, Vault};
 use ferret_core::sharing::{
-    ContactBook, ContactState, ItemRow, OpenedShare, OwnKeysAction, PinnedKeys, RemainingShare,
-    SealedUserKeys, ShareGrant, SharedFloor, SharedRow, SharerKeys, SharingRecord, UserKeys,
-    UserKeysPublic, decrypt_shared_item, new_user_keys, open_contacts, open_share,
+    ContactBook, ContactState, ItemRow, OpenedShare, OwnKeysAction, OwnShare, PinnedKeys,
+    RemainingShare, SealedUserKeys, ShareGrant, SharedFloor, SharedRow, SharerKeys, SharingRecord,
+    UserKeys, UserKeysPublic, decrypt_shared_item, new_user_keys, open_contacts, open_share,
     open_sharing_record, rekey_shared_item, seal_contacts, seal_share, seal_sharing_record,
     sharing_code, sign_shared_row,
 };
@@ -206,6 +208,16 @@ impl Sharing {
         confirmed: Option<PinnedKeys>,
         removed: Option<AccountId>,
     ) -> Res<JsValue> {
+        to_js(&self.stage_book(vault, next, confirmed, removed)?)
+    }
+
+    fn stage_book(
+        &mut self,
+        vault: &UnlockedVault,
+        next: ContactBook,
+        confirmed: Option<PinnedKeys>,
+        removed: Option<AccountId>,
+    ) -> Res<BookOutDto> {
         let book = self.book.as_mut().ok_or(Fail::Core(Error::InvalidState))?;
         let rev = book.rev.checked_add(1).ok_or(Fail::Core(Error::TooLarge))?;
         let blob = seal_contacts(&mut OsRng, vault, &next, rev)?;
@@ -215,7 +227,7 @@ impl Sharing {
             confirmed,
             removed,
         });
-        to_js(&BookOutDto { rev, blob })
+        Ok(BookOutDto { rev, blob })
     }
 }
 
@@ -349,24 +361,11 @@ struct RemainingDto {
     recipient: PublicDto,
 }
 
-/// A share that is active in the inbox: its floor is never dropped to make
-/// room in the book.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ActiveDto {
-    #[serde(with = "b16")]
-    sharer_id: [u8; 16],
-    #[serde(with = "b16")]
-    item_id: [u8; 16],
-}
-
-/// A new grant (`share_seal`, `rekey_item`).
+/// A new grant of `rekey_item` (the share names its recipient).
 #[derive(Serialize)]
 struct GrantOutDto {
     #[serde(with = "b16")]
     share_id: [u8; 16],
-    #[serde(with = "b16")]
-    recipient_id: [u8; 16],
     key_generation: u64,
     #[serde(with = "bytes")]
     ik_seal: Vec<u8>,
@@ -378,7 +377,6 @@ impl GrantOutDto {
     fn of(g: &ShareGrant) -> Self {
         Self {
             share_id: *g.share_id.as_bytes(),
-            recipient_id: *g.recipient.as_bytes(),
             key_generation: g.key_generation,
             ik_seal: g.ik_seal.to_vec(),
             grant_sig: g.grant_sig,
@@ -386,16 +384,10 @@ impl GrantOutDto {
     }
 }
 
-/// What `share_seal` gives: the body of `POST /api/sharing/shares`.
+/// What `share_seal` gives: the grant and the row signature of `POST
+/// /api/sharing/shares` (the caller has the ids and the generation).
 #[derive(Serialize)]
 struct ShareOutDto {
-    #[serde(with = "b16")]
-    share_id: [u8; 16],
-    #[serde(with = "b16")]
-    item_id: [u8; 16],
-    #[serde(with = "b16")]
-    recipient_id: [u8; 16],
-    key_generation: u64,
     #[serde(with = "bytes")]
     ik_seal: Vec<u8>,
     #[serde(with = "b64")]
@@ -405,6 +397,9 @@ struct ShareOutDto {
     ik_commit: [u8; 32],
     #[serde(with = "b64")]
     row_sig: [u8; 64],
+    /// The book with the share recorded as the user's own, sealed as its
+    /// next revision: it goes up before the share.
+    book: BookOutDto,
 }
 
 /// A row signature: the body of `PUT /api/sharing/row-sig` without the id.
@@ -437,6 +432,8 @@ struct RekeyOutDto {
     row_sig: [u8; 64],
     reseal: Vec<GrantOutDto>,
     ended: Vec<ByteId>,
+    unknown: Vec<ByteId>,
+    book: Option<BookOutDto>,
 }
 
 #[derive(Serialize)]
@@ -447,12 +444,6 @@ struct BookOutDto {
     rev: u64,
     #[serde(with = "bytes")]
     blob: Vec<u8>,
-}
-
-#[derive(Serialize)]
-struct BookInfoDto {
-    rev: u64,
-    count: usize,
 }
 
 #[derive(Serialize)]
@@ -497,7 +488,6 @@ struct CandidateDto {
 struct RecordItemDto {
     #[serde(with = "b16")]
     item_id: [u8; 16],
-    rev: u64,
 }
 
 #[derive(Serialize)]
@@ -561,8 +551,8 @@ impl Vault {
     /// before). A record that does not open is `decrypt` (after a rekey this
     /// device did not see: say so, and start with `null`; never fall back
     /// silently). Opening it again with a newer epoch is how the device
-    /// takes an accepted restore. Returns `{ items: [{ item_id, rev }] }`,
-    /// the items this device shared or saw in the outgoing list.
+    /// takes an accepted restore. Returns `{ items: [{ item_id }] }`, the
+    /// items this device shared or saw in the outgoing list.
     pub fn sharing_record_open(
         &mut self,
         stored: Option<Vec<u8>>,
@@ -581,7 +571,6 @@ impl Vault {
                     .iter()
                     .map(|i| RecordItemDto {
                         item_id: *i.item_id.as_bytes(),
-                        rev: i.rev,
                     })
                     .collect(),
             })?;
@@ -727,8 +716,8 @@ impl Vault {
     /// pin stays refused); a newer book without a contact this device pinned
     /// (the user removed her on another device) drops that pin and its
     /// "confirmed here" (`SharingRecord::open_book`). Store the record
-    /// afterwards. Anything kept aside is dropped. Returns `{ rev, count }`.
-    pub fn contacts_open(&mut self, rev: f64, blob: Option<Vec<u8>>) -> Result<JsValue, JsValue> {
+    /// afterwards. Anything kept aside is dropped.
+    pub fn contacts_open(&mut self, rev: f64, blob: Option<Vec<u8>>) -> Result<(), JsValue> {
         run(|| {
             let rev = js_u64(rev)?;
             let inner = self.inner_mut()?;
@@ -742,17 +731,13 @@ impl Vault {
                 None => return Err(Fail::Input),
                 Some(blob) => record.open_book(&inner.vault, rev, epoch, &blob)?,
             };
-            let out = to_js(&BookInfoDto {
-                rev,
-                count: book.contacts().len(),
-            })?;
             inner.sharing.record = Some(record);
             inner.sharing.book = Some(Book {
                 rev,
                 book,
                 pending: None,
             });
-            Ok(out)
+            Ok(())
         })
     }
 
@@ -775,11 +760,9 @@ impl Vault {
                     verified_at: c.verified_at,
                     code: code_of(&c.keys),
                     here: record.confirmed_here(&c.keys),
-                    refused: record.contact_pin(&c.keys.account_id).is_some_and(|pin| {
-                        c.keys.key_generation < pin.key_generation
-                            || (c.keys.key_generation == pin.key_generation
-                                && !pin.same_keys(&c.keys))
-                    }),
+                    refused: record
+                        .contact_pin(&c.keys.account_id)
+                        .is_some_and(|pin| pin.refuses(&c.keys)),
                 })
                 .collect();
             to_js(&list)
@@ -833,34 +816,22 @@ impl Vault {
     /// `PUT /api/sharing/contacts`. It is kept aside: `contacts_commit(rev)`
     /// once the server has it, `contacts_rollback()` otherwise. A 101st
     /// contact is `contacts_full`. `active` is `null`, or the shares that
-    /// are active in the inbox now (`[{ sharer_id, item_id }]`): then a book
-    /// that does not fit drops the floors of ended shares, oldest first,
-    /// until it does, and never the floor of an active share. A book that
-    /// still does not fit is `contacts_full`.
+    /// are active in the inbox now (`sharer_id ‖ item_id`, 32 bytes each, one
+    /// after the other; another length is `invalid_input`): then a book that
+    /// does not fit drops the floors of ended shares, oldest first, until it
+    /// does, and never the floor of an active share. A book that still does
+    /// not fit is `contacts_full`.
     pub fn contact_confirm(
         &mut self,
         pending: u32,
         now_ms: f64,
-        active: JsValue,
+        active: Option<Vec<u8>>,
     ) -> Result<JsValue, JsValue> {
         run(|| {
             let now = js_time(now_ms)?;
-            let active: Option<Vec<(AccountId, ItemId)>> =
-                if active.is_null() || active.is_undefined() {
-                    None
-                } else {
-                    let list: Vec<ActiveDto> = from_js_list(active)?;
-                    Some(
-                        list.iter()
-                            .map(|a| {
-                                (
-                                    AccountId::from_bytes(a.sharer_id),
-                                    ItemId::from_bytes(a.item_id),
-                                )
-                            })
-                            .collect(),
-                    )
-                };
+            if active.as_ref().is_some_and(|a| a.len() % 32 != 0) {
+                return Err(Fail::Input);
+            }
             let inner = self.inner_mut()?;
             let candidate = inner.sharing.candidates.get(&pending).ok_or(Fail::Handle)?;
             let mut next = inner.sharing.book()?.book.clone();
@@ -870,7 +841,12 @@ impl Vault {
                     &candidate.email,
                     candidate.public.clone(),
                     now,
-                    |sharer, item| active.iter().any(|(s, i)| s == sharer && i == item),
+                    |sharer, item| {
+                        active.chunks(32).any(|c| {
+                            c.get(..16) == Some(sharer.as_bytes().as_slice())
+                                && c.get(16..) == Some(item.as_bytes().as_slice())
+                        })
+                    },
                 )?,
             }
             let keys = candidate.public.pinned();
@@ -885,15 +861,23 @@ impl Vault {
     /// device's pin of that contact goes too (and the user's other devices
     /// drop theirs when they open that book), so a new comparison may take
     /// keys of a lower generation (an account a legitimate restore took
-    /// back); the floors of her shares stay. An account that is not in the
-    /// book is `invalid_input`.
+    /// back); the floors of their shares stay. An account that is no longer
+    /// in the book but that this device still pins (another device removed
+    /// it, and this device carried its pin over a restore) is forgotten on
+    /// this device only: nothing is staged, and the answer is `null` (store
+    /// the record afterwards). Any other account is `invalid_input`.
     pub fn contact_remove(&mut self, account_id: Vec<u8>) -> Result<JsValue, JsValue> {
         run(|| {
             let account = AccountId::from_bytes(arr(&account_id)?);
             let inner = self.inner_mut()?;
             let mut next = inner.sharing.book()?.book.clone();
             if !next.remove(&account) {
-                return Err(Fail::Input);
+                let record = inner.sharing.record_mut()?;
+                if record.contact_pin(&account).is_none() {
+                    return Err(Fail::Input);
+                }
+                record.forget_contact(&account);
+                return Ok(JsValue::NULL);
             }
             inner.sharing.stage(&inner.vault, next, None, Some(account))
         })
@@ -995,29 +979,51 @@ impl Vault {
     // --------------------------------------------------- the sharer's side
 
     /// Shares the open item `handle` with a confirmed contact: `recipient` is
-    /// the keys the server shows for her, `share_id` 16 fresh random bytes.
-    /// Returns the body of `POST /api/sharing/shares`: `{ share_id, item_id,
-    /// recipient_id, key_generation, ik_seal, grant_sig, rev, ik_commit,
-    /// row_sig }` (the grant and the signature of the item's current row).
-    /// A recipient who is not confirmed is `contact_unverified`, other keys
-    /// `contact_key_changed`, older ones `contact_key_older`. An item shared
-    /// with this account is `shared_read_only`; without the own keys,
-    /// `user_keys_missing`. Store the record afterwards.
+    /// the keys the server shows for the recipient, `share_id` 16 fresh random bytes,
+    /// `ik_commit` the commitment of the item's last signature as the
+    /// server gives it (`null` for none). Returns what goes into `POST
+    /// /api/sharing/shares` beside the ids and the recipient's generation:
+    /// `{ ik_seal, grant_sig, rev, ik_commit, row_sig }` (the grant and the
+    /// signature of the item's current row), and `book`, the
+    /// contact book with the share recorded as the user's own, kept aside as
+    /// for `contact_confirm`: it goes up first (`contacts_commit`), then the
+    /// share. A recipient who is not confirmed is `contact_unverified`, other
+    /// keys `contact_key_changed`, older ones `contact_key_older`. A row
+    /// under another item key than the last signature's (the record's
+    /// `ik_commit`, else `ik_commit`) is `shared_row_invalid`, as for
+    /// `row_sign`: re-key it first. A book that cannot take the share is
+    /// `contacts_full`. An item shared with this account is
+    /// `shared_read_only`; without the own keys, `user_keys_missing`; without
+    /// the book, `invalid_state`. Store the record afterwards.
     pub fn share_seal(
         &mut self,
         handle: u32,
         recipient: JsValue,
         share_id: Vec<u8>,
+        ik_commit: Option<Vec<u8>>,
     ) -> Result<JsValue, JsValue> {
         run(|| {
             let recipient = from_js::<PublicDto>(recipient)?.core();
             let share_id = ShareId::from_bytes(arr(&share_id)?);
+            let given = ik_commit.as_deref().map(arr::<32>).transpose()?;
             let inner = self.inner_mut()?;
             let row = own_row(inner.item(handle)?)?;
             let sharing = &inner.sharing;
             let held = sharing.held()?;
             let record = sharing.record_ref()?;
             let book = &sharing.book()?.book;
+            let signed = sign_shared_row(&inner.vault, &held.sharer(), &row)?;
+            let expected = record.item(&row.item_id).map(|(_, c)| c).or(given);
+            if expected.is_some_and(|e| e != signed.ik_commit) {
+                return Err(Error::SharedRowInvalid.into());
+            }
+            let mut next = book.clone();
+            next.add_share(OwnShare {
+                share_id,
+                item_id: row.item_id,
+                recipient: recipient.account_id,
+                key_generation: recipient.key_generation,
+            })?;
             let grant = seal_share(
                 &mut OsRng,
                 &inner.vault,
@@ -1028,19 +1034,16 @@ impl Vault {
                 &recipient,
                 share_id,
             )?;
-            let signed = sign_shared_row(&inner.vault, &held.sharer(), &row)?;
+            let (id, epoch) = (row.item_id, sharing.restore_epoch);
+            let up = inner.sharing.stage_book(&inner.vault, next, None, None)?;
             let out = to_js(&ShareOutDto {
-                share_id: *grant.share_id.as_bytes(),
-                item_id: *row.item_id.as_bytes(),
-                recipient_id: *grant.recipient.as_bytes(),
-                key_generation: grant.key_generation,
                 ik_seal: grant.ik_seal.to_vec(),
                 grant_sig: grant.grant_sig,
                 rev: signed.rev,
                 ik_commit: signed.ik_commit,
                 row_sig: signed.row_sig,
+                book: up,
             })?;
-            let (id, epoch) = (row.item_id, sharing.restore_epoch);
             inner
                 .sharing
                 .record_mut()?
@@ -1097,14 +1100,25 @@ impl Vault {
     /// reading it, so an item of a newer schema can be stopped too.
     /// `remaining` is `[{ share_id, recipient }]`, the shares that stay, with
     /// the keys the server shows for each recipient now (`[]` for a stop of
-    /// every share).
+    /// every share). `keep` is the shares of the item that stay without a
+    /// new grant (16-byte ids, one after the other: the paused ones the
+    /// caller does not stop), or `null` for a re-key of this device alone
+    /// that leaves the book as it is (a kept version, re-keyed again with its
+    /// shares later).
     ///
     /// Returns `{ item: { rev, envelope, tag }, ik_commit, row_sig, reseal:
-    /// [{ share_id, recipient_id, key_generation, ik_seal, grant_sig }],
-    /// ended: [share_id] }`: each remaining recipient who is still exactly
-    /// confirmed gets a new grant; any other is in `ended` (her share ends
-    /// too: name her in the dialog). The open item holds the new row from
-    /// then on.
+    /// [{ share_id, key_generation, ik_seal, grant_sig }],
+    /// ended: [share_id], unknown: [share_id], book }`: each remaining share
+    /// that the book holds as the user's own and whose recipient is still
+    /// exactly confirmed gets a new grant; one whose recipient is not is in
+    /// `ended` (that share ends too: name the person in the dialog); one the book
+    /// does not hold is in `unknown` (the server lists a share the user never
+    /// made: it is never sealed to; end it and warn). `book` is `null`, or
+    /// the contact book in which the item's own shares are only those
+    /// resealed (at the generations just sealed for) and those in `keep`
+    /// (`ContactBook::after_rekey`: a stopped share, one that ended, one a
+    /// deletion ended goes), kept aside as for `contact_confirm`: it goes up
+    /// before the stop. The open item holds the new row from then on.
     /// Keeping a share needs the contact book open (`contacts_open`):
     /// without it, a non-empty `remaining` is `invalid_state`.
     ///
@@ -1119,6 +1133,7 @@ impl Vault {
         handle: u32,
         remaining: JsValue,
         after_restore: bool,
+        keep: Option<Vec<u8>>,
     ) -> Result<JsValue, JsValue> {
         run(|| {
             let list: Vec<RemainingDto> = from_js_list(remaining)?;
@@ -1152,6 +1167,16 @@ impl Vault {
                 &row,
                 &remaining,
             )?;
+            // The book in which the item's own shares are the resealed and
+            // the kept ones.
+            let next = match (&sharing.book, keep) {
+                (Some(b), Some(keep)) => {
+                    let mut next = b.book.clone();
+                    next.after_rekey(&row.item_id, &r.reseal, &keep)
+                        .then_some(next)
+                }
+                _ => None,
+            };
             let mut record = sharing.record_ref()?.clone();
             if after_restore {
                 record.replace_item_after_restore(
@@ -1168,6 +1193,11 @@ impl Vault {
                     sharing.restore_epoch,
                 );
             }
+            let ids = |list: &[ShareId]| list.iter().map(|s| ByteId(*s.as_bytes())).collect();
+            let book = match next {
+                Some(next) => Some(inner.sharing.stage_book(&inner.vault, next, None, None)?),
+                None => None,
+            };
             let out = to_js(&RekeyOutDto {
                 item: SealedRowDto {
                     rev: r.item.rev,
@@ -1177,7 +1207,9 @@ impl Vault {
                 ik_commit: r.row.ik_commit,
                 row_sig: r.row.row_sig,
                 reseal: r.reseal.iter().map(GrantOutDto::of).collect(),
-                ended: r.ended.iter().map(|s| ByteId(*s.as_bytes())).collect(),
+                ended: ids(&r.ended),
+                unknown: ids(&r.unknown),
+                book,
             })?;
             inner.sharing.record = Some(record);
             if let Some(open) = inner.items.get_mut(&handle) {
@@ -1341,10 +1373,6 @@ impl Shaped for SharedRowDto {
         ("ik_commit", &ANY),
         ("row_sig", &ANY),
     ]);
-}
-
-impl Shaped for ActiveDto {
-    const SHAPE: Shape = Shape::Obj(&[("sharer_id", &ANY), ("item_id", &ANY)]);
 }
 
 impl Shaped for RemainingDto {

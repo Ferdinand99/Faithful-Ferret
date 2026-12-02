@@ -273,8 +273,10 @@
 // `contacts_rebase(rev, blob)`, which puts the device's newer copy back after
 // an accepted restore) resolves `{ rev, blob }` and is kept aside until
 // `contacts_commit(rev)` or `contacts_rollback()`. The sharer calls
-// `share_seal(handle, recipient, shareId)`, `row_sign(handle, ikCommit)` after
-// an edit and `rekey_item(handle, remaining, afterRestore)` for a stop; the
+// `share_seal(handle, recipient, shareId, ikCommit)` (which records the share
+// in the book: the book goes up first), `row_sign(handle, ikCommit)` after an
+// edit and `rekey_item(handle, remaining, afterRestore, keep)` for a stop
+// (only shares the book holds as the user's own are sealed to again); the
 // recipient `share_open(grant, sharer)`, `open_shared_item(share, row,
 // deviceFloor)` and `share_close(share)`. An item shared with the account is
 // read and used (a passkey in it signs) but every write of it is

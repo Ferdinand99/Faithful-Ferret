@@ -353,10 +353,8 @@ const EXPECTED_BYTE_PATHS = [
   "share_seal:grant_sig",
   "share_seal:ik_commit",
   "share_seal:ik_seal",
-  "share_seal:item_id",
-  "share_seal:recipient_id",
   "share_seal:row_sig",
-  "share_seal:share_id",
+  "share_seal:book.blob",
   "row_sign:ik_commit",
   "row_sign:row_sig",
   "rekey_item:ik_commit",
@@ -364,7 +362,6 @@ const EXPECTED_BYTE_PATHS = [
   "rekey_item:item.tag",
   "rekey_item:reseal[].grant_sig",
   "rekey_item:reseal[].ik_seal",
-  "rekey_item:reseal[].recipient_id",
   "rekey_item:reseal[].share_id",
   "rekey_item:row_sig",
   "sharing_record_seal:",
@@ -650,18 +647,19 @@ test("no_reply_holds_key_material", () => {
   const shared = vault.encrypt_item(fill(16, 0x57), 1, LOGIN_DRAFT, undefined, NOW);
   const sh = vault.open_item(fill(16, 0x57), 1, shared.envelope, shared.tag);
   addSecret("IK (shared item)", vault.test_item_key(fill(16, 0x57), 1, shared.envelope, shared.tag));
-  const sealedShare = call("share_seal", () => vault.share_seal(sh, bobPub, fill(16, 0x93)));
+  const sealedShare = call("share_seal", () => vault.share_seal(sh, bobPub, fill(16, 0x93), null));
+  vault.contacts_commit(sealedShare.book.rev);
   call("row_sign", () => vault.row_sign(sh, null));
   const ctxA = vault.context();
   const opened = call("share_open", () => bob.share_open({
-    share_id: sealedShare.share_id, sharer_id: ctxA.account_id, sharer_vault_id: ctxA.vault_id, item_id: sealedShare.item_id,
-    key_generation: sealedShare.key_generation, ik_seal: sealedShare.ik_seal, grant_sig: sealedShare.grant_sig,
+    share_id: fill(16, 0x93), sharer_id: ctxA.account_id, sharer_vault_id: ctxA.vault_id, item_id: fill(16, 0x57),
+    key_generation: bobPub.key_generation, ik_seal: sealedShare.ik_seal, grant_sig: sealedShare.grant_sig,
   }, alicePub));
   assert.deepEqual(bob.test_share_key(opened), secrets.get("IK (shared item)"), "the share holds the item's key");
   const bh = call("open_shared_item", () => bob.open_shared_item(opened, { rev: 1, envelope: shared.envelope, tag: shared.tag, ik_commit: sealedShare.ik_commit, row_sig: sealedShare.row_sig }, null));
   call("item_view (shared)", () => bob.item_view(bh));
   call("contacts_floor", () => bob.contacts_floor(opened, 1));
-  const rekeyed = call("rekey_item", () => vault.rekey_item(sh, [{ share_id: fill(16, 0x93), recipient: bobPub }], false));
+  const rekeyed = call("rekey_item", () => vault.rekey_item(sh, [{ share_id: fill(16, 0x93), recipient: bobPub }], false, fill(16, 0x99)));
   addSecret("IK (shared item, re-keyed)", vault.test_item_key(fill(16, 0x57), rekeyed.item.rev, rekeyed.item.envelope, rekeyed.item.tag));
   call("user_keys_rotate", () => vault.user_keys_rotate());
   const storedRecord = call("sharing_record_seal", () => vault.sharing_record_seal());

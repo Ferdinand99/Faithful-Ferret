@@ -308,6 +308,8 @@ test("the_after_restore_flag_of_a_re_key_and_the_sharing_arguments_are_checked_b
     ["contact_candidate", [{}, lone]],
     ["contact_remove", [[1, 2]]],
     ["share_seal", [1, {}, "id"]],
+    ["share_seal", [1, {}, new Uint8Array(16), "commit"]],
+    ["rekey_item", [1, [], false, "keep"]],
   ]) {
     assert.equal((await rejection(client.vault[method](...args))).code, "invalid_input", method);
   }

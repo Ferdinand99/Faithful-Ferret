@@ -278,14 +278,17 @@ export const BYTES_ARGS = {
   // valid value (an authenticator that reports none), so it is not refused.
   manifest_add_method: [[2, false, false]],
   // Sharing: a sealed record (or none), a sealed contact book (or none), an
-  // account id, a share id and a row's `ik_commit` (or none). All public or
-  // sealed, typed so that nothing but bytes reaches Rust.
+  // account id, the shares active in the inbox (or none), a share id, a row's `ik_commit` (or none) and the shares a
+  // re-key keeps without a new grant (or none). All public or sealed, typed
+  // so that nothing but bytes reaches Rust.
   sharing_record_open: [[0, true, false]],
   contacts_open: [[1, true, false]],
   contacts_rebase: [[1, false, false]],
+  contact_confirm: [[2, true, false]],
   contact_remove: [[0, false, false]],
-  share_seal: [[2, false, false]],
+  share_seal: [[2, false, false], [3, true, false]],
   row_sign: [[1, true, false]],
+  rekey_item: [[3, true, false]],
 };
 
 /** Arguments that are master or export password text: a string is encoded. */

@@ -72,7 +72,8 @@ function withKeys(acc) {
   acc.up = vault.user_keys_new(null);
   acc.code = vault.user_keys_commit().code;
   acc.pub = publicOf(vault, acc.up);
-  assert.deepEqual(vault.contacts_open(0, null), { rev: 0, count: 0 });
+  vault.contacts_open(0, null);
+  assert.equal(vault.contacts_list().length, 0);
   return acc;
 }
 
@@ -113,10 +114,16 @@ function grantOf(alice, s) {
   };
 }
 
-/** Shares an open item of Alice with Bob; Bob opens the share and the row. */
+/** `share_seal` with the ids and the generation the caller passes beside its answer, as the body of the share carries them. */
+function sealFor(alice, item, recipient, shareId) {
+  return { ...alice.vault.share_seal(item.handle, recipient, shareId, null), share_id: shareId, item_id: item.id, key_generation: recipient.key_generation };
+}
+
+/** Shares an open item of Alice with Bob (the server takes the book with the share first); Bob opens the share and the row. */
 function share(alice, bob, item, shareId = fill(16, 0x91)) {
-  const s = alice.vault.share_seal(item.handle, bob.pub, shareId);
+  const s = sealFor(alice, item, bob.pub, shareId);
   assert.equal(s.rev, item.sealed.rev);
+  alice.vault.contacts_commit(s.book.rev);
   const opened = bob.vault.share_open(grantOf(alice, s), alice.pub);
   const row = { rev: s.rev, envelope: item.sealed.envelope, tag: item.sealed.tag, ik_commit: s.ik_commit, row_sig: s.row_sig };
   const handle = bob.vault.open_shared_item(opened, row, null);
@@ -209,10 +216,12 @@ test("contact_confirm_needs_commit_and_rollback_keeps_the_old_book", () => {
   assert.deepEqual(list[0].account_id, bob.pub.account_id);
   assert.equal(alice.vault.contact_candidate(bob.pub, "bob@example.test").state, "verified");
   // The book opens again from what the server stored, on this device and another.
-  assert.deepEqual(alice.vault.contacts_open(stored.rev, stored.blob), { rev: 1, count: 1 });
+  alice.vault.contacts_open(stored.rev, stored.blob);
+  assert.equal(alice.vault.contacts_list().length, 1);
   const other = signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
   other.sharing_record_open(null, 0);
-  assert.deepEqual(other.contacts_open(1, stored.blob), { rev: 1, count: 1 });
+  other.contacts_open(1, stored.blob);
+  assert.equal(other.contacts_list().length, 1);
   assert.equal(other.contacts_list()[0].here, false, "confirmed elsewhere");
   assert.equal(code(() => other.contacts_open(2, stored.blob)), "decrypt", "another revision");
   // The record's floor refuses an older book.
@@ -244,7 +253,7 @@ test("share_seal_refuses_an_unverified_contact", () => {
   bob.vault.user_keys_commit();
   assert.equal(code(() => alice.vault.share_seal(item.handle, publicOf(bob.vault, rotated), fill(16, 0x91))), "contact_key_changed");
   // The recipient side: a sharer who is not confirmed opens nothing.
-  const s = alice.vault.share_seal(item.handle, bob.pub, fill(16, 0x91));
+  const s = sealFor(alice, item, bob.pub, fill(16, 0x91));
   assert.equal(code(() => bob.vault.share_open(grantOf(alice, s), alice.pub)), "share_unverified");
 });
 
@@ -387,7 +396,6 @@ test("the_record_keeps_the_shares_across_a_seal", () => {
   const out = alice.vault.sharing_record_open(alice.vault.sharing_record_seal(), 0);
   assert.equal(out.items.length, 1);
   assert.deepEqual(out.items[0].item_id, item.id);
-  assert.equal(out.items[0].rev, 1);
 });
 
 test("the_rekey_job_refuses_an_account_that_shares", () => {
@@ -475,7 +483,8 @@ test("no_book_is_refused_below_the_records_book_floor", () => {
   assert.equal(code(() => other.contacts_open(0, null)), "contacts_older");
   // After a newer accepted restore epoch the floor no longer holds.
   alice.vault.sharing_record_open(alice.vault.sharing_record_seal(), 1);
-  assert.deepEqual(alice.vault.contacts_open(0, null), { rev: 0, count: 0 });
+  alice.vault.contacts_open(0, null);
+  assert.equal(alice.vault.contacts_list().length, 0);
 });
 
 test("a_re_key_that_keeps_a_share_needs_the_book_and_a_stop_does_not", () => {
@@ -503,7 +512,8 @@ test("after_an_accepted_restore_the_devices_newer_book_goes_up_again", () => {
   assert.equal(code(() => alice.vault.contacts_open(first.rev, first.blob)), "contacts_older");
   // After the restore is accepted the server's book opens, and the device's copy goes up as its next revision.
   alice.vault.sharing_record_open(alice.vault.sharing_record_seal(), 1);
-  assert.deepEqual(alice.vault.contacts_open(first.rev, first.blob), { rev: 1, count: 1 });
+  alice.vault.contacts_open(first.rev, first.blob);
+  assert.equal(alice.vault.contacts_list().length, 1);
   assert.equal(code(() => alice.vault.contacts_rebase(1, first.blob)), "invalid_input", "not newer than the server's");
   assert.equal(code(() => alice.vault.contacts_rebase(3, second.blob)), "decrypt", "another revision");
   const up = alice.vault.contacts_rebase(second.rev, second.blob);
@@ -513,7 +523,8 @@ test("after_an_accepted_restore_the_devices_newer_book_goes_up_again", () => {
   // What went up opens on another device at the server's revision.
   const other = signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
   other.sharing_record_open(null, 1);
-  assert.deepEqual(other.contacts_open(up.rev, up.blob), { rev: 2, count: 2 });
+  other.contacts_open(up.rev, up.blob);
+  assert.equal(other.contacts_list().length, 2);
 });
 
 test("a_contact_whose_book_keys_the_pin_refuses_is_marked", () => {
@@ -531,7 +542,8 @@ test("a_contact_whose_book_keys_the_pin_refuses_is_marked", () => {
   assert.deepEqual(alice.vault.contacts_list().map((c) => [c.key_generation, c.refused]), [[2, false]]);
   // After an accepted restore a book with Bob's first keys opens, and the pin refuses that contact: warn.
   alice.vault.sharing_record_open(alice.vault.sharing_record_seal(), 1);
-  assert.deepEqual(alice.vault.contacts_open(firstKeysBook.rev, firstKeysBook.blob), { rev: firstKeysBook.rev, count: 1 });
+  alice.vault.contacts_open(firstKeysBook.rev, firstKeysBook.blob);
+  assert.equal(alice.vault.contacts_list().length, 1);
   assert.deepEqual(alice.vault.contacts_list().map((c) => [c.key_generation, c.refused]), [[1, true]]);
   assert.equal(code(() => alice.vault.contact_candidate(bob.pub, "bob@example.test")), "contact_key_older");
 });
@@ -539,17 +551,17 @@ test("a_contact_whose_book_keys_the_pin_refuses_is_marked", () => {
 test("a_confirmation_takes_the_active_shares_and_refuses_a_list_that_is_not_one", () => {
   const { alice, bob } = pair();
   const item = aliceItem(alice);
-  const s = alice.vault.share_seal(item.handle, bob.pub, fill(16, 0x92));
+  const s = sealFor(alice, item, bob.pub, fill(16, 0x92));
   const share = bob.vault.share_open(grantOf(alice, s), alice.pub);
   bob.vault.contacts_commit(bob.vault.contacts_floor(share, 1).rev);
   // With the active shares named, a confirmation that fits goes as it does without them.
   const carol = withKeys(otherAccount("sharing-room-carol", 0x40));
   const candidate = bob.vault.contact_candidate(carol.pub, "carol@example.test");
-  const active = [{ sharer_id: alice.vault.context().account_id, item_id: s.item_id }];
+  const active = new Uint8Array([...alice.vault.context().account_id, ...s.item_id]);
   bob.vault.contacts_commit(bob.vault.contact_confirm(candidate.pending, NOW, active).rev);
   assert.deepEqual(bob.vault.contacts_list().map((c) => c.email).sort(), ["alice@example.test", "carol@example.test"]);
-  // A list that does not name shares is refused, and so is a value that is not a list.
-  for (const bad of [[{ sharer_id: fill(16, 1) }], [{ sharer_id: fill(16, 1), item_id: fill(8, 2) }], { sharer_id: fill(16, 1) }]) {
+  // A list that does not name whole shares (32 bytes each) is refused.
+  for (const bad of [fill(16, 1), fill(33, 2), new Uint8Array([...active, 1])]) {
     const again = bob.vault.contact_candidate(carol.pub, "carol@example.test");
     assert.equal(code(() => bob.vault.contact_confirm(again.pending, NOW, bad)), "invalid_input");
   }
@@ -609,17 +621,20 @@ test("a_removal_on_one_device_lets_the_other_device_compare_older_keys", () => {
   // Device B of Alice opens that book: it pins Bob's generation 2 and refuses his first keys.
   const deviceB = signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
   deviceB.sharing_record_open(null, 0);
-  assert.deepEqual(deviceB.contacts_open(withSecond.rev, withSecond.blob), { rev: withSecond.rev, count: 1 });
+  deviceB.contacts_open(withSecond.rev, withSecond.blob);
+  assert.equal(deviceB.contacts_list().length, 1);
   assert.equal(code(() => deviceB.contact_candidate(first, "bob@example.test")), "contact_key_older");
   // A legitimate restore took Bob back to his first keys; device A removes him.
   const removed = alice.vault.contact_remove(first.account_id);
   alice.vault.contacts_commit(removed.rev);
   // Device B opens the newer book without Bob: its pin of him goes, also across a seal of its record.
-  assert.deepEqual(deviceB.contacts_open(removed.rev, removed.blob), { rev: removed.rev, count: 0 });
+  deviceB.contacts_open(removed.rev, removed.blob);
+  assert.equal(deviceB.contacts_list().length, 0);
   // The book with Bob's generation 2, shown again, is below the floor now and pins nothing.
   assert.equal(code(() => deviceB.contacts_open(withSecond.rev, withSecond.blob)), "contacts_older");
   deviceB.sharing_record_open(deviceB.sharing_record_seal(), 0);
-  assert.deepEqual(deviceB.contacts_open(removed.rev, removed.blob), { rev: removed.rev, count: 0 });
+  deviceB.contacts_open(removed.rev, removed.blob);
+  assert.equal(deviceB.contacts_list().length, 0);
   const again = deviceB.contact_candidate(first, "bob@example.test");
   assert.equal(again.state, "unknown");
   assert.equal(again.code, bob.code);
@@ -629,6 +644,119 @@ test("a_removal_on_one_device_lets_the_other_device_compare_older_keys", () => {
   assert.deepEqual(deviceB.contacts_list().map((c) => [c.key_generation, c.here, c.refused]), [[1, true, false]]);
   assert.equal(deviceB.contact_candidate(first, "bob@example.test").state, "verified");
   // Device A, which removed Bob, takes that book too.
-  assert.deepEqual(alice.vault.contacts_open(confirmed.rev, confirmed.blob), { rev: confirmed.rev, count: 1 });
+  alice.vault.contacts_open(confirmed.rev, confirmed.blob);
+  assert.equal(alice.vault.contacts_list().length, 1);
   assert.deepEqual(alice.vault.contacts_list().map((c) => [c.key_generation, c.here, c.refused]), [[1, false, false]]);
+});
+
+/** 16-byte ids one after the other, as `rekey_item`'s `keep` takes them. */
+const ids = (...list) => {
+  const out = new Uint8Array(16 * list.length);
+  list.forEach((id, n) => out.set(id, 16 * n));
+  return out;
+};
+
+test("a_re_key_seals_only_to_shares_the_book_holds_and_a_stop_drops_them_first", () => {
+  const { alice, bob } = pair();
+  // Carol is a confirmed contact both ways, but Alice never shares the item with Carol.
+  const carol = withKeys(otherAccount("sharing-own-carol", 0x50));
+  confirm(alice, carol, "carol@example.test");
+  confirm(carol, alice, "alice@example.test");
+  const item = aliceItem(alice);
+  const { s } = share(alice, bob, item);
+  // The share went into the book: another device of Alice that opens it has it.
+  const injected = fill(16, 0x9c);
+  const remaining = [{ share_id: injected, recipient: carol.pub }, { share_id: s.share_id, recipient: bob.pub }];
+  const r = alice.vault.rekey_item(item.handle, remaining, false, ids());
+  assert.deepEqual(r.unknown, [injected], "the share the server made up is never sealed to");
+  assert.deepEqual(r.ended, []);
+  assert.deepEqual(r.reseal.map((g) => g.share_id), [s.share_id]);
+  assert.equal(r.book, null, "nothing of the book changes");
+  // A share the caller keeps without a new grant (a paused one) stays in the book.
+  assert.equal(alice.vault.rekey_item(item.handle, [], false, ids(s.share_id)).book, null);
+  // A stop of Bob's share: the book without it goes up first; afterwards that share is unknown too.
+  const stopped = alice.vault.rekey_item(item.handle, [], false, ids());
+  assert.ok(stopped.book && stopped.book.rev > 0, "the book without the share is staged");
+  alice.vault.contacts_commit(stopped.book.rev);
+  const after = alice.vault.rekey_item(item.handle, [{ share_id: s.share_id, recipient: bob.pub }], false, ids());
+  assert.deepEqual(after.unknown, [s.share_id]);
+  assert.deepEqual(after.reseal, []);
+  // A re-key of this device alone (`stop` null) leaves the book as it is.
+  const second = aliceItem(alice, fill(16, 0x5a));
+  share(alice, bob, second, fill(16, 0x9d));
+  assert.equal(alice.vault.rekey_item(second.handle, [], false, null).book, null);
+  // More than ten remaining shares are refused.
+  const eleven = Array.from({ length: 11 }, (_, n) => ({ share_id: fill(16, 0xa0 + n), recipient: bob.pub }));
+  assert.equal(code(() => alice.vault.rekey_item(item.handle, eleven, false, ids())), "malformed_entries");
+});
+
+test("the_book_holds_the_users_shares_for_every_device", () => {
+  const { alice, bob } = pair();
+  const item = aliceItem(alice);
+  const s = sealFor(alice, item, bob.pub, fill(16, 0x91));
+  const s2 = s;
+  alice.vault.contacts_commit(s.book.rev);
+  const other = signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
+  other.sharing_record_open(null, 0);
+  other.user_keys_open(alice.up);
+  other.contacts_open(s2.book.rev, s2.book.blob);
+  const h = other.open_item(item.id, 1, item.sealed.envelope, item.sealed.tag);
+  const r = other.rekey_item(h, [{ share_id: s.share_id, recipient: bob.pub }], false, ids());
+  assert.deepEqual(r.reseal.map((g) => g.share_id), [s.share_id]);
+  assert.deepEqual(r.unknown, []);
+  // A resurrection re-keys with nothing remaining and nothing kept: the item's shares leave the book (a deletion ended them),
+  // so a server that lists the old share again afterwards gets no seal.
+  const resurrected = other.rekey_item(h, [], false, ids());
+  other.contacts_commit(resurrected.book.rev);
+  const gone = other.rekey_item(h, [{ share_id: s.share_id, recipient: bob.pub }], false, ids());
+  assert.deepEqual(gone.unknown, [s.share_id]);
+});
+
+test("share_seal_refuses_a_row_under_another_item_key_than_the_last_signatures", () => {
+  const { alice, bob } = pair();
+  const carol = withKeys(otherAccount("sharing-seal-carol", 0x50));
+  confirm(alice, carol, "carol@example.test");
+  const item = aliceItem(alice);
+  share(alice, bob, item);
+  // A stop gives the item a new key; the record holds its commitment.
+  const stopped = alice.vault.rekey_item(item.handle, [], false, ids());
+  alice.vault.contacts_commit(stopped.book.rev);
+  // A version from before the stop (an older client's "Keep mine") is never sealed to anyone.
+  const old = alice.vault.open_item(item.id, 1, item.sealed.envelope, item.sealed.tag);
+  assert.equal(code(() => alice.vault.share_seal(old, carol.pub, fill(16, 0x92), null)), "shared_row_invalid");
+  // The new row is.
+  const fresh = alice.vault.open_item(item.id, 2, stopped.item.envelope, stopped.item.tag);
+  alice.vault.share_seal(fresh, carol.pub, fill(16, 0x92), null);
+  // A device whose record does not hold the item takes the commitment the server gives.
+  const other = signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
+  other.sharing_record_open(null, 0);
+  other.user_keys_open(alice.up);
+  other.contacts_open(stopped.book.rev, stopped.book.blob);
+  const h = other.open_item(item.id, 1, item.sealed.envelope, item.sealed.tag);
+  assert.equal(code(() => other.share_seal(h, carol.pub, fill(16, 0x93), stopped.ik_commit)), "shared_row_invalid");
+});
+
+test("a_contact_no_longer_in_the_book_can_be_forgotten_on_this_device", () => {
+  const { alice, bob } = pair();
+  const first = bob.pub;
+  const rotated = bob.vault.user_keys_rotate();
+  bob.vault.user_keys_commit();
+  const second = alice.vault.contact_candidate(publicOf(bob.vault, rotated), "bob@example.test");
+  const withSecond = alice.vault.contact_confirm(second.pending, NOW);
+  alice.vault.contacts_commit(withSecond.rev);
+  // Device B pins Bob's generation 2, then accepts a restore: its pin is carried over.
+  const deviceB = signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
+  deviceB.sharing_record_open(null, 0);
+  deviceB.contacts_open(withSecond.rev, withSecond.blob);
+  deviceB.sharing_record_open(deviceB.sharing_record_seal(), 1);
+  // Device A removes Bob. B opens that book, and the restore guard keeps its pin of Bob.
+  const removed = alice.vault.contact_remove(first.account_id);
+  alice.vault.contacts_commit(removed.rev);
+  deviceB.contacts_open(removed.rev, removed.blob);
+  assert.equal(code(() => deviceB.contact_candidate(first, "bob@example.test")), "contact_key_older");
+  // "Remove on this device": nothing to stage, the pin goes, and a new comparison is offered.
+  assert.equal(deviceB.contact_remove(first.account_id), null);
+  assert.equal(deviceB.contact_candidate(first, "bob@example.test").state, "unknown");
+  // An account the device neither has in the book nor pins is still refused.
+  assert.equal(code(() => deviceB.contact_remove(fill(16, 0x77))), "invalid_input");
 });
