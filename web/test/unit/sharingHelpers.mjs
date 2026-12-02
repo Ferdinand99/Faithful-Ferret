@@ -610,13 +610,14 @@ export function fakeSharingClient({ accountId }) {
             changed = true;
             continue;
           }
-          // Every other entry of the item moves to the new key, with the key the server holds as the one before (the row's, or
-          // for a re-key of this device alone the entry's newest).
+          // A resealed entry moves to the new key, with the row's (the server's) as the one before; every other entry stays.
           const g = reseal.find((x) => hex16.encode(x.share_id) === id);
-          if (g) entry.gen = Math.max(entry.gen, g.key_generation);
-          entry.prev = remaining.length > 0 ? current : entry.commit;
-          entry.commit = hex(commit);
-          changed = true;
+          if (g) {
+            entry.gen = Math.max(entry.gen, g.key_generation);
+            entry.prev = current;
+            entry.commit = hex(commit);
+            changed = true;
+          }
         }
         if (changed) staged = stage(b);
       }

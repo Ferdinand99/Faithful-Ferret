@@ -234,10 +234,10 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
 
   /**
    * The version of `handle` as the row at `rev` under a fresh item key: the version at the revision below, under its old key,
-   * in memory only, re-keyed to `rev`. The contact book goes up first with the item's own shares at the fresh key (each one's
-   * key before kept as the one before, so they are sealed to again whether or not the server takes the version), and the
-   * upkeep's re-key of the version seals to them; a version that brings a deleted item back (`resurrect`) takes the item's
-   * shares out of the book instead (a deletion ended them), so a server that lists one of them again later never gets it
+   * in memory only, re-keyed to `rev`. The contact book is left as it is: the seam holds no key of the server's row to tell the
+   * item's current shares from stale entries of stopped ones, so it moves none, and the upkeep's re-key of the version ends
+   * the item's shares as unknown (the user shares again). A version that brings a deleted item back (`resurrect`) takes the
+   * item's shares out of the book first (a deletion ended them), so a server that lists one of them again later never gets it
    * sealed to. Refused with `sharing_keys` while keys the server answered are not open.
    * @param {string} id @param {number} rev @param {number} handle @param {{ resurrect?: boolean }} [why]
    */
@@ -255,17 +255,9 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
       const resurrect = why.resurrect === true;
       for (let tries = 0; ; tries += 1) {
         const made = await bookTurn(flows, async () => {
-          // A resurrection names the item: none of its shares stays in the book (a deletion ended them); otherwise the item's
-          // shares move to the fresh key, and the upkeep re-keys the version with them.
-          let m;
-          try {
-            m = await vault.rekey_item(below, [], false, resurrect ? itemId : new Uint8Array(0), null);
-          } catch (error) {
-            // No book open on this device (it does not open here): the version still goes up, with the book left as it is.
-            // Its shares, if any, cannot move to the fresh key, so the next re-key names them as unknown.
-            if (resurrect || /** @type {any} */ (error)?.code !== "invalid_state") throw error;
-            m = await vault.rekey_item(below, [], false, null, null);
-          }
+          // A resurrection names the item: none of its shares stays in the book (a deletion ended them); otherwise the book is
+          // left as it is.
+          const m = await vault.rekey_item(below, [], false, resurrect ? itemId : null, null);
           return !m.book || (await putBook(flows, m.book)) ? m : null;
         });
         if (made !== null) {

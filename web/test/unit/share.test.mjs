@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { ApiError } from "../../src/api.mjs";
 import { b64u, hex16 } from "../../src/b64.mjs";
-import { confirmContact, lookupContact, putBook } from "../../src/flows/contacts.mjs";
+import { confirmContact, lookupContact } from "../../src/flows/contacts.mjs";
 import { maintainShares, outgoingShares, resumeShare, shareItem, stopSharing } from "../../src/flows/share.mjs";
 import { freshStore } from "./idbHelpers.mjs";
 import { fakeOwn, keysOf, SERVER, sharingApi, storeService, twoAccounts } from "./sharingHelpers.mjs";
@@ -161,28 +161,27 @@ test("a_full_sharing_record_refuses_a_new_share_and_sends_nothing", async () => 
   assert.equal(w.requests("POST", "/api/sharing/shares"), 0);
 });
 
-test("a_row_under_a_fresh_key_of_this_device_is_resealed_to_the_active_shares_and_signed_without_them", async () => {
+test("a_row_under_a_fresh_key_of_this_device_is_re_keyed_ending_its_shares_and_signed_without_them", async () => {
   const w = await world();
   const item = newItem();
   w.write(item);
   const toBea = await w.share(item, w.bea);
-  const seal = w.server.shares.get(toBea).ik_seal;
-  // The seam sealed a kept version under a fresh item key, moving the item's shares in the book to it, and the engine wrote
-  // it: the recipient's grant has the old key.
+  // The seam sealed a kept version under a fresh item key, leaving the book as it is, and the engine wrote it.
   const writeFresh = async () => {
     const handle = w.clients[w.ada].openOwn(item);
-    const made = w.clients[w.ada].vault.rekey_item(handle, [], false, new Uint8Array(0));
+    const made = w.clients[w.ada].vault.rekey_item(handle, [], false, null);
     w.clients[w.ada].vault.close_item(handle);
-    if (made.book) assert.ok(await putBook(w.env, made.book));
+    assert.equal(made.book, null);
     w.server.writeRow(w.ada, item, { rev: made.item.rev, blob: b64u.encode(made.item.envelope), tag: b64u.encode(made.item.tag) });
   };
   await writeFresh();
   let done = await maintainShares({ ...w.env, own: w.sharer.own });
-  assert.deepEqual(acts(done), { signed: [], rekeyed: [item], skipped: [] }, "re-keyed, so the share gets the key");
-  assert.notEqual(w.server.shares.get(toBea).ik_seal, seal);
+  // The book names no share for the kept version's key: Bea's share ends as unknown, never sealed to from it.
+  assert.deepEqual(acts(done), { signed: [], rekeyed: [item], skipped: [] });
+  assert.deepEqual(done.unknown, [toBea]);
+  assert.equal(w.server.shares.has(toBea), false);
   assert.deepEqual(done.items, [item]);
   // With no share left, a fresh row is only signed.
-  await stopSharing(w.env, item, [toBea]);
   await writeFresh();
   done = await maintainShares({ ...w.env, own: w.sharer.own });
   assert.deepEqual(acts(done), { signed: [item], rekeyed: [], skipped: [] });
@@ -398,22 +397,21 @@ test("a_stop_is_refused_while_the_contact_book_cannot_be_read", async () => {
   w.server.account(w.ada).book = book;
 });
 
-test("a_stop_on_a_version_under_a_fresh_key_seals_to_the_shares_the_seam_moved_to_it", async () => {
+test("a_stop_on_a_version_under_a_fresh_key_ends_the_other_shares_as_unknown", async () => {
   const w = await world();
   const item = newItem();
   w.write(item);
   const toBea = await w.share(item, w.bea);
   const toCid = await w.share(item, w.cid);
-  // A "Keep mine" sealed the version under a fresh item key (the seam moves the item's shares in the book to it), and the
-  // user stops Cid's share before the upkeep ran.
+  // A "Keep mine" sealed the version under a fresh item key (the seam leaves the book as it is), and the user stops Cid's
+  // share before the upkeep ran: Bea's entry is not for the version's key, so her share ends too, named as unknown.
   const handle = w.clients[w.ada].openOwn(item);
-  const fresh = w.clients[w.ada].vault.rekey_item(handle, [], false, new Uint8Array(0));
+  const fresh = w.clients[w.ada].vault.rekey_item(handle, [], false, null);
   w.clients[w.ada].vault.close_item(handle);
-  assert.ok(fresh.book && (await putBook(w.env, fresh.book)));
   w.server.writeRow(w.ada, item, { rev: fresh.item.rev, blob: b64u.encode(fresh.item.envelope), tag: b64u.encode(fresh.item.tag) });
   const result = await stopSharing(w.env, item, [toCid]);
-  assert.deepEqual(result, { ended: [], unknown: [] }, "Bea's share is sealed again, not ended");
-  assert.ok(w.server.shares.has(toBea));
+  assert.deepEqual(result, { ended: [], unknown: [toBea] });
+  assert.equal(w.server.shares.has(toBea), false);
   assert.equal(w.server.shares.has(toCid), false);
 });
 
