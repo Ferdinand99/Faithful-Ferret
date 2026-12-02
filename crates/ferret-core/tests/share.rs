@@ -2251,6 +2251,7 @@ fn carol_stopped() -> (World, UserKeysPublic, ContactBook, ShareRekey, ContactBo
         &stopped.row.ik_commit,
         &stopped.reseal,
         share_id(0xc2).as_bytes(),
+        false,
     );
     (w, carol, before, stopped, after)
 }
@@ -2322,6 +2323,7 @@ fn a_re_key_the_server_never_took_leaves_the_shares_sealed_to_again_at_the_next(
         &r.row.ik_commit,
         &r.reseal,
         &[],
+        false,
     );
     let twice = rekey_shared_item(
         &mut rng("retry twice"),
@@ -2373,6 +2375,7 @@ fn a_stale_entry_of_a_stopped_share_never_moves_to_a_later_key() {
         &r.row.ik_commit,
         &r.reseal,
         &drop,
+        false,
     );
     assert_eq!(
         book.own_share(&share_id(0xc2)),
@@ -2416,7 +2419,14 @@ fn a_paused_share_listed_as_active_later_is_not_sealed_to_without_continue_shari
     )
     .unwrap();
     let mut after = book.clone();
-    after.after_rekey(&item_id(0x71), &r.from_commit, &r.row.ik_commit, &[], &[]);
+    after.after_rekey(
+        &item_id(0x71),
+        &r.from_commit,
+        &r.row.ik_commit,
+        &[],
+        &[],
+        false,
+    );
     assert_eq!(
         after.own_share(&share_id(0xc1)),
         book.own_share(&share_id(0xc1))

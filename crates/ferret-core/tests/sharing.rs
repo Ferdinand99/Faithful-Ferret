@@ -1298,11 +1298,18 @@ fn the_books_own_shares_round_trip_and_only_the_users_own_vouch() {
     let k = [0x0e; 32];
     let unchanged = book.clone();
     assert!(
-        !book.after_rekey(&item(1), &f, &k, &[], &[]),
+        !book.after_rekey(&item(1), &f, &k, &[], &[], false),
         "nothing resealed, nothing named"
     );
     assert_eq!(book, unchanged);
-    assert!(book.after_rekey(&item(1), &f, &k, &[grant(&again, 5)], b.share_id.as_bytes()));
+    assert!(book.after_rekey(
+        &item(1),
+        &f,
+        &k,
+        &[grant(&again, 5)],
+        b.share_id.as_bytes(),
+        false
+    ));
     let resealed = OwnShare {
         key_generation: 5,
         ik_commit: k,
@@ -1311,9 +1318,9 @@ fn the_books_own_shares_round_trip_and_only_the_users_own_vouch() {
     };
     assert_eq!(book.own_shares(), [resealed, other, paused]);
     // A resurrection names the item: every share of it goes, another item's stay.
-    assert!(book.after_rekey(&item(1), &k, &k, &[], item(1).as_bytes()));
+    assert!(book.after_rekey(&item(1), &k, &k, &[], item(1).as_bytes(), false));
     assert_eq!(book.own_shares(), [other]);
-    assert!(!book.after_rekey(&item(1), &k, &k, &[], item(1).as_bytes()));
+    assert!(!book.after_rekey(&item(1), &k, &k, &[], item(1).as_bytes(), false));
     // A prune keeps the shares named by share or by item: the others ended
     // with a deleted item.
     book.add_share(again).unwrap();

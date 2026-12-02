@@ -336,7 +336,7 @@ export const U32_ARGS = {
   contacts_floor: [[0, false]],
   share_seal: [[0, false]],
   row_sign: [[0, false]],
-  rekey_item: [[0, false]],
+  rekey_item: [[0, false], [5, true]],
   open_shared_item: [[0, false]],
   share_close: [[0, false]],
 };

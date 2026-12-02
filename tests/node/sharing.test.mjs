@@ -890,3 +890,49 @@ test("a_re_key_that_seals_to_nobody_moves_no_stale_entry_of_a_stopped_share", ()
   assert.deepEqual(r.reseal, []);
   assert.equal(r.unknown.length, 1);
 });
+
+test("a_keep_mine_over_the_servers_row_keeps_its_shares_and_the_recipient_opens_the_kept_version", () => {
+  const { alice, bob } = pair();
+  const item = aliceItem(alice);
+  const toBob = share(alice, bob, item).s;
+  // This device kept its own version of the item (written at revision 1 here too); the server's row is revision 1 under the
+  // shared key, which the device holds. The seam re-keys the kept version and names the server's row.
+  const kept = alice.vault.encrypt_item(item.id, 2, { name: "Kept" }, alice.vault.open_item(item.id, 1, item.sealed.envelope, item.sealed.tag), NOW + 5);
+  const below = alice.vault.open_item(item.id, 2, kept.envelope, kept.tag);
+  const server = alice.vault.open_item(item.id, 1, item.sealed.envelope, item.sealed.tag);
+  const fresh = alice.vault.rekey_item(below, [], false, null, null, server);
+  assert.ok(fresh.book, "Bob's share moves to the fresh key");
+  alice.vault.contacts_commit(fresh.book.rev);
+  // The upkeep re-keys the version the engine wrote: Bob's share is sealed again, not ended.
+  const h = alice.vault.open_item(item.id, fresh.item.rev, fresh.item.envelope, fresh.item.tag);
+  const up = alice.vault.rekey_item(h, [{ share_id: toBob.share_id, recipient: bob.pub }], false, ids());
+  assert.deepEqual(up.reseal.map((g) => g.share_id), [toBob.share_id]);
+  assert.deepEqual(up.unknown, []);
+  // Bob opens the kept version with the new grant.
+  const opened = bob.vault.share_open(grantOf(alice, { ...up.reseal[0], item_id: item.id }), alice.pub);
+  const row = { rev: up.item.rev, envelope: up.item.envelope, tag: up.item.tag, ik_commit: up.ik_commit, row_sig: up.row_sig };
+  assert.equal(bob.vault.item_view(bob.vault.open_shared_item(opened, row, null)).name, "Kept");
+});
+
+test("a_keep_mine_on_a_lagging_device_moves_no_stale_entry_of_a_stopped_share", () => {
+  const { alice, bob } = pair();
+  const carol = withKeys(otherAccount("sharing-keep-lag-carol", 0x50));
+  confirm(alice, carol, "carol@example.test");
+  confirm(carol, alice, "alice@example.test");
+  const item = aliceItem(alice);
+  const toBob = share(alice, bob, item).s;
+  const toCarol = share(alice, carol, item, fill(16, 0x92)).s;
+  const before = alice.vault.contacts_seal(null);
+  alice.vault.contacts_rollback();
+  const stopped = alice.vault.rekey_item(item.handle, [{ share_id: toBob.share_id, recipient: bob.pub }], false, ids(toCarol.share_id));
+  alice.vault.contacts_commit(stopped.book.rev);
+  // The lagging device keeps its version from before the stop over the server's row after it, with the book from before.
+  const lagging = signIn(alice.server, alice.record, PASSWORD, alice.vault.reveal_secret_key_code(), pinned(alice.created.pinned), alice.created.wraps[0]).vault;
+  lagging.sharing_record_open(null, 0);
+  lagging.user_keys_open(alice.up);
+  lagging.contacts_open(before.rev, before.blob);
+  const below = lagging.open_item(item.id, 1, item.sealed.envelope, item.sealed.tag);
+  const server = lagging.open_item(item.id, 2, stopped.item.envelope, stopped.item.tag);
+  const fresh = lagging.rekey_item(below, [], false, null, null, server);
+  assert.equal(fresh.book, null, "no entry of that book names the server row's key: nothing moves");
+});

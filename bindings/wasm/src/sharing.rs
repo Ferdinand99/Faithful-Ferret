@@ -1118,7 +1118,11 @@ impl Vault {
     /// later); with a `drop`, the book must be open (`invalid_state`: a stop
     /// is never made without the book). The item key the book's entries must
     /// name is always the open row's own. `resumed` is the share the user
-    /// continues ("Continue sharing"), or `null`.
+    /// continues ("Continue sharing"), or `null`. `server` is the handle of
+    /// the server's row this device holds, open (`open_item`), for a version
+    /// kept over it ("Keep mine"): the own shares whose entries name that
+    /// row's key move to the fresh key (`ContactBook::after_rekey`), so the
+    /// re-key of the kept version seals to them; `null` otherwise.
     ///
     /// Returns `{ item: { rev, envelope, tag }, ik_commit, row_sig, reseal:
     /// [{ share_id, key_generation, ik_seal, grant_sig }],
@@ -1151,6 +1155,7 @@ impl Vault {
         after_restore: bool,
         drop: Option<Vec<u8>>,
         resumed: Option<Vec<u8>>,
+        server: Option<u32>,
     ) -> Result<JsValue, JsValue> {
         run(|| {
             let list: Vec<RemainingDto> = from_js_list(remaining)?;
@@ -1172,10 +1177,21 @@ impl Vault {
             let row = own_row(inner.item(handle)?)?;
             let sharing = &inner.sharing;
             let held = sharing.held()?;
-            // A re-key of this device alone seals to nobody and needs no book;
-            // keeping a share, and a stop, need the book.
+            // The item key of the server's row this device holds, for a kept
+            // version re-keyed on this device alone.
+            let server = match server {
+                Some(h) => Some(
+                    sign_shared_row(&inner.vault, &held.sharer(), &own_row(inner.item(h)?)?)?
+                        .ik_commit,
+                ),
+                None => None,
+            };
+            // A re-key of this device alone that names no server row seals to
+            // nobody and needs no book; keeping a share, a stop and a move
+            // need the book.
             let empty = ContactBook::empty();
-            let book = match (&sharing.book, remaining.is_empty() && drop.is_none()) {
+            let alone = remaining.is_empty() && drop.is_none() && server.is_none();
+            let book = match (&sharing.book, alone) {
                 (Some(b), _) => &b.book,
                 (None, true) => &empty,
                 (None, false) => return Err(Error::InvalidState.into()),
@@ -1193,17 +1209,19 @@ impl Vault {
             // The book without the shares that end, with the resealed ones at
             // the new item key.
             let next = match (&sharing.book, drop) {
-                (Some(b), Some(mut drop)) => {
+                (Some(b), drop) if drop.is_some() || server.is_some() => {
+                    let mut drop = drop.unwrap_or_default();
                     for s in r.ended.iter().chain(&r.unknown) {
                         drop.extend_from_slice(s.as_bytes());
                     }
                     let mut next = b.book.clone();
                     next.after_rekey(
                         &row.item_id,
-                        &r.from_commit,
+                        server.as_ref().unwrap_or(&r.from_commit),
                         &r.row.ik_commit,
                         &r.reseal,
                         &drop,
+                        server.is_some(),
                     )
                     .then_some(next)
                 }

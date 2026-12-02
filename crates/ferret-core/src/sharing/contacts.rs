@@ -419,6 +419,7 @@ impl ContactBook {
         to: &[u8; 32],
         resealed: &[ShareGrant],
         drop: &[u8],
+        kept: bool,
     ) -> bool {
         let before = self.shares.len();
         self.shares.retain(|s| {
@@ -438,6 +439,15 @@ impl ContactBook {
                 s.prev_commit = *from;
                 s.ik_commit = *to;
                 changed = true;
+            }
+        }
+        if kept {
+            for s in &mut self.shares {
+                if s.item_id == *item && (s.ik_commit == *from || s.prev_commit == *from) {
+                    s.prev_commit = *from;
+                    s.ik_commit = *to;
+                    changed = true;
+                }
             }
         }
         changed
