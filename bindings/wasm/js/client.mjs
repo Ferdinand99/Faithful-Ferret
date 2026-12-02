@@ -275,7 +275,7 @@
 // `contacts_commit(rev)` or `contacts_rollback()`. The sharer calls
 // `share_seal(handle, recipient, shareId, ikCommit)` (which records the share
 // in the book: the book goes up first), `row_sign(handle, ikCommit)` after an
-// edit and `rekey_item(handle, remaining, afterRestore, drop, signedCommit, resumed)` for a stop
+// edit and `rekey_item(handle, remaining, afterRestore, drop, resumed)` for a stop
 // (only shares the book holds as the user's own are sealed to again); the
 // recipient `share_open(grant, sharer)`, `open_shared_item(share, row,
 // deviceFloor)` and `share_close(share)`. An item shared with the account is

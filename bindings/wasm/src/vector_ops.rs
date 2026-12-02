@@ -1504,10 +1504,6 @@ mod sharing_ops {
         UserKeys::from_test_seeds(hn(&i["seed_s"]), hn(&i["seed_x"]))
     }
 
-    /// The item key the runner's book entries say the remaining shares'
-    /// grants are for (passed to the re-key as the signed row's key).
-    const OWN_COMMIT: [u8; 32] = [0xc0; 32];
-
     /// A book with the confirmed keys of the input (`null`: an empty book).
     fn book_of(v: &Value) -> ContactBook {
         let mut book = ContactBook::empty();
@@ -1764,14 +1760,26 @@ mod sharing_ops {
                         .unwrap();
                 }
                 // The remaining shares are the user's own: the book holds
-                // them (a case the core refuses anyway may not fit).
+                // them, with grants for the row's key (a case the core
+                // refuses anyway may not fit).
+                let own_row = own_row_of(i);
+                let v = own_row.view();
+                let commit = ferret_core::testing::item::row_ik_commit(
+                    &vault_of(i),
+                    v.item_id,
+                    v.rev,
+                    v.envelope,
+                    v.tag,
+                )
+                .unwrap_or([0; 32]);
                 for r in &remaining {
                     let _ = book.add_share(OwnShare {
                         share_id: r.share_id,
                         item_id: ItemId::from_bytes(hn(&i["item_id"])),
                         recipient: r.recipient.account_id,
                         key_generation: r.recipient.key_generation,
-                        ik_commit: OWN_COMMIT,
+                        ik_commit: commit,
+                        prev_commit: commit,
                     });
                 }
                 let keys = keys_in(i);
@@ -1785,9 +1793,8 @@ mod sharing_ops {
                     },
                     &book,
                     &SharingRecord::empty(),
-                    &own_row_of(i).view(),
+                    &v,
                     &remaining,
-                    Some(&OWN_COMMIT),
                     None,
                 )?;
                 json!({

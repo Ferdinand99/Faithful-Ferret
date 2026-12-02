@@ -24,7 +24,7 @@ use ferret_core::sharing::{
     SharerKeys, SharingRecord, SignedRow, UserKeys, UserKeysPublic, decrypt_shared_item, ik_commit,
     open_share, rekey_shared_item, seal_share, sign_shared_row, verify_grant, verify_shared_row,
 };
-use ferret_core::testing::item::{intermediate, seal_plaintext};
+use ferret_core::testing::item::{intermediate, row_ik_commit, seal_plaintext};
 use ferret_core::testing::prim::{ed25519_sign, ed25519_verify, hkdf_sha256, hpke_open_base};
 use ferret_core::testing::vector::{Case, FORMAT, VectorFile};
 use ferret_core::testing::{ReplayRng, hex_encode};
@@ -323,23 +323,26 @@ fn book_with(keys: &[&UserKeysPublic]) -> Result<ContactBook, Error> {
 
 /// `book` with the remaining shares recorded as the user's own shares of
 /// `item` (the runners do the same: the remaining shares of a re-key case
-/// are the user's own). A case the core refuses anyway may not fit.
-fn owning(mut book: ContactBook, item: ItemId, remaining: &[RemainingShare<'_>]) -> ContactBook {
+/// are the user's own, with grants for the row's key `commit`). A case the
+/// core refuses anyway may not fit.
+fn owning(
+    mut book: ContactBook,
+    item: ItemId,
+    commit: [u8; 32],
+    remaining: &[RemainingShare<'_>],
+) -> ContactBook {
     for r in remaining {
         let _ = book.add_share(OwnShare {
             share_id: r.share_id,
             item_id: item,
             recipient: r.recipient.account_id,
             key_generation: r.recipient.key_generation,
-            ik_commit: OWN_COMMIT,
+            ik_commit: commit,
+            prev_commit: commit,
         });
     }
     book
 }
-
-/// The item key the book entries of [`owning`] say the grants are for
-/// (passed to the re-key as the signed row's key).
-const OWN_COMMIT: [u8; 32] = [0xc0; 32];
 
 /// What every case of the file starts from.
 struct Fixture {
@@ -1181,7 +1184,6 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
         &SharingRecord::empty(),
         &row_of(&f, &f.item),
         &[],
-        Some(&OWN_COMMIT),
         None,
     )?;
     let item_refusals: Vec<ItemRefusal<'_>> = vec![
@@ -1331,7 +1333,8 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
                 recipient: k,
             })
             .collect();
-        let book = owning(book_with(&confirmed_set)?, f.item_id, &rem);
+        let commit = row_ik_commit(&sv, f.item_id, sealed.rev, &sealed.envelope, &sealed.tag)?;
+        let book = owning(book_with(&confirmed_set)?, f.item_id, commit, &rem);
         let r = rekey_shared_item(
             &mut ReplayRng::new(draws.clone()),
             &sv,
@@ -1340,7 +1343,6 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             &SharingRecord::empty(),
             &row_of(&f, sealed),
             &rem,
-            Some(&OWN_COMMIT),
             None,
         )?;
         let new_ik = intermediate(&sv, f.item_id, r.item.rev, &r.item.envelope, &r.item.tag)?.ik;
@@ -1429,11 +1431,10 @@ pub(crate) fn sharing_share() -> Result<Vec<u8>, Error> {
             &mut ReplayRng::new(vec![]),
             &sv,
             &who,
-            &owning(book_with(&confirmed_set)?, f.item_id, &rem),
+            &owning(book_with(&confirmed_set)?, f.item_id, [0; 32], &rem),
             &SharingRecord::empty(),
             &row,
             &rem,
-            Some(&OWN_COMMIT),
             None,
         ) {
             Ok(_) => return Err(format!("{id} re-keyed").into()),

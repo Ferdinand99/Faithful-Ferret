@@ -677,9 +677,10 @@ test("a_re_key_seals_only_to_shares_the_book_holds_and_a_stop_drops_them_first",
   assert.deepEqual(r.reseal.map((g) => g.share_id), [s.share_id]);
   assert.ok(r.book, "Bob's entry moves to the new item key");
   alice.vault.contacts_commit(r.book.rev);
-  // A share the server's list did not show (another device made it meanwhile, or it is paused) stays in the book.
+  // A share the server's list did not show (another device made it meanwhile, or it is paused) stays in the book, at the new key.
   const unlisted = alice.vault.rekey_item(item.handle, [], false, ids());
-  assert.equal(unlisted.book, null, "nothing of the book changes");
+  assert.ok(unlisted.book, "the unlisted share moves to the new key");
+  alice.vault.contacts_commit(unlisted.book.rev);
   // A stop of Bob's share: the book without it goes up first; afterwards that share is unknown too.
   const stopped = alice.vault.rekey_item(item.handle, [], false, ids(s.share_id));
   assert.ok(stopped.book && stopped.book.rev > 0, "the book without the share is staged");
@@ -803,7 +804,9 @@ test("a_share_another_device_made_stays_when_this_device_re_keys_without_it", ()
   other.user_keys_open(alice.up);
   other.contacts_open(s.book.rev, s.book.blob);
   const h = other.open_item(item.id, 1, item.sealed.envelope, item.sealed.tag);
-  assert.equal(other.rekey_item(h, [], false, ids()).book, null, "the share stays in the book");
+  const moved = other.rekey_item(h, [], false, ids());
+  assert.ok(moved.book, "the share stays in the book, at the new key with the old one before it");
+  other.contacts_commit(moved.book.rev);
   // The server refuses that re-key (its list of shares changed): the item is opened again from the server's row, and the
   // re-key that lists the share seals to it, as the entry was kept.
   const again = other.open_item(item.id, 1, item.sealed.envelope, item.sealed.tag);
@@ -825,4 +828,44 @@ test("a_prune_drops_only_the_book_entries_of_items_that_are_gone", () => {
   alice.vault.contacts_commit(pruned.rev);
   const h = alice.vault.open_item(item.id, 1, item.sealed.envelope, item.sealed.tag);
   assert.deepEqual(alice.vault.rekey_item(h, [{ share_id: s.share_id, recipient: bob.pub }], false, ids()).unknown, [s.share_id]);
+});
+
+test("a_stop_the_server_never_took_leaves_the_other_shares_sealed_to_at_the_next_re_key", () => {
+  const { alice, bob } = pair();
+  const carol = withKeys(otherAccount("sharing-failed-carol", 0x50));
+  confirm(alice, carol, "carol@example.test");
+  confirm(carol, alice, "alice@example.test");
+  const item = aliceItem(alice);
+  const toBob = share(alice, bob, item).s;
+  const toCarol = share(alice, carol, item, fill(16, 0x92)).s;
+  // Carol's share is stopped: the book goes up (Bob at the new key), and then the request fails.
+  const stopped = alice.vault.rekey_item(item.handle, [{ share_id: toBob.share_id, recipient: bob.pub }], false, ids(toCarol.share_id));
+  alice.vault.contacts_commit(stopped.book.rev);
+  // The server still holds the row from before the stop; the device opens it again and re-keys (twice, the first request
+  // failing too): Bob is sealed to each time, never named unknown.
+  for (const round of [1, 2]) {
+    const h = alice.vault.open_item(item.id, 1, item.sealed.envelope, item.sealed.tag);
+    const r = alice.vault.rekey_item(h, [{ share_id: toBob.share_id, recipient: bob.pub }], false, ids(toCarol.share_id));
+    assert.deepEqual(r.reseal.map((g) => g.share_id), [toBob.share_id], `round ${round}`);
+    assert.deepEqual(r.unknown, []);
+    alice.vault.contacts_commit(r.book.rev);
+  }
+});
+
+test("a_keep_mine_moves_the_shares_to_its_fresh_key_and_the_upkeep_seals_to_them", () => {
+  const { alice, bob } = pair();
+  const item = aliceItem(alice);
+  const toBob = share(alice, bob, item).s;
+  // The seam re-keys the kept version on this device alone; the book moves Bob's entry to the fresh key.
+  const kept = alice.vault.rekey_item(item.handle, [], false, new Uint8Array(0));
+  assert.ok(kept.book);
+  alice.vault.contacts_commit(kept.book.rev);
+  // The upkeep re-keys the version the engine wrote: Bob is sealed to (the key comes from the row, never from the server).
+  const h = alice.vault.open_item(item.id, kept.item.rev, kept.item.envelope, kept.item.tag);
+  const up = alice.vault.rekey_item(h, [{ share_id: toBob.share_id, recipient: bob.pub }], false, ids());
+  assert.deepEqual(up.reseal.map((g) => g.share_id), [toBob.share_id]);
+  // The version never went up: the server's row is the one before, and its re-key seals to Bob too.
+  const before = alice.vault.open_item(item.id, 1, item.sealed.envelope, item.sealed.tag);
+  const still = alice.vault.rekey_item(before, [{ share_id: toBob.share_id, recipient: bob.pub }], false, ids());
+  assert.deepEqual(still.reseal.map((g) => g.share_id), [toBob.share_id]);
 });

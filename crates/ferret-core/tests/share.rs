@@ -10,11 +10,11 @@ mod common;
 use common::{account, he, hex, hexn, label, t, u64s, vault, vectors_dir, vk};
 use ferret_core::sharing::{
     ContactBook, IK_SEAL_LEN, ItemRow, OpenedShare, OwnShare, RemainingShare, ShareGrant,
-    SharedFloor, SharedRow, SharerKeys, SharingRecord, SignedRow, UserKeys, UserKeysPublic,
-    decrypt_shared_item, ik_commit, open_share, rekey_shared_item, reseal_with_new_ik, seal_share,
-    sign_shared_row, verify_grant, verify_shared_row,
+    ShareRekey, SharedFloor, SharedRow, SharerKeys, SharingRecord, SignedRow, UserKeys,
+    UserKeysPublic, decrypt_shared_item, ik_commit, open_share, rekey_shared_item,
+    reseal_with_new_ik, seal_share, sign_shared_row, verify_grant, verify_shared_row,
 };
-use ferret_core::testing::item::{intermediate, seal_plaintext};
+use ferret_core::testing::item::{intermediate, row_ik_commit, seal_plaintext};
 use ferret_core::testing::keys::derived_keys;
 use ferret_core::testing::prim::{
     ed25519_public_key, ed25519_sign, hkdf_sha256, hpke_open_base, hpke_seal_base,
@@ -46,10 +46,6 @@ fn item_id(b: u8) -> ItemId {
     ItemId::from_bytes([b; 16])
 }
 
-/// The item key the vector runner's book entries say the remaining shares'
-/// grants are for (the runner passes it as the signed row's key).
-const VECTOR_COMMIT: [u8; 32] = [0xc0; 32];
-
 fn share_id(b: u8) -> ShareId {
     ShareId::from_bytes([b; 16])
 }
@@ -75,6 +71,7 @@ fn owning_at(
             recipient: recipient.account_id,
             key_generation: recipient.key_generation,
             ik_commit: commit,
+            prev_commit: commit,
         })
         .unwrap();
     }
@@ -972,7 +969,6 @@ fn an_item_of_a_newer_schema_can_still_be_stopped() {
             recipient: &w.recipient_public,
         }],
         None,
-        None,
     )
     .unwrap();
     let after = decrypt_item(
@@ -1052,7 +1048,6 @@ fn a_stop_rekeys_reseals_the_confirmed_and_ends_the_others() {
         &own_row(&w.item),
         &remaining,
         None,
-        None,
     )
     .unwrap();
     draws.finish().unwrap();
@@ -1088,7 +1083,6 @@ fn a_stop_rekeys_reseals_the_confirmed_and_ends_the_others() {
         &own_row(&w.item),
         &[],
         None,
-        None,
     )
     .unwrap();
     assert!(alone.reseal.is_empty() && alone.ended.is_empty());
@@ -1122,7 +1116,6 @@ fn a_stop_rekeys_reseals_the_confirmed_and_ends_the_others() {
                     ..own_row(&w.item)
                 },
                 &remaining,
-                None,
                 None,
             )
             .err(),
@@ -1184,7 +1177,6 @@ fn a_stop_ends_a_recipient_the_pins_refuse_or_whose_keys_are_forged() {
         &own_row(&w.item),
         &remaining,
         None,
-        None,
     )
     .unwrap();
     assert_eq!(r.ended, vec![share_id(0x94), share_id(0x95)]);
@@ -1233,7 +1225,6 @@ fn a_stop_refuses_a_share_or_a_recipient_listed_twice() {
                 &own_row(&w.item),
                 &remaining,
                 None,
-                None,
             )
             .err(),
             Some(Error::Malformed(ferret_core::MalformedKind::Entries)),
@@ -1267,6 +1258,7 @@ fn a_rekey_seals_only_to_the_users_own_shares() {
             recipient,
             key_generation: generation,
             ik_commit: world_commit(),
+            prev_commit: world_commit(),
         })
         .unwrap();
         let r = rekey_shared_item(
@@ -1280,7 +1272,6 @@ fn a_rekey_seals_only_to_the_users_own_shares() {
                 share_id: share_id(id),
                 recipient: &carol,
             }],
-            None,
             None,
         )
         .unwrap();
@@ -1314,7 +1305,6 @@ fn a_rekey_seals_only_to_the_users_own_shares() {
             },
         ],
         None,
-        None,
     )
     .unwrap();
     draws.finish().unwrap();
@@ -1336,7 +1326,6 @@ fn a_rekey_seals_only_to_the_users_own_shares() {
             recipient: &w.recipient_public,
         }],
         None,
-        None,
     )
     .unwrap();
     assert!(r.reseal.is_empty());
@@ -1344,48 +1333,13 @@ fn a_rekey_seals_only_to_the_users_own_shares() {
 }
 
 #[test]
-fn a_stop_leaves_the_stopped_share_at_the_old_item_key_so_no_book_seals_to_it_again() {
-    let w = world();
-    let carol = keys_of(([0x74; 32], [0x75; 32]))
-        .public(account(0x3a), 1)
-        .unwrap();
-    let mut before = owning(
-        &w.sharer_book,
-        &[(0xc1, &w.recipient_public), (0xc2, &carol)],
-    );
-    before
-        .confirm("carol@example.test", carol.clone(), 7)
-        .unwrap();
-    // The stop of Carol's share: Bob's share is sealed to the new key, and the
-    // book moves Bob's entry to it and drops Carol's.
-    let stopped = rekey_shared_item(
-        &mut rng("stop carol"),
-        &w.sharer,
-        &w.me(),
-        &before,
-        &none(),
-        &own_row(&w.item),
-        &[RemainingShare {
-            share_id: share_id(0xc1),
-            recipient: &w.recipient_public,
-        }],
-        None,
-        None,
-    )
-    .unwrap();
-    let mut after = before.clone();
-    let mut drop = share_id(0xc2).as_bytes().to_vec();
-    drop.extend(stopped.unknown.iter().flat_map(|s| *s.as_bytes()));
-    assert!(after.after_rekey(
-        &item_id(0x71),
-        &stopped.row.ik_commit,
-        &stopped.reseal,
-        &drop
-    ));
-    assert_eq!(
-        after.own_share(&share_id(0xc1)).unwrap().ik_commit,
-        stopped.row.ik_commit
-    );
+fn a_stop_takes_the_stopped_share_out_and_no_book_seals_to_it_again() {
+    let (w, carol, before, stopped, after) = carol_stopped();
+    // The book after the stop: Bob's entry is at the new key, with the old one
+    // (the server's until it takes the stop) before it; Carol's is gone.
+    let bob = after.own_share(&share_id(0xc1)).unwrap();
+    assert_eq!(bob.ik_commit, stopped.row.ik_commit);
+    assert_eq!(bob.prev_commit, stopped.from_commit);
     assert!(after.own_share(&share_id(0xc2)).is_none());
     let both = [
         RemainingShare {
@@ -1398,8 +1352,8 @@ fn a_stop_leaves_the_stopped_share_at_the_old_item_key_so_no_book_seals_to_it_ag
         },
     ];
     // A device whose book never learned of the stop re-keys the row after it
-    // (the server lists Carol's share again): Carol's entry is at the key from
-    // before the stop, so nothing is sealed to her (nor, from that old book, to
+    // (the server lists Carol's share again): no entry of that book is for
+    // the row's key, so nothing is sealed to her (nor, from that old book, to
     // Bob: a book that old seals nothing).
     let lagging = rekey_shared_item(
         &mut rng("lagging"),
@@ -1409,7 +1363,6 @@ fn a_stop_leaves_the_stopped_share_at_the_old_item_key_so_no_book_seals_to_it_ag
         &none(),
         &own_row(&stopped.item),
         &both,
-        None,
         None,
     )
     .unwrap();
@@ -1425,7 +1378,6 @@ fn a_stop_leaves_the_stopped_share_at_the_old_item_key_so_no_book_seals_to_it_ag
         &own_row(&stopped.item),
         &both,
         None,
-        None,
     )
     .unwrap();
     assert_eq!(
@@ -1437,21 +1389,6 @@ fn a_stop_leaves_the_stopped_share_at_the_old_item_key_so_no_book_seals_to_it_ag
         [share_id(0xc1)]
     );
     assert_eq!(current.unknown, vec![share_id(0xc2)]);
-    // A version this device sealed under a fresh key itself ("Keep mine"): the
-    // shares' grants are for the item's last signed key, which the caller names.
-    let kept = rekey_shared_item(
-        &mut rng("kept"),
-        &w.sharer,
-        &w.me(),
-        &after,
-        &none(),
-        &own_row(&w.item),
-        &both[..1],
-        Some(&stopped.row.ik_commit),
-        None,
-    )
-    .unwrap();
-    assert_eq!(kept.reseal.len(), 1);
     // "Continue sharing" of a share whose grant is for an older key: the user's
     // explicit choice seals to it.
     let resumed = rekey_shared_item(
@@ -1462,7 +1399,6 @@ fn a_stop_leaves_the_stopped_share_at_the_old_item_key_so_no_book_seals_to_it_ag
         &none(),
         &own_row(&stopped.item),
         &both[1..],
-        None,
         Some(&share_id(0xc2)),
     )
     .unwrap();
@@ -1474,6 +1410,61 @@ fn a_stop_leaves_the_stopped_share_at_the_old_item_key_so_no_book_seals_to_it_ag
             .collect::<Vec<_>>(),
         [share_id(0xc2)]
     );
+}
+
+#[test]
+fn a_keep_mine_moves_the_shares_to_its_fresh_key_and_the_next_re_key_seals_to_them() {
+    let (w, _, _, stopped, after) = carol_stopped();
+    let bob = [RemainingShare {
+        share_id: share_id(0xc1),
+        recipient: &w.recipient_public,
+    }];
+    // "Keep mine" of the version from before the stop: the seam re-keys it on
+    // this device alone, and the book moves the item's entries to the fresh
+    // key, keeping the server's (the stop's) as the one before.
+    let kept = rekey_shared_item(
+        &mut rng("keep mine"),
+        &w.sharer,
+        &w.me(),
+        &after,
+        &none(),
+        &own_row(&w.item),
+        &[],
+        None,
+    )
+    .unwrap();
+    let mut book = after.clone();
+    assert!(book.after_rekey(&item_id(0x71), None, &kept.row.ik_commit, &[], &[]));
+    let entry = book.own_share(&share_id(0xc1)).unwrap();
+    assert_eq!(entry.ik_commit, kept.row.ik_commit);
+    assert_eq!(entry.prev_commit, stopped.row.ik_commit);
+    // The upkeep re-keys the kept version (the server took it): Bob is sealed to.
+    let up = rekey_shared_item(
+        &mut rng("upkeep"),
+        &w.sharer,
+        &w.me(),
+        &book,
+        &none(),
+        &own_row(&kept.item),
+        &bob,
+        None,
+    )
+    .unwrap();
+    assert_eq!(up.reseal.len(), 1);
+    // The kept version never went up: the server's row is still the stop's,
+    // and its re-key seals to Bob too.
+    let still = rekey_shared_item(
+        &mut rng("not taken"),
+        &w.sharer,
+        &w.me(),
+        &book,
+        &none(),
+        &own_row(&stopped.item),
+        &bob,
+        None,
+    )
+    .unwrap();
+    assert_eq!(still.reseal.len(), 1);
 }
 
 #[test]
@@ -1503,7 +1494,6 @@ fn a_rekey_refuses_more_than_ten_remaining_shares() {
             &none(),
             &own_row(&w.item),
             &remaining,
-            None,
             None,
         )
         .err(),
@@ -1844,7 +1834,6 @@ fn a_shared_row_must_be_signed_by_the_sharer_and_under_the_grants_key() {
                 &own_row(&w.item),
                 &[],
                 None,
-                None,
             )
             .err(),
             Some(want),
@@ -2168,15 +2157,21 @@ fn run_share_case(case: &Case, rng: &mut ReplayRng) -> Result<Outcome, Error> {
                 book.confirm(&format!("c{n}@example.test"), public_of(c), 1)
                     .unwrap();
             }
-            // The remaining shares are the user's own: the book holds them
-            // (a case the core refuses anyway may not fit the book).
+            // The remaining shares are the user's own: the book holds them,
+            // with grants for the row's key (a case the core refuses anyway
+            // may not fit the book).
+            let row = own_row_of(i);
+            let v = row.view();
+            let commit =
+                row_ik_commit(&vault_of(i), v.item_id, v.rev, v.envelope, v.tag).unwrap_or([0; 32]);
             for r in &remaining {
                 let _ = book.add_share(OwnShare {
                     share_id: r.share_id,
                     item_id: ItemId::from_bytes(hexn(&i["item_id"])),
                     recipient: r.recipient.account_id,
                     key_generation: r.recipient.key_generation,
-                    ik_commit: VECTOR_COMMIT,
+                    ik_commit: commit,
+                    prev_commit: commit,
                 });
             }
             let keys = keys_in(i);
@@ -2190,10 +2185,8 @@ fn run_share_case(case: &Case, rng: &mut ReplayRng) -> Result<Outcome, Error> {
                 },
                 &book,
                 &SharingRecord::empty(),
-                &own_row_of(i).view(),
+                &v,
                 &remaining,
-                // The runner's book holds the remaining shares at this key.
-                Some(&VECTOR_COMMIT),
                 None,
             )?;
             json!({
@@ -2237,4 +2230,129 @@ fn the_share_vectors_reproduce() {
     let report = vector::run_all(&file, run_share_case);
     assert!(report.failures.is_empty(), "{:?}", report.failures);
     assert_eq!(report.passed, file.cases.len());
+}
+
+/// Alice shares the test item with Bob (0xc1) and Carol (0xc2) and stops
+/// Carol's share: the book from before the stop, the stop, and the book after
+/// it.
+fn carol_stopped() -> (World, UserKeysPublic, ContactBook, ShareRekey, ContactBook) {
+    let w = world();
+    let carol = keys_of(([0x74; 32], [0x75; 32]))
+        .public(account(0x3a), 1)
+        .unwrap();
+    let mut before = owning(
+        &w.sharer_book,
+        &[(0xc1, &w.recipient_public), (0xc2, &carol)],
+    );
+    before
+        .confirm("carol@example.test", carol.clone(), 7)
+        .unwrap();
+    let stopped = rekey_shared_item(
+        &mut rng("stop carol"),
+        &w.sharer,
+        &w.me(),
+        &before,
+        &none(),
+        &own_row(&w.item),
+        &[RemainingShare {
+            share_id: share_id(0xc1),
+            recipient: &w.recipient_public,
+        }],
+        None,
+    )
+    .unwrap();
+    let mut after = before.clone();
+    after.after_rekey(
+        &item_id(0x71),
+        Some(&stopped.from_commit),
+        &stopped.row.ik_commit,
+        &stopped.reseal,
+        share_id(0xc2).as_bytes(),
+    );
+    (w, carol, before, stopped, after)
+}
+
+#[test]
+fn a_lagging_device_seals_nothing_to_a_stopped_share_whatever_key_the_server_names() {
+    let (w, carol, before, stopped, _) = carol_stopped();
+    // A device that never opened the stop's book holds the row after the stop;
+    // the server lists Carol's share again (and may name the key from before
+    // the stop as the item's signed key: the re-key never takes a key from the
+    // server, only the row's own).
+    let r = rekey_shared_item(
+        &mut rng("replay"),
+        &w.sharer,
+        &w.me(),
+        &before,
+        &none(),
+        &own_row(&stopped.item),
+        &[
+            RemainingShare {
+                share_id: share_id(0xc1),
+                recipient: &w.recipient_public,
+            },
+            RemainingShare {
+                share_id: share_id(0xc2),
+                recipient: &carol,
+            },
+        ],
+        None,
+    )
+    .unwrap();
+    assert!(
+        r.reseal.iter().all(|g| g.share_id != share_id(0xc2)),
+        "nothing is sealed to the stopped share"
+    );
+    assert!(r.unknown.contains(&share_id(0xc2)));
+}
+
+#[test]
+fn a_re_key_the_server_never_took_leaves_the_shares_sealed_to_again_at_the_next() {
+    let (w, _, _, _, after) = carol_stopped();
+    // The stop's request failed (an edit at the same time, a network error):
+    // the server still holds the row from before it, which the device opens
+    // again. Bob's entry has that key as the one before: his share is the
+    // user's own and is sealed to again, twice over if that request fails too.
+    let r = rekey_shared_item(
+        &mut rng("retry"),
+        &w.sharer,
+        &w.me(),
+        &after,
+        &none(),
+        &own_row(&w.item),
+        &[RemainingShare {
+            share_id: share_id(0xc1),
+            recipient: &w.recipient_public,
+        }],
+        None,
+    )
+    .unwrap();
+    assert_eq!(
+        r.reseal.iter().map(|g| g.share_id).collect::<Vec<_>>(),
+        [share_id(0xc1)]
+    );
+    assert!(r.unknown.is_empty());
+    let mut again = after.clone();
+    again.after_rekey(
+        &item_id(0x71),
+        Some(&r.from_commit),
+        &r.row.ik_commit,
+        &r.reseal,
+        &[],
+    );
+    let twice = rekey_shared_item(
+        &mut rng("retry twice"),
+        &w.sharer,
+        &w.me(),
+        &again,
+        &none(),
+        &own_row(&w.item),
+        &[RemainingShare {
+            share_id: share_id(0xc1),
+            recipient: &w.recipient_public,
+        }],
+        None,
+    )
+    .unwrap();
+    assert_eq!(twice.reseal.len(), 1);
 }

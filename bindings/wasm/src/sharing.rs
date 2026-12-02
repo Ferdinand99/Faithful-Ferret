@@ -1033,6 +1033,7 @@ impl Vault {
                 recipient: recipient.account_id,
                 key_generation: recipient.key_generation,
                 ik_commit: signed.ik_commit,
+                prev_commit: signed.ik_commit,
             })?;
             let grant = seal_share(
                 &mut OsRng,
@@ -1115,13 +1116,9 @@ impl Vault {
     /// deletion), or `null` for a re-key of this device alone that leaves
     /// the book as it is (a kept version, re-keyed again with its shares
     /// later); with a `drop`, the book must be open (`invalid_state`: a stop
-    /// is never made without the book). `signed_commit` is the `ik_commit` of
-    /// the item's last signed row as the outgoing list gives it: every grant
-    /// is made with a signed row, so the shares sealed to again are those
-    /// whose grants are for that key, also when the open row is under a fresh
-    /// one ("Keep mine", a restore from the trash); `null` takes the row's
-    /// key. `resumed` is the share the user continues ("Continue sharing"),
-    /// or `null`.
+    /// is never made without the book). The item key the book's entries must
+    /// name is always the open row's own. `resumed` is the share the user
+    /// continues ("Continue sharing"), or `null`.
     ///
     /// Returns `{ item: { rev, envelope, tag }, ik_commit, row_sig, reseal:
     /// [{ share_id, key_generation, ik_seal, grant_sig }],
@@ -1133,10 +1130,15 @@ impl Vault {
     /// server lists a share the user never made, or one a stop ended: it is
     /// never sealed to; end it and warn). `book` is `null`, or the contact
     /// book without the shares in `drop`, `ended` and `unknown`, and with the
-    /// resealed ones at the new item key (`ContactBook::after_rekey`; an
-    /// entry the server's list did not show stays), kept aside as for
-    /// `contact_confirm`: it goes up before the stop. The open item holds the
-    /// new row from then on.
+    /// item's other entries at the new item key and the row's key as the one
+    /// before (`ContactBook::after_rekey`: an entry the server's list did not
+    /// show stays, and a request the server never takes leaves the shares
+    /// sealed to again at the next re-key), kept aside as for
+    /// `contact_confirm`: it goes up before the stop. With `drop` and nothing
+    /// remaining, this is also the re-key of a "Keep mine" or a restore from
+    /// the trash: the entries move to the fresh key, and the upkeep's re-key
+    /// of that version seals to them. The open item holds the new row from
+    /// then on.
     /// Keeping a share needs the contact book open (`contacts_open`):
     /// without it, a non-empty `remaining` is `invalid_state`.
     ///
@@ -1152,7 +1154,6 @@ impl Vault {
         remaining: JsValue,
         after_restore: bool,
         drop: Option<Vec<u8>>,
-        signed_commit: Option<Vec<u8>>,
         resumed: Option<Vec<u8>>,
     ) -> Result<JsValue, JsValue> {
         run(|| {
@@ -1166,7 +1167,6 @@ impl Vault {
                     recipient: k,
                 })
                 .collect();
-            let signed_commit = signed_commit.as_deref().map(arr::<32>).transpose()?;
             let resumed = resumed
                 .as_deref()
                 .map(arr::<16>)
@@ -1192,7 +1192,6 @@ impl Vault {
                 sharing.record_ref()?,
                 &row,
                 &remaining,
-                signed_commit.as_ref(),
                 resumed.as_ref(),
             )?;
             // The book without the shares that end, with the resealed ones at
@@ -1203,8 +1202,16 @@ impl Vault {
                         drop.extend_from_slice(s.as_bytes());
                     }
                     let mut next = b.book.clone();
-                    next.after_rekey(&row.item_id, &r.row.ik_commit, &r.reseal, &drop)
-                        .then_some(next)
+                    // Nothing remaining: a re-key of this device alone (the
+                    // seam of a "Keep mine"), or a stop of every share.
+                    next.after_rekey(
+                        &row.item_id,
+                        (!remaining.is_empty()).then_some(&r.from_commit),
+                        &r.row.ik_commit,
+                        &r.reseal,
+                        &drop,
+                    )
+                    .then_some(next)
                 }
                 _ => None,
             };

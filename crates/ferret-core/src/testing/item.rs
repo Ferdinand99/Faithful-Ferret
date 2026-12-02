@@ -205,3 +205,18 @@ pub fn seal_manifest_padded_body<R: SecureRng>(
 ) -> Result<SealedItem, Error> {
     seal_manifest_padded(rng, vault, rev, padded)
 }
+
+/// The `ik_commit` of the item key a row is under (what the sharer's book
+/// entries name for the shares of that row).
+pub fn row_ik_commit(
+    vault: &UnlockedVault,
+    item_id: ItemId,
+    rev: u64,
+    envelope: &[u8],
+    tag: &[u8; 32],
+) -> Result<[u8; 32], Error> {
+    let ik = intermediate(vault, item_id, rev, envelope, tag)?.ik;
+    let mut out = [0u8; 32];
+    crate::prim::hkdf::hkdf_sha256(&[], &ik, b"ferret/v1/ik-commit", &mut out)?;
+    Ok(out)
+}

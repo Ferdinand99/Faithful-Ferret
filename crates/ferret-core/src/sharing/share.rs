@@ -434,6 +434,9 @@ pub struct RemainingShare<'a> {
 /// shares the stop has to end as well.
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct ShareRekey {
+    /// The `ik_commit` of the row that was re-keyed (the key the server
+    /// holds until it takes the re-key).
+    pub from_commit: [u8; IK_COMMIT_LEN],
     /// The item at `rev + 1` under a fresh item key, with its tag.
     pub item: SealedItem,
     /// The signature of that row.
@@ -461,20 +464,18 @@ pub struct ShareRekey {
 ///
 /// **Only the user's own current shares are sealed to.** The remaining
 /// shares come from the server's outgoing list. A share the book does not
-/// hold as an own share whose grant is for the item key of the row being
-/// re-keyed ([`ContactBook::own_share`], [`OwnShare::vouches`]: the same
-/// share id, item and recipient, at the entry's generation or a newer one,
-/// with the entry's `ik_commit` equal to the row's) is never sealed to,
-/// whoever its recipient is, and is listed in [`ShareRekey::unknown`]: a
+/// hold as an own share for the item key of the row being re-keyed
+/// ([`ContactBook::own_share`], [`OwnShare::vouches`]: the same share id,
+/// item and recipient, at the entry's generation or a newer one, with the
+/// entry's newest or previous `ik_commit` equal to the row's) is never sealed
+/// to, whoever its recipient is, and is listed in [`ShareRekey::unknown`]: a
 /// server cannot make the client seal the new item key to an account the
-/// user did not choose for this item, nor to one a stop ended (its entry,
-/// in a book that never learned of the stop, is at the item key from before
-/// the stop). `signed_commit` replaces the row's own `ik_commit` as that key:
-/// the item's last signed key as the server lists it (every grant is made
-/// with a signed row, so a row under a fresh key, such as a "Keep mine",
-/// keeps the shares of the signed key); `resumed` is a share the
-/// user continues explicitly ("Continue sharing"), whose grant may be for
-/// an older key.
+/// user did not choose for this item, nor to one a stop ended (its entry, in
+/// a book that never learned of the stop, is only at keys from before the
+/// stop). The key is always the row's own, which the caller opened from its
+/// own vault, never one the server names. `resumed` is a share the user
+/// continues explicitly ("Continue sharing"), whose grant may be for an
+/// older key.
 ///
 /// [`OwnShare::vouches`]: crate::sharing::OwnShare::vouches
 ///
@@ -504,7 +505,6 @@ pub fn rekey_shared_item<R: SecureRng>(
     record: &SharingRecord,
     row: &ItemRow<'_>,
     remaining: &[RemainingShare<'_>],
-    signed_commit: Option<&[u8; IK_COMMIT_LEN]>,
     resumed: Option<&ShareId>,
 ) -> Result<ShareRekey, Error> {
     let key_generation = sharer.generation(vault)?;
@@ -520,8 +520,7 @@ pub fn rekey_shared_item<R: SecureRng>(
             return Err(Error::Malformed(MalformedKind::Entries));
         }
     }
-    let (item, ik, row_commit) = reseal_new_ik(rng, vault, row)?;
-    let current = signed_commit.unwrap_or(&row_commit);
+    let (item, ik, from_commit) = reseal_new_ik(rng, vault, row)?;
     let new_row = ItemRow {
         item_id: row.item_id,
         rev: item.rev,
@@ -539,7 +538,7 @@ pub fn rekey_shared_item<R: SecureRng>(
                 &row.item_id,
                 &share.recipient.account_id,
                 share.recipient.key_generation,
-                (resumed != Some(&share.share_id)).then_some(current),
+                (resumed != Some(&share.share_id)).then_some(&from_commit),
             )
         });
         if !own {
@@ -561,6 +560,7 @@ pub fn rekey_shared_item<R: SecureRng>(
         }
     }
     Ok(ShareRekey {
+        from_commit,
         item,
         row: signed,
         reseal,
