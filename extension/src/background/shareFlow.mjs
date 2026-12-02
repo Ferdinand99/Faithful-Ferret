@@ -17,6 +17,8 @@
 //   sharing_remove      "Remove" on a contact: also the way back when a person restored a backup and the server shows keys
 //                       older than the book's (after a removal a new comparison of all 30 digits takes them)
 //   sharing_dismiss     "Dismiss" on the note of a share a re-key ended
+//   sharing_rotate      "Replace my sharing keys": new keys, uploaded with this device's proof, and every shared item re-keyed
+//                       under them (the sharer's side shared with the web vault); the e-mails of the shares that ended
 //
 // The trusted display (§ 2.4): every code a page shows is computed here, in this extension's own core, from the public keys
 // the background read itself (`contact_candidate`); a page gets finished strings, never a key or a fingerprint. Nothing here
@@ -94,6 +96,7 @@ export const SHARE_REASONS = Object.freeze({
   sharing_overview: ["internal", "sync_not_running"],
   sharing_remove: ["contact_gone", "contacts_changed", "offline", "throttled", "internal", "sync_not_running"],
   sharing_dismiss: ["ended_gone", "internal", "sync_not_running"],
+  sharing_rotate: ["offline", "user_keys_missing", "keys_provisional", "throttled", "conflict", "internal", "sync_not_running"],
 });
 
 /**
@@ -136,6 +139,7 @@ export class ShareFlowError extends Error {
  *   held?: () => string[],
  *   ended?: () => Array<{ shareId: string, itemId: string, email: string, why?: "unknown" }>,
  *   dismissEnded?: (shareId: string) => boolean,
+ *   rotate?: () => Promise<{ code: string, ended: Array<{ shareId: string, itemId: string, email: string }> }>,
  * }} SharingEnv `held`: the items whose "Keep mine" or restore the engine holds until the sharing keys open; `ended` and
  *   `dismissEnded`: the shares a re-key of the sharer's side ended, named until dismissed
  * @typedef {import("../shared/flows/contacts.mjs").KeyWarning} KeyWarning
@@ -644,6 +648,24 @@ export function createShareFlow({
     }, { invalid_input: "contact_gone", conflict: "contacts_changed" });
   }
 
+  /**
+   * "Replace my sharing keys" (the page asked first): the sharer's side makes new keys, uploads them with this device's proof and
+   * re-keys every shared item under them, as the web vault does. Every contact then sees a key change and compares the new code;
+   * the shares whose recipient could not be sealed to again end, and their e-mails are named. Written with keys the server
+   * answered only.
+   * @param {any} args
+   */
+  function sharingRotate(args) {
+    sessionOf(args?.session);
+    return run("sharing_rotate", { write: true }, async (env) => {
+      if (typeof env.rotate !== "function") throw new ShareFlowError("internal");
+      const { ended } = await env.rotate();
+      // Comparisons and states of this unlock were made against the old own keys of nobody: they stay; the page reads again.
+      const emails = [...new Set((ended ?? []).map((e) => e.email).filter(emailOk))].slice(0, MAX_NOTED);
+      return { ok: true, ended: emails };
+    }, { sharing_keys: "keys_provisional" });
+  }
+
   /** "Dismiss" on the note of a share a re-key ended. @param {any} args */
   function sharingDismiss(args) {
     const session = sessionOf(args?.session);
@@ -927,6 +949,7 @@ export function createShareFlow({
     sharing_overview: sharingOverview,
     sharing_remove: sharingRemove,
     sharing_dismiss: sharingDismiss,
+    sharing_rotate: sharingRotate,
   };
   const ops = Object.freeze(
     Object.fromEntries(

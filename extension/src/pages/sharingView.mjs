@@ -435,15 +435,32 @@ export function createSharingSection(flow, texts, options = {}) {
     pageTitle()?.focus?.();
   }
 
+  /** "Replace my sharing keys", asked first: as in the web vault, every contact then sees a key change. */
   function drawRotate() {
     if (actions === null) return;
-    /** @type {HTMLElement | null} */
-    let open = null;
-    if (typeof openWebVault === "function") {
-      open = el("button", { type: "button", class: "ff-button", "data-role": "rotate-web-vault" }, t("sharing.rotate.open"));
-      open.addEventListener("click", () => openWebVault());
-    }
-    mount(rotate, el("p", { class: "ff-hint", "data-role": "rotate-body" }, t("sharing.rotate.body")), ...(open === null ? [] : [el("div", { class: "ff-sharing-actions" }, open)]));
+    const button = el("button", { type: "button", class: "ff-button", "data-role": "rotate-keys" }, t("sharing.rotate.button"));
+    button.addEventListener("click", async () => {
+      if (actions === null) return;
+      const yes = await askFirst({
+        t, host, opener: button, fallback: pageTitle, title: t("sharing.rotate.title"), body: [t("sharing.rotate.body")], yes: t("sharing.rotate.confirm"),
+      });
+      if (!yes || wiped || actions === null) return;
+      fail("");
+      button.setAttribute("disabled", "");
+      say(t("sharing.rotate.busy"));
+      const reply = await actions.rotate();
+      button.removeAttribute("disabled");
+      if (wiped) return;
+      if (!reply.ok) {
+        say("");
+        refused(reply.reason, t(errorKey(reply.reason), { email: "" }));
+        return;
+      }
+      say([t("sharing.rotate.done"), ...(reply.ended ?? []).map((/** @type {string} */ email) => t("sharing.stop.ended_too", { email }))].join(" "));
+      await refresh();
+      pageTitle()?.focus?.();
+    });
+    mount(rotate, el("p", { class: "ff-hint", "data-role": "rotate-body" }, t("sharing.rotate.body")), el("div", { class: "ff-sharing-actions" }, button));
   }
 
   // ------------------------------------------------------------------------------------------ reading

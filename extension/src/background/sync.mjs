@@ -766,6 +766,14 @@ export function createSyncHost({
         feed: sideFeed,
         env: () => sharingEnv(run),
         own: () => /** @type {any[]} */ (listOf(run)),
+        // A rotation of this device ("Replace my sharing keys"): the new keys are the open ones, read from the server just now.
+        onRotated: (got) => {
+          run.keys.code = got.code;
+          run.keys.offline = false;
+          run.keys.generation = Number.isSafeInteger(got.keyGeneration) ? got.keyGeneration : null;
+          run.keys.error = null;
+          run.keys.read = true;
+        },
       });
     }
     running = run;
@@ -1493,6 +1501,8 @@ export function createSyncHost({
         held: () => run.engine.heldChoices(),
         ended: () => run.side?.ended() ?? [],
         dismissEnded: (/** @type {string} */ shareId) => run.side?.dismissEnded(shareId) ?? false,
+        // "Replace my sharing keys": the sharer's side shared with the web vault.
+        rotate: () => (run.side ? run.side.rotate() : Promise.reject(Object.assign(new Error("sharing_keys"), { code: "sharing_keys" }))),
       });
     },
 

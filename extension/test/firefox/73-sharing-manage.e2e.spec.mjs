@@ -43,6 +43,9 @@
 //   comparison on C's Sharing page shows a code that is not D's own; "They don't match" keeps D's confirmed keys and code.
 // - a_rolled_back_contact_book_never_confirms_again_in_the_extension: C removes D, and the server answers with C's book from
 //   before the removal (`rollback_contacts`): the extension refuses the older book, and D stays removed.
+// - replace_my_sharing_keys_in_the_extension_and_the_contact_compares_again: C shares an item with D, then replaces the sharing
+//   keys on the extension's Sharing page (asked first); D's web vault shows C's share waiting with a changed key, the comparison
+//   shows C's new code, and once D confirms it the share opens again (re-keyed and signed with C's new keys).
 import assert from "node:assert/strict";
 import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
@@ -940,6 +943,72 @@ test("a_rolled_back_contact_book_never_confirms_again_in_the_extension", async (
         await evil("honest");
       }
     } finally {
+      await w.quit();
+    }
+  }
+});
+
+test("replace_my_sharing_keys_in_the_extension_and_the_contact_compares_again", async () => {
+  for (const channel of channels()) {
+    const d = await fourthAccount(channel);
+    const { w, account, own } = await worldOfC(channel);
+    const browser = await chromiumBrowser();
+    try {
+      const dVault = await vaultOf(await browser.newContext(), d);
+      const codeD = await codeOn(dVault);
+      const name = /** @type {string} */ (w.named.host);
+      // C has D confirmed (the test before removed D: compare again when needed) and shares the item with D, who sees it.
+      const page = await sharingPage(w);
+      if ((await contactRow(w, d.email)) === null) {
+        await addContact(w, d.email);
+        await w.page.waitVisible('[data-role="compare-step"]', SLOW);
+        assert.equal(await attr(w, '[data-role="compare-theirs"]', "data-code"), codeD);
+        await w.page.click('[data-role="compare-match"]');
+        await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === `${d.email} is confirmed.`, 30_000, "the confirmation of D");
+      }
+      await page.close();
+      const popup = await shareDialogOf(w, name);
+      try {
+        await shareWith(w, d.email);
+      } finally {
+        await popup.close();
+      }
+      await confirmAndSee(dVault, account.email, name);
+
+      // C replaces the sharing keys on the extension's Sharing page: asked first, then a new own code.
+      const again = await sharingPage(w);
+      await w.page.click('[data-role="rotate-keys"]');
+      await w.page.waitVisible('[data-role="confirm-dialog"]', 20_000);
+      await shots(w, channel, "rotate-dialog");
+      await w.page.click('[data-role="confirm-yes"]');
+      await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')).startsWith(say("sharing.rotate.done")), SLOW, "the rotation");
+      const newCode = await w.session.waitFor(async () => {
+        const code = await attr(w, '[data-role="sharing-own-code"]', "data-code");
+        return code && code !== own ? code : null;
+      }, SLOW, "the new own code");
+      await again.close();
+
+      // D's web vault: C's key changed, so C's share waits for a new comparison, which shows C's new code.
+      let compared = false;
+      const until = Date.now() + SLOW;
+      while (!compared && Date.now() < until) {
+        await goTo(dVault, "/sharing");
+        await sleep(1_500);
+        const waiting = dVault.locator('[data-role="waiting-share"]', { hasText: account.email }).locator('[data-role="waiting-confirm"]');
+        if ((await waiting.count()) === 0) continue;
+        await waiting.first().click();
+        const theirs = dVault.locator('[data-role="compare-step"] [data-role="compare-theirs"]');
+        await theirs.waitFor({ timeout: 20_000 });
+        assert.equal(await theirs.getAttribute("data-code"), newCode, `${channel}: D compares C's new code`);
+        await dVault.locator('[data-role="compare-step"] [data-role="compare-match"]').click();
+        await dVault.locator('[data-role="sharing-message"]', { hasText: `${account.email} is confirmed.` }).waitFor({ timeout: 30_000 });
+        compared = true;
+      }
+      assert.ok(compared, `${channel}: D was asked to compare C's new code`);
+      // The share still opens: the item was re-keyed and signed with C's new keys.
+      await confirmAndSee(dVault, account.email, name);
+    } finally {
+      await browser.close().catch(() => {});
       await w.quit();
     }
   }

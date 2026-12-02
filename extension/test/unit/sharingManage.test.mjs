@@ -44,15 +44,16 @@ test("the_sharing_page_shows_own_code_contacts_add_waiting_and_outgoing", async 
   assert.equal(p.all("contact-compare-again").length, 2);
   assert.equal(p.el("contact-remove").getAttribute("aria-label"), "Remove kari@example.test from the contacts");
   assert.equal(p.el("contact-refused").textContent, `${t("sharing.contacts.refused", { email: "per@example.test" })} ${t("sharing.contacts.restored_hint", { email: "per@example.test" })}`);
-  // "Add contact", "Waiting for you" (Ola, 1 item), "You share" (Netflix with Kari), and the rotation's way to the web vault.
+  // "Add contact", "Waiting for you" (Ola, 1 item), "You share" (Netflix with Kari), and "Replace my sharing keys".
   assert.ok(p.el("add-form"));
   assert.equal(p.el("add-email").getAttribute("type"), "email");
   assert.deepEqual(p.all("waiting-share").map((n) => n.textContent.includes("Confirm ola@example.test to see 1 shared item")), [true]);
   assert.deepEqual(p.all("outgoing-share").map((n) => n.textContent.includes("Netflix") && n.textContent.includes("kari@example.test")), [true]);
   assert.equal(p.el("outgoing-stop").getAttribute("aria-label"), "Stop sharing “Netflix” with kari@example.test");
   assert.equal(p.el("rotate-body").textContent, t("sharing.rotate.body"));
-  await click(p.el("rotate-web-vault"));
-  assert.equal(webVault, 1);
+  assert.equal(p.el("rotate-keys").textContent, t("sharing.rotate.button"));
+  assert.equal(p.el("rotate-web-vault"), null, "the keys are replaced here, not only in the web vault");
+  assert.equal(webVault, 0);
   // Nothing waits for the keys: that part is hidden.
   assert.equal(p.el("sharing-held").hidden, true);
   assert.equal(p.section.pages[0].summary.textContent, "Contacts: 2");
@@ -245,6 +246,32 @@ test("removing_a_contact_asks_first_and_is_the_way_back_after_a_restore", async 
   await typeAndSubmit(p.el("add-email"), p.el("add-form"), "per@example.test");
   await click(p.el("compare-match"));
   assert.equal(p.el("sharing-error").textContent, t("sharing.error.contact_key_older_confirm", { email: "per@example.test" }));
+});
+
+test("replace_my_sharing_keys_is_asked_first_and_names_the_shares_that_ended", async () => {
+  const u = await uiWorld();
+  const p = await u.sharingPage();
+  const t = u.texts.t;
+  const state = /** @type {any} */ (u.w.state);
+  // Asked first, with the same text as the web vault; Escape replaces nothing.
+  await click(p.el("rotate-keys"));
+  const dialog = p.el("confirm-dialog");
+  assert.deepEqual(p.all("confirm-body").map((n) => n.textContent), [t("sharing.rotate.body")]);
+  press(dialog, "Escape");
+  await settle();
+  assert.equal(state.rotations ?? 0, 0);
+  // Yes: the sharer's side replaces the keys and re-keys; the shares that ended are named.
+  state.rotateEnded = [{ shareId: "e9".repeat(16), itemId: ITEM, email: "per@example.test" }];
+  await click(p.el("rotate-keys"));
+  await click(p.el("confirm-yes"));
+  assert.equal(state.rotations, 1);
+  assert.equal(p.el("sharing-message").textContent, `${t("sharing.rotate.done")} ${t("sharing.stop.ended_too", { email: "per@example.test" })}`);
+  // Keys from the device's copy: refused, and said.
+  state.keys = { ...state.keys, offline: true };
+  await click(p.el("rotate-keys"));
+  await click(p.el("confirm-yes"));
+  assert.equal(state.rotations, 1, "nothing is replaced with keys the server was not asked about");
+  assert.ok(p.el("sharing-error").textContent.length > 0);
 });
 
 test("stop_shows_who_also_loses_the_share_and_offers_a_new_password", async () => {

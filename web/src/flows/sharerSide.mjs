@@ -10,6 +10,9 @@
 //   needed / seal     the engine's seam for a kept version of an item (`FreshKey` of sync/engine.mjs, through `freshKeySeam`):
 //                     every kept version goes up under a fresh item key, never the one it had (the server's lists never decide
 //                     it), and a version that brings a deleted item back takes the item's shares out of the contact book
+//   rotate()          "Replace my sharing keys": new keys at the next generation, uploaded (the server marks every shared item
+//                     `rekey_due`, so a rotation that is cut off is finished by any device later), then every shared item is
+//                     re-keyed under them; the shares that could not be sealed to again are named
 //   keysCheck()       the user keys are read again from the server at a reconnect and at most every ten minutes while the vault
 //                     is open (another device may have rotated them), and at once when the server refuses a signature under
 //                     the account's current keys (`422 grant_invalid` / `row_sig_invalid`)
@@ -26,6 +29,7 @@ import { ApiError } from "../api.mjs";
 import { hex16 } from "../b64.mjs";
 import { bookTurn, loadContacts, putBook } from "./contacts.mjs";
 import { afterRestoreDone, afterRestoreItems, maintainShares } from "./share.mjs";
+import { rotateUserKeys } from "./userKeys.mjs";
 
 /** At most this many shares a re-key ended are kept, to be named on the Sharing page. */
 export const MAX_ENDED = 100;
@@ -59,10 +63,12 @@ const codeOf = (error) => /** @type {any} */ (error)?.code ?? "internal";
  *   env: () => any,
  *   own: () => any[],
  *   onSettled?: () => void,
+ *   onRotated?: (got: { code: string, offline: boolean, keyGeneration: number }) => void,
  *   now?: () => number,
- * }} options `onSettled` is told after each run of the upkeep (the pages of sharing read the outgoing list again)
+ * }} options `onSettled` is told after each run of the upkeep (the pages of sharing read the outgoing list again); `onRotated` is
+ *   given the new keys of a rotation (the client keeps them as its open keys)
  */
-export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSettled = () => {}, now = Date.now }) {
+export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSettled = () => {}, onRotated = () => {}, now = Date.now }) {
   const state = {
     /** The items the outgoing list or the device's record named when the list was read last (null before that). @type {Set<string> | null} */
     sharedIds: /** @type {Set<string> | null} */ (null),
@@ -260,8 +266,29 @@ export function createSharerSide({ alive, keys, openKeys, feed, env, own, onSett
     }
   }
 
+  /**
+   * "Replace my sharing keys": new keys at the next generation above the open ones, uploaded with the device's proof, then every
+   * item the user shares is re-keyed under them (at this run and, for an item with a change waiting, at later ones). The server
+   * marks every shared item `rekey_due` with the upload, so a rotation cut off before its re-keys is finished by any device of
+   * the user later. Refused with `sharing_keys` while keys the server answered are not open.
+   * @returns {Promise<{ code: string, ended: EndedShare[] }>} `ended`: the shares the re-keys ended (their recipient's key changed)
+   */
+  async function rotate() {
+    if (!alive() || !keysFresh()) throw keysNotOpen();
+    // An upkeep that runs now signs with the old keys: it ends first.
+    await state.running?.catch(() => {});
+    const got = await rotateUserKeys(env());
+    if (!alive()) return { code: got.code, ended: [] };
+    onRotated(got);
+    state.keysReadAt = now();
+    state.rekeyAll = true;
+    const ended = await maintain();
+    return { code: got.code, ended };
+  }
+
   return {
     maintain,
+    rotate,
     newerKeys,
     needed,
     seal,

@@ -1081,6 +1081,12 @@ export const UI_TYPES = defineTypes({
     request: object({ ended_ref: sharingRef }),
     reply: okReply,
   },
+  // "Replace my sharing keys" (asked first on the page): new keys, and every shared item re-keyed under them; `ended` names the
+  // e-mails of the shares that could not be sealed to again.
+  sharing_rotate: {
+    request: empty,
+    reply: object({ ok: boolean(), reason, ended: array(email, { max: 100 }) }, { optional: ["reason", "ended"] }),
+  },
   // What accepting the older state of a restored server would do: how many of this device's newer changes would be sent,
   // how many items would become conflicts, and whether the server's unlock methods are older. Nothing is done.
   sync_older_preview: {

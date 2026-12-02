@@ -666,6 +666,29 @@ test("removing_a_contact_lets_a_new_comparison_take_older_keys", async () => {
   assert.deepEqual(w.core.book.get(KARI)?.keys, keysOf(KARI, 1));
 });
 
+test("replace_my_sharing_keys_runs_the_shared_rotation_with_keys_the_server_answered", async () => {
+  const w = await shareWorld();
+  const state = /** @type {any} */ (w.state);
+  state.rotateEnded = [{ shareId: "e9".repeat(16), itemId: ITEM, email: "per@example.test" }, { shareId: "e8".repeat(16), itemId: ITEM, email: "per@example.test" }];
+  const reply = await w.call("sharing_rotate", {});
+  assert.deepEqual(reply, { ok: true, ended: ["per@example.test"] });
+  assert.equal(state.rotations, 1);
+  // The reply passes its schema; a page of another extension or a content script cannot reach the type (shareManage.test.mjs).
+  const { load } = await (await import("./sessionHelpers.mjs")).pkg();
+  const { encode, decode, UI_TYPES } = await load("shared/protocol.mjs");
+  assert.deepEqual(decode(encode("sharing_rotate", reply, { id: "a".repeat(16), reply: true }), UI_TYPES, { reply: true }).body, reply);
+  // Keys from the device's copy, no keys, offline: refused before anything is made.
+  w.state.keys = { ...w.state.keys, offline: true };
+  assert.deepEqual(await w.call("sharing_rotate", {}), { ok: false, reason: "keys_provisional" });
+  w.state.keys = { ...w.state.keys, offline: false };
+  w.state.online = false;
+  assert.deepEqual(await w.call("sharing_rotate", {}), { ok: false, reason: "offline" });
+  w.state.online = true;
+  state.rotateFails = Object.assign(new Error("sharing_keys"), { code: "sharing_keys" });
+  assert.deepEqual(await w.call("sharing_rotate", {}), { ok: false, reason: "keys_provisional" });
+  assert.equal(state.rotations, 2);
+});
+
 test("remove_is_online_only_and_says_why", async () => {
   const w = await shareWorld();
   w.core.book.set(PER, { email: "per@example.test", keys: keysOf(PER, 1), here: true });

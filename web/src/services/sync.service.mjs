@@ -36,7 +36,7 @@ import { serverKey } from "../store/idb.mjs";
 import { createSyncEngine, SyncError } from "../sync/engine.mjs";
 import { memoryStore, unavailableMemory } from "../sync/memory.mjs";
 import { createOwner, ownerName } from "../sync/owner.mjs";
-import { ensureUserKeys, rotateUserKeys } from "../flows/userKeys.mjs";
+import { ensureUserKeys } from "../flows/userKeys.mjs";
 import { createSharerSide, freshKeySeam } from "../flows/sharerSide.mjs";
 import { createSharedFeed, mergedItems } from "../sync/shared.mjs";
 
@@ -242,16 +242,9 @@ export default {
      * @returns {Promise<{ code: string, ended: EndedShare[] }>} `ended`: the shares the re-keys ended (their recipient's key changed)
      */
     async function rotate(one) {
-      if (sharing !== one || one.keys.code === null || one.keys.offline === true) throw new SyncError("sharing_keys");
-      await one.side.running()?.catch(() => {});
-      const { code, keyGeneration } = await rotateUserKeys(one.env);
-      if (sharing !== one) return { code, ended: [] };
-      one.keys = { code, error: null, offline: false, generation: Number.isSafeInteger(keyGeneration) ? keyGeneration : null };
-      one.keysRead = true;
-      one.side.setRekeyAll();
-      announceSharing();
-      const ended = await maintain(one);
-      return { code, ended };
+      if (sharing !== one) throw new SyncError("sharing_keys");
+      // The sharer's side shared with the extension: the upload, the new open keys (`onRotated`) and the re-keys.
+      return one.side.rotate();
     }
 
     /**
@@ -324,6 +317,11 @@ export default {
         env: () => one.env,
         own: () => made.list(),
         onSettled: () => announceSharing(),
+        onRotated: (got) => {
+          one.keys = { code: got.code, error: null, offline: false, generation: Number.isSafeInteger(got.keyGeneration) ? got.keyGeneration : null };
+          one.keysRead = true;
+          announceSharing();
+        },
       });
       sharing = one;
       made0.one = one;

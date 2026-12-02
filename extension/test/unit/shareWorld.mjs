@@ -227,6 +227,13 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
       state.ended = state.ended.filter((e) => e.shareId !== shareId);
       return state.ended.length !== before;
     },
+    /** "Replace my sharing keys" (the shared sharer side's `rotate`): counted; `rotateEnded` names the shares it ended. */
+    rotate: async () => {
+      /** @type {any} */ (state).rotations = (/** @type {any} */ (state).rotations ?? 0) + 1;
+      const fail = /** @type {any} */ (state).rotateFails;
+      if (fail) throw fail;
+      return { code: OWN_CODE, ended: /** @type {any} */ (state).rotateEnded ?? [] };
+    },
   };
   /** The flow's view of the fill flow's item references: one per item, in this session. */
   const itemRefs = new Map([["h1", { purpose: "copy", itemId: ITEM }], ["h2", { purpose: "copy", itemId: ITEM2 }], ["h3", { purpose: "copy", itemId: RECEIVED }]]);

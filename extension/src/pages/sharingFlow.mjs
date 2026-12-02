@@ -88,6 +88,8 @@ export function createSharingFlow(request) {
     removeContact: (contactId) => ask("sharing_remove", { contact_id: contactId }),
     /** @param {string} endedRef */
     dismiss: (endedRef) => ask("sharing_dismiss", { ended_ref: endedRef }),
+    /** "Replace my sharing keys" (the page asks first). */
+    rotate: () => ask("sharing_rotate", {}),
     /** The share dialog of an own item, by the popup's reference of it. @param {string} ref */
     open: (ref) => ask("share_open", { ref }),
     /** @param {string} dialogId @param {string} contactId */

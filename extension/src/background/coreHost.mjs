@@ -88,6 +88,7 @@ export const CORE_OPS = Object.freeze([
   "sharing_overview",
   "sharing_remove",
   "sharing_dismiss",
+  "sharing_rotate",
   "page_origin",
   "same_site",
   "display_host",
