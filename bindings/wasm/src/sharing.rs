@@ -1130,15 +1130,11 @@ impl Vault {
     /// server lists a share the user never made, or one a stop ended: it is
     /// never sealed to; end it and warn). `book` is `null`, or the contact
     /// book without the shares in `drop`, `ended` and `unknown`, and with the
-    /// item's other entries at the new item key and the row's key as the one
-    /// before (`ContactBook::after_rekey`: an entry the server's list did not
-    /// show stays, and a request the server never takes leaves the shares
-    /// sealed to again at the next re-key), kept aside as for
-    /// `contact_confirm`: it goes up before the stop. With `drop` and nothing
-    /// remaining, this is also the re-key of a "Keep mine" or a restore from
-    /// the trash: the entries move to the fresh key, and the upkeep's re-key
-    /// of that version seals to them. The open item holds the new row from
-    /// then on.
+    /// resealed ones at the new item key and the row's key as the one before
+    /// (`ContactBook::after_rekey`: every other entry stays as it is, and a
+    /// request the server never takes leaves the resealed shares sealed to
+    /// again at the next re-key), kept aside as for `contact_confirm`: it goes
+    /// up before the stop. The open item holds the new row from then on.
     /// Keeping a share needs the contact book open (`contacts_open`):
     /// without it, a non-empty `remaining` is `invalid_state`.
     ///
@@ -1202,11 +1198,9 @@ impl Vault {
                         drop.extend_from_slice(s.as_bytes());
                     }
                     let mut next = b.book.clone();
-                    // Nothing remaining: a re-key of this device alone (the
-                    // seam of a "Keep mine"), or a stop of every share.
                     next.after_rekey(
                         &row.item_id,
-                        (!remaining.is_empty()).then_some(&r.from_commit),
+                        &r.from_commit,
                         &r.row.ik_commit,
                         &r.reseal,
                         &drop,

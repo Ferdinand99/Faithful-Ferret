@@ -1276,10 +1276,10 @@ fn the_books_own_shares_round_trip_and_only_the_users_own_vouch() {
     book.add_share(again).unwrap();
     assert_eq!(book.own_shares(), [b, again]);
     // After a re-key of item 1 from the server's row under F to the item key
-    // K: exactly the shares named go; every other entry of the item moves to
-    // K with F before it (also one the server's list did not show: a paused
-    // share, one another device made meanwhile), a resealed one up to the
-    // generation it was sealed for (never down); another item's stay.
+    // K: exactly the shares named go; a resealed one moves to K with F before
+    // it, and up to the generation it was sealed for (never down); every other
+    // entry stays exactly as it is (a paused share, one the server's list left
+    // out, a stale entry from an older book), and so do another item's.
     let other = own_share(4, 2, 1, 1);
     let paused = own_share(5, 1, 3, 1);
     book.add_share(other).unwrap();
@@ -1297,41 +1297,23 @@ fn the_books_own_shares_round_trip_and_only_the_users_own_vouch() {
     let f = [0x0c; 32];
     let k = [0x0e; 32];
     let unchanged = book.clone();
-    assert!(!book.after_rekey(&item(3), Some(&f), &k, &[], &[]));
+    assert!(
+        !book.after_rekey(&item(1), &f, &k, &[], &[]),
+        "nothing resealed, nothing named"
+    );
     assert_eq!(book, unchanged);
-    assert!(book.after_rekey(
-        &item(1),
-        Some(&f),
-        &k,
-        &[grant(&again, 5)],
-        b.share_id.as_bytes()
-    ));
-    let moved = |s: OwnShare, generation: u64, prev: [u8; 32]| OwnShare {
-        key_generation: generation,
+    assert!(book.after_rekey(&item(1), &f, &k, &[grant(&again, 5)], b.share_id.as_bytes()));
+    let resealed = OwnShare {
+        key_generation: 5,
         ik_commit: k,
-        prev_commit: prev,
-        ..s
+        prev_commit: f,
+        ..again
     };
-    assert_eq!(
-        book.own_shares(),
-        [moved(again, 5, f), other, moved(paused, 1, f)]
-    );
-    // A re-key of this device alone (a "Keep mine") moves the entries to its
-    // fresh key and keeps each one's newest as the one before.
-    let fresh = [0x0f; 32];
-    assert!(book.after_rekey(&item(1), None, &fresh, &[], &[]));
-    assert_eq!(
-        book.own_shares()[0],
-        OwnShare {
-            ik_commit: fresh,
-            prev_commit: k,
-            ..moved(again, 5, f)
-        }
-    );
+    assert_eq!(book.own_shares(), [resealed, other, paused]);
     // A resurrection names the item: every share of it goes, another item's stay.
-    assert!(book.after_rekey(&item(1), Some(&k), &k, &[], item(1).as_bytes()));
+    assert!(book.after_rekey(&item(1), &k, &k, &[], item(1).as_bytes()));
     assert_eq!(book.own_shares(), [other]);
-    assert!(!book.after_rekey(&item(1), Some(&k), &k, &[], item(1).as_bytes()));
+    assert!(!book.after_rekey(&item(1), &k, &k, &[], item(1).as_bytes()));
     // A prune keeps the shares named by share or by item: the others ended
     // with a deleted item.
     book.add_share(again).unwrap();

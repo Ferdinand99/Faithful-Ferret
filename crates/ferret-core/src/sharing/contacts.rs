@@ -400,46 +400,47 @@ impl ContactBook {
         Ok(())
     }
 
-    /// After a re-key of `item` to the item key `to`: the shares `drop` names
-    /// go (16-byte ids one after the other: the shares the re-key ends, or
-    /// the item's id for every share of it, as after a deletion), and every
-    /// other entry of the item moves to `to`, with the key the server holds
-    /// until it takes the re-key as the one before, so a request the server
-    /// refuses or never gets leaves the shares sealed to again at the next
-    /// re-key. That key is `from`, the key of the server's row that was
-    /// re-keyed, or, for a re-key of this device alone (`None`: a "Keep mine"
-    /// or a restore from the trash re-keys a version it keeps), each entry's
-    /// newest. A share `resealed` moves to the generation it was sealed for,
-    /// never lower. Nothing is added. Returns whether the book changed.
+    /// After a re-key of `item` from the row under the item key `from` to the
+    /// item key `to`: the shares `drop` names go (16-byte ids one after the
+    /// other: the shares the re-key ends, or the item's id for every share of
+    /// it, as after a deletion), and each share `resealed` (sealed to only
+    /// because its entry vouched for `from`, or the share the user resumed)
+    /// moves to `to` and to the generation it was sealed for (never lower),
+    /// with `from`, the key the server holds until it takes the re-key, as the
+    /// one before: a request the server refuses or never gets leaves it sealed
+    /// to again at the next re-key. Every other entry stays exactly as it is
+    /// (a paused share, one the server's list left out, a stale entry of a
+    /// stopped share in an older book): it never moves to a later key. Nothing
+    /// is added. Returns whether the book changed.
     pub fn after_rekey(
         &mut self,
         item: &ItemId,
-        from: Option<&[u8; 32]>,
+        from: &[u8; 32],
         to: &[u8; 32],
         resealed: &[ShareGrant],
         drop: &[u8],
     ) -> bool {
         let before = self.shares.len();
-        let mut changed = false;
-        self.shares.retain_mut(|s| {
-            if s.item_id != *item {
-                return true;
-            }
-            if drop
-                .chunks(16)
-                .any(|d| d == s.share_id.as_bytes() || d == s.item_id.as_bytes())
-            {
-                return false;
-            }
-            if let Some(g) = resealed.iter().find(|g| g.share_id == s.share_id) {
-                s.key_generation = s.key_generation.max(g.key_generation);
-            }
-            s.prev_commit = from.copied().unwrap_or(s.ik_commit);
-            s.ik_commit = *to;
-            changed = true;
-            true
+        self.shares.retain(|s| {
+            s.item_id != *item
+                || !drop
+                    .chunks(16)
+                    .any(|d| d == s.share_id.as_bytes() || d == s.item_id.as_bytes())
         });
-        changed || self.shares.len() != before
+        let mut changed = self.shares.len() != before;
+        for g in resealed {
+            if let Some(s) = self
+                .shares
+                .iter_mut()
+                .find(|s| s.share_id == g.share_id && s.item_id == *item)
+            {
+                s.key_generation = s.key_generation.max(g.key_generation);
+                s.prev_commit = *from;
+                s.ik_commit = *to;
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// Keeps only the own shares that `keep` names by their share or their

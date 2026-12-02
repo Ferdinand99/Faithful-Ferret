@@ -1413,15 +1413,11 @@ fn a_stop_takes_the_stopped_share_out_and_no_book_seals_to_it_again() {
 }
 
 #[test]
-fn a_keep_mine_moves_the_shares_to_its_fresh_key_and_the_next_re_key_seals_to_them() {
-    let (w, _, _, stopped, after) = carol_stopped();
-    let bob = [RemainingShare {
-        share_id: share_id(0xc1),
-        recipient: &w.recipient_public,
-    }];
+fn a_keep_mine_moves_no_entry_so_its_shares_end_at_the_next_re_key() {
+    let (w, _, _, _, after) = carol_stopped();
     // "Keep mine" of the version from before the stop: the seam re-keys it on
-    // this device alone, and the book moves the item's entries to the fresh
-    // key, keeping the server's (the stop's) as the one before.
+    // this device alone and leaves the book as it is (it holds no key of the
+    // server's row to tell a current entry from a stale one).
     let kept = rekey_shared_item(
         &mut rng("keep mine"),
         &w.sharer,
@@ -1433,38 +1429,25 @@ fn a_keep_mine_moves_the_shares_to_its_fresh_key_and_the_next_re_key_seals_to_th
         None,
     )
     .unwrap();
-    let mut book = after.clone();
-    assert!(book.after_rekey(&item_id(0x71), None, &kept.row.ik_commit, &[], &[]));
-    let entry = book.own_share(&share_id(0xc1)).unwrap();
-    assert_eq!(entry.ik_commit, kept.row.ik_commit);
-    assert_eq!(entry.prev_commit, stopped.row.ik_commit);
-    // The upkeep re-keys the kept version (the server took it): Bob is sealed to.
+    // The upkeep re-keys the kept version: Bob's entry is for the stop's key,
+    // not the kept version's, so his share ends as unknown (never sealed to
+    // from a key the book did not name).
     let up = rekey_shared_item(
         &mut rng("upkeep"),
         &w.sharer,
         &w.me(),
-        &book,
+        &after,
         &none(),
         &own_row(&kept.item),
-        &bob,
+        &[RemainingShare {
+            share_id: share_id(0xc1),
+            recipient: &w.recipient_public,
+        }],
         None,
     )
     .unwrap();
-    assert_eq!(up.reseal.len(), 1);
-    // The kept version never went up: the server's row is still the stop's,
-    // and its re-key seals to Bob too.
-    let still = rekey_shared_item(
-        &mut rng("not taken"),
-        &w.sharer,
-        &w.me(),
-        &book,
-        &none(),
-        &own_row(&stopped.item),
-        &bob,
-        None,
-    )
-    .unwrap();
-    assert_eq!(still.reseal.len(), 1);
+    assert!(up.reseal.is_empty());
+    assert_eq!(up.unknown, vec![share_id(0xc1)]);
 }
 
 #[test]
@@ -2264,7 +2247,7 @@ fn carol_stopped() -> (World, UserKeysPublic, ContactBook, ShareRekey, ContactBo
     let mut after = before.clone();
     after.after_rekey(
         &item_id(0x71),
-        Some(&stopped.from_commit),
+        &stopped.from_commit,
         &stopped.row.ik_commit,
         &stopped.reseal,
         share_id(0xc2).as_bytes(),
@@ -2335,7 +2318,7 @@ fn a_re_key_the_server_never_took_leaves_the_shares_sealed_to_again_at_the_next(
     let mut again = after.clone();
     again.after_rekey(
         &item_id(0x71),
-        Some(&r.from_commit),
+        &r.from_commit,
         &r.row.ik_commit,
         &r.reseal,
         &[],
@@ -2355,4 +2338,103 @@ fn a_re_key_the_server_never_took_leaves_the_shares_sealed_to_again_at_the_next(
     )
     .unwrap();
     assert_eq!(twice.reseal.len(), 1);
+}
+
+#[test]
+fn a_stale_entry_of_a_stopped_share_never_moves_to_a_later_key() {
+    let (w, carol, before, stopped, _) = carol_stopped();
+    // A device with the book from before the stop (Bob and Carol at the old
+    // key) holds the row after it. The server lists only Bob: Bob's entry is
+    // for the old key, so he is unknown and goes; Carol, unlisted, must stay
+    // at the old key.
+    let bob = [RemainingShare {
+        share_id: share_id(0xc1),
+        recipient: &w.recipient_public,
+    }];
+    let r = rekey_shared_item(
+        &mut rng("stale"),
+        &w.sharer,
+        &w.me(),
+        &before,
+        &none(),
+        &own_row(&stopped.item),
+        &bob,
+        None,
+    )
+    .unwrap();
+    let mut book = before.clone();
+    let mut drop = Vec::new();
+    for s in r.ended.iter().chain(&r.unknown) {
+        drop.extend_from_slice(s.as_bytes());
+    }
+    book.after_rekey(
+        &item_id(0x71),
+        &r.from_commit,
+        &r.row.ik_commit,
+        &r.reseal,
+        &drop,
+    );
+    assert_eq!(
+        book.own_share(&share_id(0xc2)),
+        before.own_share(&share_id(0xc2)),
+        "the stale entry is left as it was"
+    );
+    // The server takes that re-key and then lists Carol: nothing is sealed to her.
+    let again = rekey_shared_item(
+        &mut rng("stale again"),
+        &w.sharer,
+        &w.me(),
+        &book,
+        &none(),
+        &own_row(&r.item),
+        &[RemainingShare {
+            share_id: share_id(0xc2),
+            recipient: &carol,
+        }],
+        None,
+    )
+    .unwrap();
+    assert!(again.reseal.is_empty());
+    assert_eq!(again.unknown, vec![share_id(0xc2)]);
+}
+
+#[test]
+fn a_paused_share_listed_as_active_later_is_not_sealed_to_without_continue_sharing() {
+    let w = world();
+    let book = owning(&w.sharer_book, &[(0xc1, &w.recipient_public)]);
+    // The share is paused (after a restore): a re-key leaves it out, and its
+    // entry stays where it was.
+    let r = rekey_shared_item(
+        &mut rng("paused"),
+        &w.sharer,
+        &w.me(),
+        &book,
+        &none(),
+        &own_row(&w.item),
+        &[],
+        None,
+    )
+    .unwrap();
+    let mut after = book.clone();
+    after.after_rekey(&item_id(0x71), &r.from_commit, &r.row.ik_commit, &[], &[]);
+    assert_eq!(
+        after.own_share(&share_id(0xc1)),
+        book.own_share(&share_id(0xc1))
+    );
+    // A server that lists it as active again gets nothing sealed to it.
+    let listed = rekey_shared_item(
+        &mut rng("listed"),
+        &w.sharer,
+        &w.me(),
+        &after,
+        &none(),
+        &own_row(&r.item),
+        &[RemainingShare {
+            share_id: share_id(0xc1),
+            recipient: &w.recipient_public,
+        }],
+        None,
+    )
+    .unwrap();
+    assert!(listed.reseal.is_empty());
 }
