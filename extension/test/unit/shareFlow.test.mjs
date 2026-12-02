@@ -469,7 +469,7 @@ test("keys_the_server_rolls_back_to_are_refused_and_offer_no_comparison", async 
   // The server shows her first keys again: an attack. The answer warns, and offers no comparison to confirm.
   w.server.accounts.get("kari@example.test").keys = keysOf(KARI, 1);
   const back = await w.call("sharing_lookup", { email: "kari@example.test" });
-  assert.deepEqual(back, { ok: false, reason: "contact_key_older" });
+  assert.deepEqual([back.ok, back.reason, REF.test(back.contact_id)], [false, "contact_key_older", true]);
   // The comparison opened before the rotation can no longer be confirmed either.
   assert.deepEqual(await w.call("sharing_confirm", { candidate_id: first.candidate_id, verdict: "match" }), { ok: false, reason: "candidate_gone" });
 });
@@ -641,7 +641,8 @@ test("removing_a_contact_lets_a_new_comparison_take_older_keys", async () => {
   // Kari was confirmed at her second generation; she restored her account from a backup, so the server shows her first keys.
   w.core.book.set(KARI, { email: "kari@example.test", keys: keysOf(KARI, 2), here: true });
   w.server.accounts.get("kari@example.test").keys = keysOf(KARI, 1);
-  assert.deepEqual(await w.call("sharing_lookup", { email: "kari@example.test" }), { ok: false, reason: "contact_key_older" });
+  const older = await w.call("sharing_lookup", { email: "kari@example.test" });
+  assert.deepEqual([older.ok, older.reason, REF.test(older.contact_id)], [false, "contact_key_older", true]);
   // A comparison of hers that is open (of other keys) ends with the removal.
   w.server.accounts.get("kari@example.test").keys = keysOf(KARI, 2, "swapped");
   const open = await w.call("sharing_lookup", { email: "kari@example.test" });
@@ -664,6 +665,20 @@ test("removing_a_contact_lets_a_new_comparison_take_older_keys", async () => {
   assert.deepEqual([found.ok, found.state, found.sharing_code], [true, "unknown", codeOf(KARI, keysOf(KARI, 1))]);
   assert.deepEqual(await w.call("sharing_confirm", { candidate_id: found.candidate_id, verdict: "match" }), { ok: true, added: true });
   assert.deepEqual(w.core.book.get(KARI)?.keys, keysOf(KARI, 1));
+});
+
+test("the_refusal_of_older_keys_names_the_person_for_a_removal_on_this_device", async () => {
+  const w = await shareWorld();
+  w.core.book.set(KARI, { email: "kari@example.test", keys: keysOf(KARI, 2), here: true });
+  w.server.accounts.get("kari@example.test").keys = keysOf(KARI, 1);
+  const older = await w.call("sharing_lookup", { email: "kari@example.test" });
+  assert.equal(older.reason, "contact_key_older");
+  // The reference is a contact's: "Remove on this device" runs the shared removal, which forgets a contact that only this
+  // device still holds as well.
+  assert.deepEqual(await w.call("sharing_remove", { contact_id: older.contact_id }), { ok: true });
+  assert.deepEqual(w.removed.map((/** @type {any} */ r) => r.accountId), [KARI]);
+  // It is bound to the session: another one gets nothing.
+  assert.deepEqual(await w.call("sharing_remove", { contact_id: older.contact_id }, OTHER_SESSION), { ok: false, reason: "contact_gone" });
 });
 
 test("replace_my_sharing_keys_runs_the_shared_rotation_with_keys_the_server_answered", async () => {

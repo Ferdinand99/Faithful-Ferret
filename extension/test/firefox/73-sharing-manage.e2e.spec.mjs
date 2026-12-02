@@ -34,8 +34,8 @@
 //   here; the unit tests' canaries cover them (shareFlow.test.mjs).
 // - remove_and_compare_again_after_older_keys: D rotates the sharing keys in the web vault; C confirms D's new keys; then the
 //   stack's lying server shows D's first keys (`older_user_keys`: a restore of D's account that only C sees); the Sharing page
-//   refuses them (contact_key_older), offers no comparison, and says to remove the contact; "Remove", and the comparison of all
-//   30 digits takes the first keys.
+//   refuses them (contact_key_older), offers no comparison, and offers "Remove on this device"; after it, the comparison of
+//   all 30 digits takes the first keys.
 //
 // The lying server (L2 task 11, web/test/e2e-stack/evil/sharing.mjs) against the extension:
 //
@@ -870,18 +870,20 @@ test("remove_and_compare_again_after_older_keys", async () => {
         await evil("older_user_keys", { email: d.email });
         try {
           await addContact(w, d.email);
-          const refused = `${say("sharing.error.contact_key_older", { email: d.email })} ${say("sharing.contacts.restored_hint", { email: d.email })}`;
-          await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-error"]')) === refused, SLOW, "the refusal of older keys");
+          await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-error"]')) === say("sharing.error.contact_key_older", { email: d.email }), SLOW, "the refusal of older keys");
           assert.equal(await w.page.visible('[data-role="compare-step"]'), false, `${channel}: older keys are never offered for a comparison`);
+          // The refusal offers "Remove on this device", with the way back after a restore.
+          await w.page.waitVisible('[data-role="contact-forget"]', 20_000);
+          assert.ok((await w.page.text('[data-role="contact-forget"]')).includes(say("sharing.contacts.forget_here", { email: d.email })));
           await shots(w, channel, "older-keys-refused");
           await assertLied(lied, "older_user_keys", channel);
-          // "Remove": asked first, with the restore explained; then the comparison of all 30 digits takes the first keys.
-          await removeContactOf(w, d.email);
+          // "Remove on this device": asked first, with the restore explained; then the comparison of all 30 digits takes the first keys.
+          await w.page.click('[data-role="contact-forget-here"]');
           await w.page.waitVisible('[data-role="confirm-dialog"]', 20_000);
-          assert.ok((await w.page.text('[data-role="confirm-dialog"]')).includes(say("sharing.contacts.remove_restored", { email: d.email })));
+          assert.ok((await w.page.text('[data-role="confirm-dialog"]')).includes(say("sharing.contacts.forget_here", { email: d.email })));
           await shots(w, channel, "remove-contact");
           await w.page.click('[data-role="confirm-yes"]');
-          await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === `${d.email} was removed from your contacts.`, 30_000, "the removal");
+          await w.session.waitFor(async () => (await w.page.text('[data-role="sharing-message"]')) === say("sharing.contacts.forget_here_done", { email: d.email }), 30_000, "the removal");
           await addContact(w, d.email);
           await w.page.waitVisible('[data-role="compare-step"]', SLOW);
           assert.equal(await attr(w, '[data-role="compare-theirs"]', "data-code"), d.firstCode, `${channel}: the comparison shows the code of D's first keys`);

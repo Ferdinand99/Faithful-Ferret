@@ -208,9 +208,12 @@ test("removing_a_contact_asks_first_and_is_the_way_back_after_a_restore", async 
   const p = await u.sharingPage();
   const t = u.texts.t;
   await typeAndSubmit(p.el("add-email"), p.el("add-form"), "kari@example.test");
-  assert.equal(p.el("sharing-error").textContent, `${t("sharing.error.contact_key_older", { email: "kari@example.test" })} ${t("sharing.contacts.restored_hint", { email: "kari@example.test" })}`);
+  assert.equal(p.el("sharing-error").textContent, t("sharing.error.contact_key_older", { email: "kari@example.test" }));
   assert.equal(p.el("sharing-error").getAttribute("role"), "alert");
   assert.equal(p.el("compare-step"), null, "older keys are never offered for a comparison");
+  // The refusal offers "Remove on this device", with the way back after a restore.
+  assert.ok(p.el("contact-forget").textContent.includes(t("sharing.contacts.forget_here", { email: "kari@example.test" })));
+  assert.equal(p.el("contact-forget-here").getAttribute("aria-label"), "Remove kari@example.test on this device");
   // "Remove": asked first, in a modal dialog that says what it means and how it helps after a restore.
   const remove = p.el("contact-remove");
   await click(remove);
@@ -246,6 +249,32 @@ test("removing_a_contact_asks_first_and_is_the_way_back_after_a_restore", async 
   await typeAndSubmit(p.el("add-email"), p.el("add-form"), "per@example.test");
   await click(p.el("compare-match"));
   assert.equal(p.el("sharing-error").textContent, t("sharing.error.contact_key_older_confirm", { email: "per@example.test" }));
+});
+
+test("remove_on_this_device_is_offered_from_the_refusal_of_older_keys", async () => {
+  const u = await uiWorld();
+  u.w.core.book.set(KARI, { email: "kari@example.test", keys: keysOf(KARI, 2), here: true });
+  u.w.server.accounts.get("kari@example.test").keys = keysOf(KARI, 1);
+  const p = await u.sharingPage();
+  const t = u.texts.t;
+  await typeAndSubmit(p.el("add-email"), p.el("add-form"), "kari@example.test");
+  // Asked first; Escape removes nothing.
+  await click(p.el("contact-forget-here"));
+  const dialog = p.el("confirm-dialog");
+  assert.ok(dialog);
+  assert.deepEqual(p.all("confirm-body").map((n) => n.textContent), [t("sharing.contacts.forget_here", { email: "kari@example.test" }), t("sharing.contacts.remove_body")]);
+  press(dialog, "Escape");
+  await settle();
+  assert.deepEqual(u.w.removed, []);
+  // Yes: the removal of the background (the shared flow, which forgets a contact this device alone still holds), said.
+  await click(p.el("contact-forget-here"));
+  await click(p.el("confirm-yes"));
+  assert.deepEqual(u.w.removed.map((/** @type {any} */ r) => r.accountId), [KARI]);
+  assert.equal(p.el("sharing-message").textContent, t("sharing.contacts.forget_here_done", { email: "kari@example.test" }));
+  assert.equal(p.el("contact-forget"), null);
+  // A new comparison of all 30 digits takes the first keys.
+  await typeAndSubmit(p.el("add-email"), p.el("add-form"), "kari@example.test");
+  assert.equal(p.el("compare-theirs").getAttribute("data-code"), codeOf(KARI, keysOf(KARI, 1)));
 });
 
 test("replace_my_sharing_keys_is_asked_first_and_names_the_shares_that_ended", async () => {

@@ -486,7 +486,17 @@ export function createShareFlow({
     if (!emailOk(email)) return Promise.resolve({ ok: false, reason: "invalid_input" });
     return run("sharing_lookup", {}, async (env) => {
       const found = await lookupKeys(env, email);
-      return comparisonOf(session, env, found, await candidateOf(env, found.accountId, found.keys, found.email));
+      let candidate;
+      try {
+        candidate = await candidateOf(env, found.accountId, found.keys, found.email);
+      } catch (error) {
+        if (codeOf(error) !== "contact_key_older") throw error;
+        // Older keys than this device confirmed: never offered for a comparison. The page may offer "Remove on this device" (the
+        // way back after a restore of the person's account), with a reference to the person.
+        const contactId = issue(session, { kind: "contact", accountId: found.accountId, email: found.email }, `${found.accountId} ${found.email}`);
+        return { ok: false, reason: "contact_key_older", contact_id: contactId };
+      }
+      return comparisonOf(session, env, found, candidate);
     });
   }
 

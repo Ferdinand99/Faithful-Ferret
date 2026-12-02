@@ -179,7 +179,8 @@ export const contactsOf = ({ client }) => listOf(client);
 /**
  * Looks an account up by its exact e-mail and gives the code to compare. `state` is `verified` (the same keys as
  * pinned), `changed` (other or newer keys: compare all 30 digits again) or `unknown`. The binding refuses keys
- * older than the book or the device's pin (`contact_key_older`: warn, never offer to confirm). The server answers
+ * older than the book or the device's pin (`contact_key_older`: warn, never offer to confirm; the error carries `accountId`
+ * and `email`, so the page can offer "Remove on this device", the way back after the person restored a backup). The server answers
  * `404 not_found` (unknown, disabled, or the caller's own) and `409 no_sharing_keys`.
  * @param {{ api: any, client: any }} env
  * @param {string} email
@@ -187,7 +188,13 @@ export const contactsOf = ({ client }) => listOf(client);
  */
 export async function lookupContact({ api, client }, email) {
   const found = await api.post(LOOKUP_PATH, encodeWire("lookup_req", { email }), { shape: "lookup_res" });
-  const candidate = await client.vault.contact_candidate(publicOf(found.account_id, found.keys), found.email);
+  let candidate;
+  try {
+    candidate = await client.vault.contact_candidate(publicOf(found.account_id, found.keys), found.email);
+  } catch (error) {
+    if (/** @type {any} */ (error)?.code === "contact_key_older") Object.assign(/** @type {any} */ (error), { accountId: found.account_id, email: found.email });
+    throw error;
+  }
   return {
     code: candidate.code,
     state: candidate.state,

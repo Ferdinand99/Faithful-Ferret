@@ -565,3 +565,41 @@ test("an_older_read_of_the_sharer_side_never_replaces_the_page_s_own_newer_one",
     assert.deepEqual(all(root, "outgoing-item").map((n) => n.getAttribute("data-item")), [BANK], "the stopped share does not come back");
   });
 });
+
+test("remove_on_this_device_is_offered_from_the_refusal_of_older_keys", async () => {
+  await withDom(async () => {
+    const ola = "c3".repeat(16);
+    const { root, data } = await page({
+      lookup: async () => {
+        throw Object.assign(new Error("contact_key_older"), { code: "contact_key_older", accountId: ola, email: "ola@example.test" });
+      },
+    });
+    const input = find(root, "add-email");
+    input.value = "ola@example.test";
+    await submit(find(root, "add-form"));
+    await settle();
+    assert.equal(find(root, "compare-step"), null, "older keys are never offered for a comparison");
+    const offer = find(root, "contact-forget");
+    assert.ok(textOf(offer).includes("If ola@example.test restored their account from a backup, remove the contact here and compare all 30 digits again."));
+    const button = find(offer, "contact-forget-here");
+    assert.equal(button.getAttribute("aria-label"), "Remove ola@example.test on this device");
+    // Asked first; then the shared removal (which forgets a contact only this device still holds), and said.
+    const removing = click(button); // waits for the answer to the question
+    await settle();
+    assert.ok(find(root, "dialog"), "asked first");
+    await click(find(root, "dialog-confirm"));
+    await removing;
+    await settle();
+    assert.ok(data.calls.includes(`remove ${ola}`));
+    assert.equal(textOf(find(root, "sharing-message")).trim(), "ola@example.test was removed. Look them up again and compare all 30 digits.");
+    assert.equal(find(root, "contact-forget"), null);
+  });
+});
+
+test("the_texts_of_remove_on_this_device_say_the_same_in_both_languages", () => {
+  const nb = createI18n({ nb: catalog("nb") }, "nb").t;
+  for (const key of ["sharing.contacts.forget_here", "sharing.contacts.forget_here_button", "sharing.contacts.forget_here_label", "sharing.contacts.forget_here_title", "sharing.contacts.forget_here_done"]) {
+    assert.notEqual(t(key, { email: "x" }), key, key);
+    assert.notEqual(nb(key, { email: "x" }), key, key);
+  }
+});

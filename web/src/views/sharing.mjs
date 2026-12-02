@@ -191,6 +191,10 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
       found = await data.lookup(email);
     } catch (error) {
       say(shareErrorText(t, error, { email }));
+      const accountId = /** @type {any} */ (error)?.accountId;
+      // Older keys than this device confirmed: never compared. If the person restored a backup, the way back is to remove the
+      // contact here (also when only this device still holds it) and compare all 30 digits again.
+      if (/** @type {any} */ (error)?.code === "contact_key_older" && typeof accountId === "string") forgetOffer(where, email, accountId);
       return;
     }
     if (gone) return;
@@ -232,6 +236,31 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     comparing = true;
     mount(where, ...already, step.root, cancel);
     step.focus();
+  }
+
+  /**
+   * "Remove on this device" after a refusal of older keys: the contact goes from the book, or, when only this device still holds
+   * it (another device removed it), from this device. @param {HTMLElement} where @param {string} email @param {string} accountId
+   */
+  function forgetOffer(where, email, accountId) {
+    const button = el("button", { type: "button", class: "btn btn-secondary btn-sm", "aria-label": t("sharing.contacts.forget_here_label", { email }), "data-role": "contact-forget-here" }, t("sharing.contacts.forget_here_button"));
+    button.addEventListener("click", async () => {
+      if (!touch()) return;
+      const yes = await askConfirm({
+        t, host, title: "sharing.contacts.forget_here_title", body: "sharing.contacts.forget_here", confirm: "sharing.contacts.remove_confirm", cancel: "sharing.dialog.cancel", vars: { email },
+      });
+      if (!yes || gone) return;
+      try {
+        await data.remove(accountId);
+      } catch (error) {
+        say(shareErrorText(t, error, { email }));
+        return;
+      }
+      mount(where);
+      say(t("sharing.contacts.forget_here_done", { email }));
+      await reload();
+    });
+    mount(where, el("div", { class: "notice notice-warning", "data-role": "contact-forget" }, el("p", null, t("sharing.contacts.forget_here", { email })), el("div", { class: "actions" }, button)));
   }
 
   // ------------------------------------------------------------- contacts

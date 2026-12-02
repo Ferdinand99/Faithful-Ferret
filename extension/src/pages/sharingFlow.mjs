@@ -61,7 +61,11 @@ export function createSharingFlow(request) {
     try {
       const reply = await request(type, body);
       if (reply?.ok === true) return reply;
-      return { ok: false, reason: typeof reply?.reason === "string" ? reply.reason : "unknown" };
+      return {
+        ok: false, reason: typeof reply?.reason === "string" ? reply.reason : "unknown",
+        // A refusal of older keys names the person for "Remove on this device".
+        ...(typeof reply?.contact_id === "string" ? { contact_id: reply.contact_id } : {}),
+      };
     } catch (error) {
       const code = /** @type {any} */ (error)?.code;
       return { ok: false, reason: typeof code === "string" ? code : "unknown" };

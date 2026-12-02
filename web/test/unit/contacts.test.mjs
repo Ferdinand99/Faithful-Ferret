@@ -162,3 +162,14 @@ test("a_contact_no_longer_in_the_book_but_pinned_here_is_forgotten_on_this_devic
   // An account the device neither holds in the book nor pins is refused.
   await assert.rejects(removeContact(env, person(server, "cid@example.test")), (e) => e.code === "invalid_input");
 });
+
+test("a_lookup_refused_as_older_keys_names_the_account_for_a_removal_on_this_device", async () => {
+  const server = new SharingServer();
+  const ada = server.addAccount("ada@example.test");
+  const bea = person(server, "bea@example.test", 2);
+  const env = await device(server, ada);
+  await confirm(env, "bea@example.test");
+  // The server shows Bea's first keys again (a restore of that account, or an attack).
+  server.account(bea).keys = keysOf(bea, 1);
+  await assert.rejects(lookupContact(env, "bea@example.test"), (e) => e.code === "contact_key_older" && e.accountId === bea && e.email === "bea@example.test");
+});

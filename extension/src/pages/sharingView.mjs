@@ -165,6 +165,13 @@ export function createSharingSection(flow, texts, options = {}) {
     if (wiped) return;
     if (!found.ok) {
       const why = t(errorKey(found.reason), { email });
+      if (found.reason === "contact_key_older" && typeof found.contact_id === "string") {
+        // Older keys than this device confirmed: never compared. If the person restored a backup, the way back is to remove the
+        // contact here (also when only this device still holds it) and compare all 30 digits again.
+        fail(why);
+        forgetOffer(slot, email, found.contact_id);
+        return;
+      }
       refused(found.reason, found.reason === "contact_key_older" ? `${why} ${t("sharing.contacts.restored_hint", { email })}` : why);
       return;
     }
@@ -251,6 +258,36 @@ export function createSharingSection(flow, texts, options = {}) {
         slot,
       );
     })));
+  }
+
+  /**
+   * "Remove on this device" after a refusal of older keys: the contact goes from the book, or, when only this device still holds
+   * it (another device removed it), from this device. @param {HTMLElement} slot @param {string} email @param {string} contactId
+   */
+  function forgetOffer(slot, email, contactId) {
+    const button = el("button", { type: "button", class: "ff-button ff-small", "aria-label": t("sharing.contacts.forget_here_label", { email }), "data-role": "contact-forget-here" }, t("sharing.contacts.forget_here_button"));
+    button.addEventListener("click", async () => {
+      if (actions === null) return;
+      const yes = await askFirst({
+        t, host, opener: button, fallback: pageTitle, title: t("sharing.contacts.forget_here_title", { email }),
+        body: [t("sharing.contacts.forget_here", { email }), t("sharing.contacts.remove_body")], yes: t("sharing.contacts.remove_confirm"),
+      });
+      if (!yes || wiped || actions === null) return;
+      fail("");
+      const reply = await actions.removeContact(contactId);
+      if (wiped) return;
+      if (!reply.ok) {
+        refused(reply.reason, t(errorKey(reply.reason), { email }));
+        return;
+      }
+      mount(slot);
+      say(t("sharing.contacts.forget_here_done", { email }));
+      await refresh();
+      pageTitle()?.focus?.();
+    });
+    mount(slot, el("div", { class: "ff-sharing-forget", "data-role": "contact-forget" },
+      el("p", { class: "ff-sharing-warn" }, t("sharing.contacts.forget_here", { email })),
+      el("div", { class: "ff-sharing-actions" }, button)));
   }
 
   /** "Remove" on a contact, asked first. @param {string} email @param {string} contactId @param {HTMLElement} button */

@@ -946,8 +946,8 @@ export const UI_TYPES = defineTypes({
   sharing_lookup: {
     request: object({ email }),
     reply: object(
-      { ok: boolean(), reason, candidate_id: sharingRef, email, sharing_code: sharingCode, state: lookupState, here: boolean() },
-      { optional: ["reason", "candidate_id", "email", "sharing_code", "state", "here"] },
+      { ok: boolean(), reason, candidate_id: sharingRef, email, sharing_code: sharingCode, state: lookupState, here: boolean(), contact_id: sharingRef },
+      { optional: ["reason", "candidate_id", "email", "sharing_code", "state", "here", "contact_id"] },
     ),
   },
   // "Waiting for you": the people whose shares wait because they are not confirmed (or their key changed), and how many items
