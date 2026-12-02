@@ -810,3 +810,19 @@ test("a_share_another_device_made_stays_when_this_device_re_keys_without_it", ()
   const listed = other.rekey_item(again, [{ share_id: s.share_id, recipient: bob.pub }], false, ids());
   assert.deepEqual(listed.reseal.map((g) => g.share_id), [s.share_id]);
 });
+
+test("a_prune_drops_only_the_book_entries_of_items_that_are_gone", () => {
+  const { alice, bob } = pair();
+  const item = aliceItem(alice);
+  const s = sealFor(alice, item, bob.pub, fill(16, 0x91));
+  alice.vault.contacts_commit(s.book.rev);
+  // The share is kept while its share or its item is named (listed by the server, or live on this device).
+  assert.equal(alice.vault.contacts_seal(ids(item.id)), null);
+  assert.equal(alice.vault.contacts_seal(ids(s.share_id)), null);
+  // Neither named: the item was deleted, and its entry goes.
+  const pruned = alice.vault.contacts_seal(ids(fill(16, 0x01)));
+  assert.ok(pruned && pruned.rev > s.book.rev);
+  alice.vault.contacts_commit(pruned.rev);
+  const h = alice.vault.open_item(item.id, 1, item.sealed.envelope, item.sealed.tag);
+  assert.deepEqual(alice.vault.rekey_item(h, [{ share_id: s.share_id, recipient: bob.pub }], false, ids()).unknown, [s.share_id]);
+});

@@ -433,3 +433,24 @@ test("an_item_listed_with_more_than_ten_shares_is_left_alone_and_the_others_are_
   assert.deepEqual(done.overfull, [crowded]);
   assert.deepEqual(done.rekeyed, [other]);
 });
+
+test("the_upkeep_prunes_the_book_entries_of_items_that_are_gone", async () => {
+  const w = await world();
+  const item = newItem();
+  const kept = newItem();
+  w.write(item);
+  w.write(kept);
+  const toBea = await w.share(item, w.bea);
+  const stays = await w.share(kept, w.bea);
+  // The item is deleted: the server ends its shares and lists it no more, and it is not live here.
+  w.server.shares.delete(toBea);
+  w.server.sigs.delete(`${w.ada}.${item}`);
+  w.clients[w.ada].own.delete(item);
+  await maintainShares({ ...w.env, own: w.sharer.own });
+  assert.equal(w.clients[w.ada].bookShares()[toBea], undefined, "the deleted item's entry went");
+  assert.ok(w.clients[w.ada].bookShares()[stays], "a live item's entry stays");
+  // A round with nothing to prune uploads no book.
+  const puts = w.requests("PUT", "/api/sharing/contacts");
+  await maintainShares({ ...w.env, own: w.sharer.own });
+  assert.equal(w.requests("PUT", "/api/sharing/contacts"), puts);
+});

@@ -427,6 +427,18 @@ impl ContactBook {
         changed
     }
 
+    /// Keeps only the own shares that `keep` names by their share or their
+    /// item (16-byte ids one after the other): the others ended with a
+    /// deleted item. Returns whether one went.
+    pub fn keep_shares(&mut self, keep: &[u8]) -> bool {
+        let before = self.shares.len();
+        self.shares.retain(|s| {
+            keep.chunks(16)
+                .any(|k| k == s.share_id.as_bytes() || k == s.item_id.as_bytes())
+        });
+        self.shares.len() != before
+    }
+
     /// The contacts, in the order of the book.
     pub fn contacts(&self) -> &[Contact] {
         &self.contacts

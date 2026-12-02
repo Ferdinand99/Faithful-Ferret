@@ -907,11 +907,20 @@ impl Vault {
 
     /// The book as it is, sealed as the next revision (after a rekey, under
     /// the new vault key), `{ rev, blob }`, kept aside as for
-    /// `contact_confirm`.
-    pub fn contacts_seal(&mut self) -> Result<JsValue, JsValue> {
+    /// `contact_confirm`. With `keep` (16-byte ids one after the other: the
+    /// share ids the outgoing list names and the ids of the live and listed
+    /// items), the own shares `keep` names by neither their share nor their
+    /// item go first (they ended with a deleted item), and the answer is
+    /// `null` when none went.
+    pub fn contacts_seal(&mut self, keep: Option<Vec<u8>>) -> Result<JsValue, JsValue> {
         run(|| {
             let inner = self.inner_mut()?;
-            let next = inner.sharing.book()?.book.clone();
+            let mut next = inner.sharing.book()?.book.clone();
+            if let Some(keep) = keep
+                && !next.keep_shares(&keep)
+            {
+                return Ok(JsValue::NULL);
+            }
             inner.sharing.stage(&inner.vault, next, None, None)
         })
     }

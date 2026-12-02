@@ -447,7 +447,8 @@ export async function afterRestoreDone({ store, scope }, epoch) {
  * of this device (a "Keep mine" or a restore from the trash of the engine) is re-keyed when the item has active
  * shares, so they get the new key, and signed when it has none.
  *
- * An item the server lists with more than 10 shares is left as it is (`overfull`) and the others are looked after.
+ * An item the server lists with more than 10 shares is left as it is (`overfull`) and the others are looked after. At the end
+ * the contact book drops the own shares of items that are gone (neither live here nor listed by the server).
  * @param {ShareEnv & { own: { list(): Array<{ id: string, rev: number }> }, afterRestore?: string[], rekeyAll?: boolean }} env
  * @returns {Promise<{ signed: string[], rekeyed: string[], skipped: string[], ended: string[], unknown: string[], overfull: string[], items: string[], shares: OutgoingShare[] }>}
  *   `shares` is the outgoing list as it was read at the start (as `outgoingShares` gives it), for the pages that show it
@@ -527,5 +528,22 @@ export async function maintainShares(env) {
     await env.record?.save();
     void guard.syncNow();
   }
+  await pruneBook(env, out, [...live.keys()]).catch(() => {});
   return done;
+}
+
+/**
+ * Drops the own shares of items that are gone from the contact book (a deletion ended them): an entry stays while its share is
+ * in the outgoing list or its item is live on this device or listed by the server, so a share another device made meanwhile
+ * stays. Nothing goes up when nothing went; a book that cannot be changed now is pruned at a later round.
+ * @param {ShareEnv} env @param {any} out the outgoing list @param {string[]} live the ids of the live own items
+ */
+async function pruneBook(env, out, live) {
+  const keep = [...new Set([
+    ...out.shares.map((/** @type {any} */ s) => s.share_id), ...out.items.map((/** @type {any} */ i) => i.item_id), ...live,
+  ])];
+  await bookTurn(env, async () => {
+    const up = await env.client.vault.contacts_seal(idsOf(keep));
+    if (up) await putBook(env, up);
+  });
 }

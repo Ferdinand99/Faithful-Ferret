@@ -513,17 +513,18 @@ test("wasm_size_grows_by_less_than_20_kib", () => {
   assert.ok(growth < 20 * 1024, `${growth} bytes`);
 });
 
-test("wasm_size_sharing_grows_by_less_than_140_kib", () => {
+test("wasm_size_sharing_grows_by_less_than_141_kib", () => {
   // The bindings of sharing link HPKE (RFC 9180), X25519 and the sharing
   // module of the core into the release module. The budget was first 60 KiB.
   // The bindings measured 126.4 KiB (about 75 KiB for the exports and their
   // serde code, 25 KiB for the core's sharing module, 12 KiB of cryptography
   // and 10 KiB of allocator code), and by a decision of 2026-11-30 the budget
-  // is 140 KiB.
+  // is 140 KiB. By a decision of 2026-12-02 it is 141 KiB (144,384 bytes), for
+  // the prune of the contact book's entries of deleted items.
   const raw = statSync(pkg("pkg-web", "ferret_core_wasm_bg.wasm")).size;
   const growth = raw - WASM_BYTES_BEFORE_SHARING;
   console.log(`# wasm growth over the module before sharing: ${growth} bytes (${(growth / 1024).toFixed(1)} KiB)`);
-  assert.ok(growth < 140 * 1024, `${growth} bytes`);
+  assert.ok(growth < 141 * 1024, `${growth} bytes`);
 });
 
 // The cumulative ceiling over the module before the generator. It was 100 KiB;
@@ -531,13 +532,15 @@ test("wasm_size_sharing_grows_by_less_than_140_kib", () => {
 // raised it to 120 KiB. Sharing (delivery 2) crossed 120 KiB: by a decision of
 // 2026-11-30 the ceiling is 260 KiB from then on (sharing measured 126.4 KiB,
 // 246.4 KiB in all), and sharing has its own budget of 140 KiB above (the other
-// option, a second module for sharing, was not taken). Each feature has its
-// own test above, with its own baseline.
-test("wasm_size_grows_by_less_than_260_kib", () => {
+// option, a second module for sharing, was not taken). By a decision of
+// 2026-12-02 the ceiling is 261 KiB (267,264 bytes) and the sharing budget 141
+// KiB, for the prune of the contact book's entries of deleted items. Each
+// feature has its own test above, with its own baseline.
+test("wasm_size_grows_by_less_than_261_kib", () => {
   const raw = statSync(pkg("pkg-web", "ferret_core_wasm_bg.wasm")).size;
   const growth = raw - WASM_BYTES_BEFORE_GENERATOR;
   console.log(`# wasm growth over the module before the generator: ${growth} bytes (${(growth / 1024).toFixed(1)} KiB)`);
-  assert.ok(growth < 260 * 1024, `${growth} bytes`);
+  assert.ok(growth < 261 * 1024, `${growth} bytes`);
 });
 
 test("the_binding_asks_the_core_only_for_the_validated_candidates", () => {

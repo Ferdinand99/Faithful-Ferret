@@ -1313,6 +1313,14 @@ fn the_books_own_shares_round_trip_and_only_the_users_own_vouch() {
     assert!(book.after_rekey(&item(1), &k, &[], item(1).as_bytes()));
     assert_eq!(book.own_shares(), [other]);
     assert!(!book.after_rekey(&item(1), &k, &[], item(1).as_bytes()));
+    // A prune keeps the shares named by share or by item: the others ended
+    // with a deleted item.
+    book.add_share(again).unwrap();
+    assert!(
+        !book.keep_shares(&[item(2).as_bytes().as_slice(), again.share_id.as_bytes()].concat())
+    );
+    assert!(book.keep_shares(item(2).as_bytes()));
+    assert_eq!(book.own_shares(), [other]);
 }
 
 #[test]

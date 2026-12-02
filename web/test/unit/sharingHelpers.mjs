@@ -480,8 +480,19 @@ export function fakeSharingClient({ accountId }) {
       if (!(key in floors) && Object.keys(floors).length >= state.maxFloors) fail("contacts_full");
       return stage({ contacts: book.contacts, floors: { ...floors, [key]: rev }, floorsEpoch: epoch, shares: book.shares ?? {} });
     },
-    contacts_seal() {
-      return stage(structuredClone({ contacts: book.contacts, floors: book.floors, floorsEpoch: book.floorsEpoch, shares: book.shares ?? {} }));
+    contacts_seal(/** @type {Uint8Array | null | undefined} */ keep = null) {
+      const b = structuredClone({ contacts: book.contacts, floors: book.floors, floorsEpoch: book.floorsEpoch, shares: book.shares ?? {} });
+      if (keep !== null && keep !== undefined) {
+        const ids = new Set(Array.from({ length: Math.floor(keep.length / 16) }, (_, n) => hex16.encode(keep.subarray(16 * n, 16 * n + 16))));
+        let dropped = false;
+        for (const [id, e] of Object.entries(b.shares)) {
+          if (ids.has(id) || ids.has(/** @type {any} */ (e).item)) continue;
+          delete b.shares[id];
+          dropped = true;
+        }
+        if (!dropped) return null;
+      }
+      return stage(b);
     },
     contacts_rebase(/** @type {number} */ rev, /** @type {Uint8Array} */ blob) {
       if (!book) fail("invalid_state");

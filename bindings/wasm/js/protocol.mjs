@@ -285,6 +285,7 @@ export const BYTES_ARGS = {
   contacts_open: [[1, true, false]],
   contacts_rebase: [[1, false, false]],
   contact_confirm: [[2, true, false]],
+  contacts_seal: [[0, true, false]],
   contact_remove: [[0, false, false]],
   share_seal: [[2, false, false], [3, true, false]],
   row_sign: [[1, true, false]],

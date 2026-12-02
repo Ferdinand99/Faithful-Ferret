@@ -666,7 +666,7 @@ test("no_reply_holds_key_material", () => {
   const storedRecord = call("sharing_record_seal", () => vault.sharing_record_seal());
   call("sharing_record_open (stored)", () => vault.sharing_record_open(storedRecord, 0));
   call("user_keys_open", () => bob.user_keys_open(upB));
-  call("contacts_seal", () => vault.contacts_seal());
+  call("contacts_seal", () => vault.contacts_seal(null));
 
   // ---- the walk, over every reply and every secret known at the end
   assert.ok(secrets.size >= 25, `${secrets.size} secrets`);

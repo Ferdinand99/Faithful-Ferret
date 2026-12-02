@@ -269,7 +269,7 @@
 // `contact_candidate(public, email)` and `contact_confirm(pending, nowMs,
 // active)` (`active`: the shares active in the inbox, whose floors stay when
 // the floors of ended shares make room); every change of it (also
-// `contact_remove`, `contacts_floor`, `contacts_seal`, and
+// `contact_remove`, `contacts_floor`, `contacts_seal(keep)`, and
 // `contacts_rebase(rev, blob)`, which puts the device's newer copy back after
 // an accepted restore) resolves `{ rev, blob }` and is kept aside until
 // `contacts_commit(rev)` or `contacts_rollback()`. The sharer calls
