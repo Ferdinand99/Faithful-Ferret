@@ -222,7 +222,7 @@ test("the_popup_bottom_bar_shows_vault_generator_and_settings_and_settings_opens
       // The main screen first: the groups with a row each, and no sub-page; the popup's bar stays.
       assert.deepEqual(
         await w.session.content(() => [...document.querySelectorAll('[data-role="settings-main"] [class~="ff-nav-row"]')].map((b) => b.getAttribute("data-role"))),
-        ["settings-row-capture", "settings-row-never", "settings-row-pin", "settings-row-passkeys", "settings-row-provider", "settings-row-provider-never", "settings-row-lock", "settings-row-credits"],
+        ["settings-row-capture", "settings-row-never", "settings-row-pin", "settings-row-passkeys", "settings-row-provider", "settings-row-provider-never", "settings-row-sharing", "settings-row-lock", "settings-row-credits"],
         channel,
       );
       assert.equal(await w.page.visible('[data-role="settings-page"]'), false, `${channel}: no sub-page on the main screen`);
