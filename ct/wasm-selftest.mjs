@@ -163,6 +163,8 @@ const newMemory = generate([...baseHits, { norm: "ferret_core::sync_memory::Sync
 check(newMemory.status === 3 && /new entry/.test(newMemory.err), "the generator refuses a new entry in the rollback-memory module");
 const newMethods = generate([...baseHits, { norm: "ferret_core::methods::manifest_add_method", ins: "br_table", count: 1 }]);
 check(newMethods.status === 3 && /new entry/.test(newMethods.err), "the generator refuses a new entry in the unlock-method module");
+const newSharing = generate([...baseHits, { norm: "ferret_core::sharing::share::seal_grant", ins: "br_table", count: 1 }]);
+check(newSharing.status === 3 && /sharing::share::seal_grant/.test(newSharing.err) && /new entry/.test(newSharing.err), "the generator refuses a new entry in the sharing module");
 const approvedMemory = generate(withChange([memoryRecord(2)]), ["--approve", `${MEMORY_RECORD}=I read the code of record and the second load walks the rows the same way`]);
 check(approvedMemory.status === 0 && /APPROVED: I read the code of record/.test(approvedMemory.out), "--approve lets a raise in the rollback-memory module through");
 const other = generate([...baseHits, { norm: "ferret_core::cbor::decode::item", ins: "br_table", count: 3 }]);
@@ -196,6 +198,8 @@ const handRaisedMemory = baseline(
 check(handRaisedMemory.status === 1 && /sync_memory.*max 1 -> 2/.test(handRaisedMemory.out), "a hand-raised max in the rollback-memory module fails against the base");
 const newMethodsEntry = baseline(EXISTING + "\n" + entryOf("ferret_core::methods::manifest_add_method", "br_table", 1, "plausible"));
 check(newMethodsEntry.status === 1 && /new entry/.test(newMethodsEntry.out), "a new entry in the unlock-method module without APPROVED fails");
+const newSharingEntry = baseline(EXISTING + "\n" + entryOf("ferret_core::sharing::code::sharing_code", "i64.rem_u", 1, "plausible"));
+check(newSharingEntry.status === 1 && /new entry/.test(newSharingEntry.out), "a new entry in the sharing module without APPROVED fails");
 const newOutside = baseline(EXISTING + "\n" + entryOf("ferret_core::cbor::decode::item", "br_table", 9, "plausible"));
 check(newOutside.status === 0, "a new entry outside the key-handling modules passes");
 
