@@ -424,9 +424,8 @@ export async function afterRestoreItems({ store, scope }, info) {
  * @param {{ store: { open(): Promise<any> }, scope: import("../store/shared.mjs").SharedScope }} env @param {number} epoch
  */
 export async function afterRestoreDone({ store, scope }, epoch) {
-  const db = await store.open();
-  const meta = await shared.meta(db, scope);
-  if (meta.rekeyEpoch < epoch) await shared.setMeta(db, scope, { ...meta, rekeyEpoch: epoch });
+  // In one transaction, so a change another writer makes to the meta record meanwhile stays.
+  await shared.updateMeta(await store.open(), scope, (meta) => (meta.rekeyEpoch < epoch ? { ...meta, rekeyEpoch: epoch } : null));
 }
 
 /**

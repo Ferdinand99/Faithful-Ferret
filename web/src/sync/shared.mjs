@@ -234,12 +234,14 @@ export function createSharedFeed({
       recordUnreadable = true;
       recordItems = (await client.vault.sharing_record_open(null, epoch)).items;
     }
-    const meta = await shared.meta(db, where);
-    if (meta.restoreEpoch < epoch) {
+    // Read and written in one transaction, so a change another writer makes to the meta record meanwhile stays.
+    const at = epoch;
+    await shared.updateMeta(db, where, (meta) => {
+      if (meta.restoreEpoch >= at) return null;
       // A device that held something before sees its sharers' data restored; a fresh one has nothing to re-key.
       restored = meta.restoreEpoch !== 0 || meta.book !== null || recordItems.length > 0;
-      await shared.setMeta(db, where, { ...meta, restoreEpoch: epoch, rekeyEpoch: restored ? meta.rekeyEpoch : epoch });
-    }
+      return { ...meta, restoreEpoch: at, rekeyEpoch: restored ? meta.rekeyEpoch : at };
+    });
   }
 
   /** @param {number} share */

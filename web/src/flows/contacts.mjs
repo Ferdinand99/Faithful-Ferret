@@ -159,11 +159,12 @@ async function loadContactsNow(env) {
       if (tries >= 2) throw new ApiError(409, "conflict");
       continue; // the server's book moved meanwhile: read it again
     }
-    await shared.setMeta(db, scope, {
-      ...meta,
-      contactsRevMax: Math.max(got.rev, meta.book ? meta.contactsRevMax : 0),
+    // Written in one transaction with a fresh read, so a change another writer made since the read above stays.
+    await shared.updateMeta(db, scope, (now) => ({
+      ...now,
+      contactsRevMax: Math.max(got.rev, now.book ? now.contactsRevMax : 0),
       book: blob === null ? null : { rev: got.rev, blob },
-    });
+    }));
     await env.record?.save();
     return { rev: got.rev, contacts: await listOf(client), reuploaded: false };
   }
