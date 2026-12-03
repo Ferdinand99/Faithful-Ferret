@@ -227,13 +227,17 @@ test("the_sharing_page_says_when_an_item_with_more_than_ten_shares_was_left_as_i
 
 test("a_restore_the_sync_took_by_itself_is_offered_and_accepted_only_by_the_user", async () => {
   await withDom(async () => {
-    let offer = true;
+    /** @type {number | null} */
+    let offer = 4;
     let accepted = 0;
+    /** @type {unknown[]} */
+    const asked = [];
     const { root } = await page({
       health: () => ({ restored: [], bookCode: null, recordUnreadable: false, recordFull: false, refused: 0, offline: false, ended: [], restoreOffer: offer }),
-      acceptRestore: async () => {
+      acceptRestore: async (/** @type {unknown} */ epoch) => {
+        asked.push(epoch);
         accepted += 1;
-        offer = false;
+        offer = null;
       },
     });
     const note = all(root, "sharing-note").find((n) => n.getAttribute("data-note") === "restore_offer");
@@ -242,6 +246,7 @@ test("a_restore_the_sync_took_by_itself_is_offered_and_accepted_only_by_the_user
     await click(find(note, "restore-accept"));
     await settle();
     assert.equal(accepted, 1);
+    assert.deepEqual(asked, [4], "the click names the epoch the notice showed");
     assert.equal(all(root, "sharing-note").filter((n) => n.getAttribute("data-note") === "restore_offer").length, 0);
   });
 });

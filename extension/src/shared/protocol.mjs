@@ -1068,8 +1068,8 @@ export const UI_TYPES = defineTypes({
         book_unreadable: boolean(),
         // An item the server lists with more than 10 shares was left as it is.
         overfull: boolean(),
-        // The sync took a restore of the server by itself: the page asks the user to accept it for sharing.
-        restore_offer: boolean(),
+        // The sync took a restore of the server by itself: the page asks the user to accept this epoch for sharing.
+        restore_offer: count,
         // The device's record of sharing is full: the people who use the most room on it (each with "Remove").
         record_full: boolean(),
         room_most: array(object({ contact_id: sharingRef, email }), { max: 3 }),
@@ -1091,9 +1091,10 @@ export const UI_TYPES = defineTypes({
     reply: okReply,
   },
   // "Accept the restored state" on the Sharing page: the user accepts, for sharing, a restore of the server the sync took by
-  // itself (nothing of the user's own vault was older); `nothing_to_accept` when there is none (any more).
+  // itself (nothing of the user's own vault was older), for the epoch the page showed; `offer_changed` when that is not the one
+  // offered now (none, or a newer one: the page reads the overview again).
   sharing_accept_restore: {
-    request: empty,
+    request: object({ epoch: count }),
     reply: okReply,
   },
   // "Replace my sharing keys" (asked first on the page): new keys, and every shared item re-keyed under them; `ended` names the

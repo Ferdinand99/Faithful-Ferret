@@ -312,7 +312,15 @@ test("a_restore_epoch_the_server_raised_by_itself_keeps_the_floors_until_the_use
   // The Sharing page asks her (nothing of her own vault was older, so the engine never did); she accepts the restored state
   // there: the floors move to that epoch, and the first good row of it opens.
   assert.equal(feed.health().restoreOffer, 1);
-  assert.equal(await feed.acceptRestore(), true);
+  // While the notice is open the server's epoch rises again: the click for epoch 1 accepts nothing, and the newer one is
+  // offered afresh.
+  w.store.restoreEpoch = 2;
+  assert.equal(await feed.acceptRestore(1), false);
+  assert.equal(feed.health().restoreOffer, 2, "a fresh notice for the newer epoch");
+  assert.equal((await shared.meta(await w.store.open(), w.scope)).acceptedEpoch, undefined, "nothing was accepted");
+  assert.deepEqual(feed.list(), []);
+  // She accepts the epoch the notice now names.
+  assert.equal(await feed.acceptRestore(2), true);
   assert.equal(feed.health().restoreOffer, null);
   assert.equal(feed.list()[0].rev, 2);
   assert.deepEqual(feed.health().refused, []);

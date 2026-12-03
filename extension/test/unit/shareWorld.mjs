@@ -266,9 +266,9 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
       recordFull: /** @type {any} */ (state).recordFull === true, crowded: /** @type {any} */ (state).crowded ?? [],
     }),
     // The user's accept of a restore the sync took by itself (the feed's): what it was called with is kept.
-    acceptRestore: async () => {
+    acceptRestore: async (/** @type {number} */ epoch) => {
       const offered = /** @type {any} */ (state).restoreOffer ?? null;
-      if (offered === null) return false;
+      if (offered === null || epoch !== offered) return false;
       /** @type {any} */ (state).accepted = offered;
       /** @type {any} */ (state).restoreOffer = null;
       return true;

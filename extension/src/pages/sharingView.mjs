@@ -383,7 +383,7 @@ export function createSharingSection(flow, texts, options = {}) {
     bookOlder: overview.book_older === true,
     bookUnreadable: overview.book_unreadable === true,
     overfull: overview.overfull === true,
-    restoreOffer: overview.restore_offer === true,
+    restoreOffer: typeof overview.restore_offer === "number" ? overview.restore_offer : null,
     recordFull: overview.record_full === true,
     roomMost: /** @type {Array<{ contact_id: string, email: string }>} */ (overview.room_most ?? []),
     crowded: /** @type {Array<{ contact_id: string, email: string }>} */ (overview.crowded ?? []),
@@ -397,7 +397,7 @@ export function createSharingSection(flow, texts, options = {}) {
       ...(bookOlder ? [el("p", { class: "ff-sharing-note ff-sharing-warn", role: "alert", "data-role": "sharing-note", "data-note": "contacts_older" }, t("sharing.health.contacts_older"))] : []),
       ...(bookUnreadable ? [el("p", { class: "ff-sharing-note ff-sharing-warn", role: "alert", "data-role": "sharing-note", "data-note": "book_unreadable" }, t("sharing.health.book_unreadable"))] : []),
       ...(overfull ? [el("p", { class: "ff-sharing-note ff-sharing-warn", role: "alert", "data-role": "sharing-note", "data-note": "overfull" }, t("sharing.health.overfull"))] : []),
-      ...(restoreOffer ? [restoreNote()] : []),
+      ...(restoreOffer !== null ? [restoreNote(restoreOffer)] : []),
       ...roomNotes(recordFull, roomMost, crowded),
     ];
     mount(notes, ...book, ...ended.map((e) => {
@@ -451,14 +451,16 @@ export function createSharingSection(flow, texts, options = {}) {
 
   /**
    * A restore of the server the sync took by itself (nothing of the user's own vault was older): the items others share stay
-   * held back until the user accepts the restored state here. Only the user's click accepts it.
+   * held back until the user accepts the restored state here. Only the user's click accepts it, for the epoch shown: a newer
+   * one accepts nothing, and the page shows the notice again for it.
+   * @param {number} epoch
    */
-  function restoreNote() {
-    const accept = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "ff-button ff-small", "data-role": "restore-accept" }, t("sharing.health.restore_accept")));
+  function restoreNote(epoch) {
+    const accept = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "ff-button ff-small", "data-role": "restore-accept", "data-epoch": String(epoch) }, t("sharing.health.restore_accept")));
     accept.addEventListener("click", async () => {
       if (actions === null || accept.disabled) return;
       accept.disabled = true;
-      const reply = await actions.acceptRestore();
+      const reply = await actions.acceptRestore(epoch);
       accept.disabled = false;
       if (!reply.ok && reply.reason === "vault_locked") {
         lockedNow();

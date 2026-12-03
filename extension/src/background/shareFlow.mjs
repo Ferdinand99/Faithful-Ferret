@@ -98,7 +98,7 @@ export const SHARE_REASONS = Object.freeze({
   sharing_overview: ["internal", "sync_not_running"],
   sharing_remove: ["contact_gone", "contacts_changed", "offline", "throttled", "internal", "sync_not_running"],
   sharing_dismiss: ["ended_gone", "internal", "sync_not_running"],
-  sharing_accept_restore: ["nothing_to_accept", "internal", "sync_not_running"],
+  sharing_accept_restore: ["offer_changed", "internal", "sync_not_running"],
   sharing_rotate: ["offline", "user_keys_missing", "keys_provisional", "throttled", "conflict", "internal", "sync_not_running"],
 });
 
@@ -134,7 +134,7 @@ export class ShareFlowError extends Error {
  *   online(): boolean,
  *   active(): Uint8Array | null,
  *   health(): any,
- *   acceptRestore?: () => Promise<boolean>,
+ *   acceptRestore?: (epoch: number) => Promise<boolean>,
  *   received(): any[],
  *   own(): any[],
  *   refresh(): Promise<void>,
@@ -602,12 +602,15 @@ export function createShareFlow({
 
   /**
    * "Accept the restored state" on the Sharing page: the user's own act, for a restore of the server the sync took by itself
-   * (`health().restoreOffer`). The floors of shared items move to its epoch, and the feed reads again. Nothing else accepts it.
+   * (`health().restoreOffer`), for the epoch the page showed (`epoch`). The floors of shared items move to it, and the feed
+   * reads again. An epoch that is not the one offered now accepts nothing (`offer_changed`): the page reads the overview
+   * again and shows the newer one. Nothing else accepts it.
+   * @param {any} args
    */
-  function sharingAcceptRestore() {
+  function sharingAcceptRestore(args) {
     return run("sharing_accept_restore", { keys: false, online: false }, async (env) => {
-      const done = typeof env.acceptRestore === "function" ? await env.acceptRestore() : false;
-      return done ? { ok: true } : { ok: false, reason: "nothing_to_accept" };
+      const done = typeof env.acceptRestore === "function" ? await env.acceptRestore(Number(args?.epoch)) : false;
+      return done ? { ok: true } : { ok: false, reason: "offer_changed" };
     });
   }
 
@@ -655,7 +658,7 @@ export function createShareFlow({
         // An item the server lists with more than 10 shares was left as it is.
         overfull: (env.overfull?.() ?? 0) > 0,
         // The sync took a restore of the server by itself: the page asks the user to accept it for sharing.
-        restore_offer: Number.isSafeInteger(health.restoreOffer),
+        ...(Number.isSafeInteger(health.restoreOffer) ? { restore_offer: health.restoreOffer } : {}),
         // The device's record of sharing is full: the people who use the most room on it, each with "Remove".
         record_full: health.recordFull === true,
         room_most: health.recordFull === true

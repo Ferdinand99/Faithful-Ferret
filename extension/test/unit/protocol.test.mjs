@@ -500,7 +500,7 @@ test("sharing_types_are_ui_only_and_refuse_unknown_keys", () => {
     sharing_remove: { contact_id: REF32 },
     sharing_dismiss: { ended_ref: REF32 },
     sharing_rotate: {},
-    sharing_accept_restore: {},
+    sharing_accept_restore: { epoch: 3 },
   };
   for (const [type, body] of Object.entries(requests)) {
     assert.deepEqual(decode(ui(type, body), UI_TYPES).body, body, type);

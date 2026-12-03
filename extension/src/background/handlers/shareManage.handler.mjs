@@ -38,7 +38,7 @@ const REQUEST_KEYS = Object.freeze({
   sharing_remove: Object.freeze(["contact_id"]),
   sharing_dismiss: Object.freeze(["ended_ref"]),
   sharing_rotate: Object.freeze([]),
-  sharing_accept_restore: Object.freeze([]),
+  sharing_accept_restore: Object.freeze(["epoch"]),
 });
 
 /** The session of a page's port: 16 bytes in lower-case hex (the router makes it). */

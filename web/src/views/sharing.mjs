@@ -55,11 +55,12 @@ import { compareStep, sharingCodeView } from "./sharingCode.mjs";
  * @property {() => string[]} held the names of the choices that wait for the sharing keys
  * @property {() => {
  *   restored: string[], bookCode: string | null, recordUnreadable: boolean, recordFull: boolean, refused: number, offline: boolean,
- *   ended: Array<{ shareId: string, email: string, name: string | null, why?: "unknown" }>, overfull?: number, restoreOffer?: boolean,
+ *   ended: Array<{ shareId: string, email: string, name: string | null, why?: "unknown" }>, overfull?: number, restoreOffer?: number | null,
  *   crowded?: string[],
  * }} health `crowded`: the contacts (account ids) whose room on this device is spent on shares that are all still shared: their
  *   new shares wait `restoreOffer`: the sync took a restore of the server by itself, and the page asks the user to accept it for sharing
- * @property {() => Promise<unknown>} [acceptRestore] the user accepts that restore for sharing
+ * @property {(epoch: number) => Promise<unknown>} [acceptRestore] the user accepts that restore for sharing, for the epoch the
+ *   notice showed (a newer one accepts nothing: the notice is shown again for it)
  * @property {() => boolean} online
  * @property {() => Promise<unknown>} refresh reads the feed again (after a confirmation)
  * @property {(fn: () => void) => () => void} on calls `fn` when something above changed
@@ -144,13 +145,14 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     // An item the server lists with more than 10 shares is left as it is (the others are looked after).
     if ((health.overfull ?? 0) > 0) note("warning", t("sharing.health.overfull"));
     // A restore of the server the sync took by itself: the items others share stay held back until the user accepts it here.
-    if (health.restoreOffer === true && typeof data.acceptRestore === "function") {
-      const accept = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "btn btn-primary btn-sm", "data-role": "restore-accept" }, t("sharing.health.restore_accept")));
+    const offered = health.restoreOffer;
+    if (typeof offered === "number" && typeof data.acceptRestore === "function") {
+      const accept = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "btn btn-primary btn-sm", "data-role": "restore-accept", "data-epoch": String(offered) }, t("sharing.health.restore_accept")));
       accept.addEventListener("click", async () => {
         if (!touch() || accept.disabled) return;
         accept.disabled = true;
         try {
-          await data.acceptRestore?.();
+          await data.acceptRestore?.(offered);
         } finally {
           accept.disabled = false;
           renderNotes();

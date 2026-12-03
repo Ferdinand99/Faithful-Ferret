@@ -975,14 +975,20 @@ export function createSharedFeed({
     },
 
     /**
-     * The user accepts, on the Sharing page, the restore of the server that the sync took by itself (`health().restoreOffer`):
-     * the floors of shared items move to its epoch, as after the engine's "Accept older state", and the feed reads again.
-     * Answers whether there was one to accept.
+     * The user accepts, on the Sharing page, the restore of the server that the sync took by itself (`health().restoreOffer`),
+     * for the epoch the notice showed: the floors of shared items move to it, as after the engine's "Accept older state", and
+     * the feed reads again. An epoch that is not the one offered now (it rose again while the notice was open) accepts
+     * nothing: the feed looks again, and the page shows a fresh notice. Answers whether that epoch was accepted.
+     * @param {number} epochShown
      * @returns {Promise<boolean>}
      */
-    async acceptRestore() {
+    async acceptRestore(epochShown) {
+      restoreOffer = await offerOf();
       const offered = restoreOffer;
-      if (offered === null) return false;
+      if (offered === null || epochShown !== offered) {
+        changed();
+        return false;
+      }
       await noteAcceptedRestore({ store, scope: where }, offered);
       restoreOffer = null;
       await feed.refresh();
