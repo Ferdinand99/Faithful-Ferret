@@ -414,6 +414,25 @@ test("the_record_holds_the_floor_of_a_row_it_opened_across_a_seal_whatever_the_b
   assert.equal(code(() => bob.vault.open_shared_item(opened, row, null)), "shared_rev_lower");
 });
 
+test("only_a_removal_to_make_room_lets_the_floors_of_a_contacts_shares_go", () => {
+  const { alice, bob } = pair();
+  const item = aliceItem(alice);
+  const { opened } = share(alice, bob, item);
+  bob.vault.sharing_record_seal_floor(opened, 1);
+  bob.vault.sharing_floor_commit(opened, 1);
+  bob.vault.contacts_commit(bob.vault.contacts_floor(opened, 1).rev);
+  const floorsOfAlice = () => bob.vault.contacts_list().find((/** @type {any} */ c) => c.email === "alice@example.test")?.floors;
+  assert.equal(floorsOfAlice(), 1);
+  // An ordinary removal (a server can lead the user to it) drops the pin only: after a new comparison the floor holds.
+  bob.vault.contacts_commit(bob.vault.contact_remove(alice.pub.account_id).rev);
+  confirm(bob, alice, "alice@example.test");
+  assert.equal(floorsOfAlice(), 1, "an ordinary removal keeps the floors");
+  // The user's removal to make room lets them go, in the record and in the book.
+  bob.vault.contacts_commit(bob.vault.contact_remove(alice.pub.account_id, true).rev);
+  confirm(bob, alice, "alice@example.test");
+  assert.equal(floorsOfAlice(), 0, "a removal to make room frees the room");
+});
+
 test("the_record_keeps_the_shares_across_a_seal", () => {
   const { alice, bob } = pair();
   const item = aliceItem(alice);

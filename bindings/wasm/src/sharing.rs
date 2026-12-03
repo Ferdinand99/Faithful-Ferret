@@ -99,6 +99,9 @@ struct PendingBook {
     /// The account a removal forgets in the record (its pin) once the server
     /// has the book without it.
     removed: Option<AccountId>,
+    /// The removal is the user's, to make room: the record lets go of the
+    /// floors of the person's shares too.
+    free_room: bool,
 }
 
 /// The contact book the server holds, opened.
@@ -226,6 +229,7 @@ impl Sharing {
             book: next,
             confirmed,
             removed,
+            free_room: false,
         });
         Ok(BookOutDto { rev, blob })
     }
@@ -882,25 +886,47 @@ impl Vault {
     /// device's pin of that contact goes too (and the user's other devices
     /// drop theirs when they open that book), so a new comparison may take
     /// keys of a lower generation (an account a legitimate restore took
-    /// back); the floors of their shares stay. An account that is no longer
+    /// back); the floors of their shares stay. With `free_room` (the user's
+    /// own removal to make room, when the contact's budget of floors is spent
+    /// or the record is full) the floors of the person's shares go too, in
+    /// the book and in the record, and the user's own shares with the person
+    /// leave the book. An account that is no longer
     /// in the book but that this device still pins (another device removed
     /// it, and this device carried its pin over a restore) is forgotten on
     /// this device only: nothing is staged, and the answer is `null` (store
     /// the record afterwards). Any other account is `invalid_input`.
-    pub fn contact_remove(&mut self, account_id: Vec<u8>) -> Result<JsValue, JsValue> {
+    pub fn contact_remove(
+        &mut self,
+        account_id: Vec<u8>,
+        free_room: bool,
+    ) -> Result<JsValue, JsValue> {
         run(|| {
             let account = AccountId::from_bytes(arr(&account_id)?);
             let inner = self.inner_mut()?;
             let mut next = inner.sharing.book()?.book.clone();
-            if !next.remove(&account) {
+            let removed = if free_room {
+                next.remove_freeing_room(&account)
+            } else {
+                next.remove(&account)
+            };
+            if !removed {
                 let record = inner.sharing.record_mut()?;
                 if record.contact_pin(&account).is_none() {
                     return Err(Fail::Input);
                 }
                 record.forget_contact(&account);
+                if free_room {
+                    record.free_contact_floors(&account);
+                }
                 return Ok(JsValue::NULL);
             }
-            inner.sharing.stage(&inner.vault, next, None, Some(account))
+            let out = inner
+                .sharing
+                .stage(&inner.vault, next, None, Some(account))?;
+            if let Some(pending) = inner.sharing.book.as_mut().and_then(|b| b.pending.as_mut()) {
+                pending.free_room = free_room;
+            }
+            Ok(out)
         })
     }
 
@@ -986,6 +1012,9 @@ impl Vault {
             record.note_book(rev, epoch);
             if let Some(account) = pending.removed {
                 record.forget_contact(&account);
+                if pending.free_room {
+                    record.free_contact_floors(&account);
+                }
             }
             if let Some(keys) = pending.confirmed {
                 record.confirm_contact(keys);

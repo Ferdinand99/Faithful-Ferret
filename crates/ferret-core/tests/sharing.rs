@@ -1700,21 +1700,28 @@ fn a_contact_keeps_at_most_its_budget_of_floors_and_none_is_let_go_for_room() {
     // A floor the record holds can always rise, and another contact is not touched.
     assert!(r.has_room_for(&sharer(1), &item(1), 3));
     assert!(r.has_room_for(&sharer(2), &item(9), 3));
-    // Only a removal of the contact frees the room.
+    // Forgetting the contact frees nothing; only the removal to make room does.
     r.forget_contact(&sharer(1));
+    assert!(!r.has_room_for(&sharer(1), &item(9), 3));
+    r.free_contact_floors(&sharer(1));
     assert!(r.has_room_for(&sharer(1), &item(9), 3));
     assert_eq!(FLOORS_PER_CONTACT, 300);
 }
 
 #[test]
-fn removing_a_contact_frees_the_room_it_uses() {
+fn only_removing_a_contact_to_make_room_frees_its_floors() {
     let mut r = SharingRecord::empty();
     r.note_recipient_floor(sharer(1), item(1), 5, 0);
     r.note_recipient_floor(sharer(2), item(1), 5, 0);
+    // Forgetting a contact (a removal, here or on another device as a newer book shows it) drops the pin only: the
+    // floors stay, so a server that steers a removal cannot make an older row open after a new comparison.
     r.forget_contact(&sharer(1));
+    assert_eq!(r.recipient_floor(&sharer(1), &item(1), 0), Some(5));
+    // The user's removal to make room frees them.
+    r.free_contact_floors(&sharer(1));
     assert_eq!(r.recipient_floor_count(&sharer(1)), 0);
     assert_eq!(r.recipient_floor(&sharer(2), &item(1), 0), Some(5));
-    // The book: the person's floors and the user's own shares with the person go with them.
+    // The book: an ordinary removal keeps the person's floors; a removal to make room takes them.
     let mut book = ContactBook::empty();
     book.confirm("a@example.test", keys_for(sharer(1), "a", 1), 1)
         .unwrap();
@@ -1722,9 +1729,12 @@ fn removing_a_contact_frees_the_room_it_uses() {
         .unwrap();
     book.set_floor(sharer(1), item(1), 5, 0).unwrap();
     book.set_floor(sharer(2), item(1), 5, 0).unwrap();
+    let mut freeing = book.clone();
     assert!(book.remove(&sharer(1)));
-    assert_eq!(book.floor(&sharer(1), &item(1), 0), None);
-    assert_eq!(book.floor(&sharer(2), &item(1), 0), Some(5));
+    assert_eq!(book.floor(&sharer(1), &item(1), 0), Some(5));
+    assert!(freeing.remove_freeing_room(&sharer(1)));
+    assert_eq!(freeing.floor(&sharer(1), &item(1), 0), None);
+    assert_eq!(freeing.floor(&sharer(2), &item(1), 0), Some(5));
 }
 
 #[test]

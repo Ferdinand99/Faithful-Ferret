@@ -620,17 +620,22 @@ impl ContactBook {
     }
 
     /// Removes the contact of this account. Returns whether there was one.
-    /// The floors of the person's shares and the user's own shares with the
-    /// person go with it (the room is the user's to free): the person's shares
-    /// wait for a new comparison, and a re-key no longer seals to them.
+    /// Its floors stay, and no share ends by this (a stop does that).
     pub fn remove(&mut self, account: &AccountId) -> bool {
         let before = self.contacts.len();
         self.contacts.retain(|c| c.keys.account_id != *account);
-        if self.contacts.len() == before {
+        self.contacts.len() != before
+    }
+
+    /// Removes the contact to make room: the user's own choice when the
+    /// contact's budget of floors is spent or the device's record is full.
+    /// The floors of the person's shares and the user's own shares with the
+    /// person go with it (a re-key no longer seals to them). Returns whether
+    /// there was one.
+    pub fn remove_freeing_room(&mut self, account: &AccountId) -> bool {
+        if !self.remove(account) {
             return false;
         }
-        // A removal frees the room the person used: their floors as a sharer and the user's own shares with them (a
-        // re-key no longer seals to those; the person's shares wait for a new comparison).
         self.floors.retain(|g| g.sharer != *account);
         self.shares.retain(|s| s.recipient != *account);
         true

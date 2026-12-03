@@ -395,6 +395,8 @@ export const BOOL_ARGS = {
   setup_qr_build: [3],
   // `after_restore` lets a re-key put an item below the revision the sharing record holds.
   rekey_item: [2],
+  // `free_room`: the user's removal to make room, which also lets the floors of the person's shares go.
+  contact_remove: [1],
 };
 
 /** Throws `invalid_input` unless the boolean arguments of a call are booleans. */

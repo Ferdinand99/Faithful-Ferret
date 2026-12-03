@@ -51,7 +51,7 @@ function fakeData(over = {}) {
       calls.push(`confirm ${pending.email} ${pending.number}`);
       contacts = [...contacts, { accountId: pending.accountId, email: pending.email, keyGeneration: 1, verifiedAt: 1_790_000_000_000, code: pending.code, here: true, refused: false }];
     },
-    remove: async (id) => calls.push(`remove ${id}`),
+    remove: async (id, options) => calls.push(options?.freeRoom === true ? `remove-room ${id}` : `remove ${id}`),
     waiting: () => [
       { shareId: "s1", sharerEmail: "per@example.test", state: "unverified", code: "share_unverified" },
       { shareId: "s2", sharerEmail: "per@example.test", state: "unverified", code: "share_unverified" },
@@ -273,6 +273,16 @@ test("a_full_record_names_who_uses_the_most_room_and_offers_removing_them", asyn
     assert.ok(textOf(crowded).includes("ola@example.test shares more items with you"), textOf(crowded));
     assert.equal(find(crowded, "contact-remove").getAttribute("data-account"), "b2".repeat(16));
     assert.equal(data.calls.filter((c) => c.startsWith("remove")).length, 0, "nothing is removed without the user");
+    // The removal to make room says that the protection of the person's items starts again, and frees the room.
+    const removing = click(find(crowded, "contact-remove"));
+    await settle();
+    assert.ok(textOf(find(root, "dialog")).includes("the protection against older versions of those items starts again"), textOf(find(root, "dialog")));
+    await click(find(root, "dialog-confirm"));
+    await removing;
+    await settle();
+    assert.deepEqual(data.calls.filter((c) => c.startsWith("remove")), [`remove-room ${"b2".repeat(16)}`]);
+    // An ordinary "Remove" says that the protection is kept.
+    assert.ok(t("sharing.contacts.remove_body", { email: "ola@example.test" }).includes("keeps its protection against older versions"));
   });
 });
 
@@ -649,6 +659,8 @@ test("remove_on_this_device_is_offered_from_the_refusal_of_older_keys", async ()
     const removing = click(button); // waits for the answer to the question
     await settle();
     assert.ok(find(root, "dialog"), "asked first");
+    // The question says that the protection for the person's items is kept: this removal frees no room.
+    assert.ok(textOf(find(root, "dialog")).includes("This device keeps its protection against older versions of the items ola@example.test shares with you"), textOf(find(root, "dialog")));
     await click(find(root, "dialog-confirm"));
     await removing;
     await settle();
@@ -660,7 +672,7 @@ test("remove_on_this_device_is_offered_from_the_refusal_of_older_keys", async ()
 
 test("the_texts_of_remove_on_this_device_say_the_same_in_both_languages", () => {
   const nb = createI18n({ nb: catalog("nb") }, "nb").t;
-  for (const key of ["sharing.contacts.forget_here", "sharing.contacts.forget_here_button", "sharing.contacts.forget_here_label", "sharing.contacts.forget_here_title", "sharing.contacts.forget_here_done"]) {
+  for (const key of ["sharing.contacts.forget_here", "sharing.contacts.forget_here_body", "sharing.contacts.forget_here_button", "sharing.contacts.forget_here_label", "sharing.contacts.forget_here_title", "sharing.contacts.forget_here_done"]) {
     assert.notEqual(t(key, { email: "x" }), key, key);
     assert.notEqual(nb(key, { email: "x" }), key, key);
   }

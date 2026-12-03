@@ -562,11 +562,15 @@ test("a_contact_that_shares_and_stops_over_and_over_fills_only_its_own_room", as
   assert.ok(!feed.list().some((i) => i.id === fourth.shareId), "an ended share frees nothing either");
   const before = (await w.clients[w.bea].vault.contacts_list()).find((c) => hex16.encode(c.account_id) === cid.id);
   assert.equal(before.floors, 3);
-  // Only the user's own removal of Cid frees Cid's room on this device.
+  // An ordinary removal (what the server can steer: "Remove on this device" after older keys) keeps Cid's floors.
+  const storedFloors = async () => JSON.parse(new TextDecoder().decode(await shared.record(await w.store.open(), w.scope)).slice(3)).floors;
   await removeContact(beaEnv, cid.id);
-  const stored = JSON.parse(new TextDecoder().decode(await shared.record(await w.store.open(), w.scope)).slice(3));
-  assert.deepEqual(Object.keys(stored.floors).filter((k) => k.startsWith(`${cid.id}.`)), [], "Cid's floors are gone");
-  assert.ok(Object.keys(stored.floors).some((k) => k.startsWith(`${w.ada}.`)), "Ada's stay");
+  assert.equal(Object.keys(await storedFloors()).filter((k) => k.startsWith(`${cid.id}.`)).length, 3, "an ordinary removal keeps the floors");
+  // Only the user's removal to make room frees Cid's room on this device.
+  await confirmContact(beaEnv, (await lookupContact(beaEnv, "cid@example.test")).pending);
+  await removeContact(beaEnv, cid.id, { freeRoom: true });
+  assert.deepEqual(Object.keys(await storedFloors()).filter((k) => k.startsWith(`${cid.id}.`)), [], "Cid's floors are gone");
+  assert.ok(Object.keys(await storedFloors()).some((k) => k.startsWith(`${w.ada}.`)), "Ada's stay");
   feed.stop();
 });
 

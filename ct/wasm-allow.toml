@@ -913,6 +913,12 @@ max = 1
 reason = "APPROVED: The export shim of contact_confirm: the indexed load is the descent of the BTreeMap of candidates, keyed by a handle that is a counter, when the confirmed candidate is taken out of it. Public keys and an e-mail address are moved, not used as an address. The count is exact, so one more hit fails the scan."
 
 [[allow]]
+function = "^vault_contact_remove multivalue shim$"
+instruction = "br_table"
+max = 1
+reason = "APPROVED: The export shim of contact_remove, which wasm-opt inlined more of once the free_room argument came: one jump table on a three-case enum discriminant (a niche-encoded i64 of the shim's state, matched after the removal), the structure of the call. Its operand is the shape of the vault's sharing state, never key material, and the free_room choice and the account id are public. The count is exact, so one more hit fails the scan."
+
+[[allow]]
 function = "^vault_contacts_commit multivalue shim$"
 instruction = "br_table"
 max = 1

@@ -290,17 +290,23 @@ export function createSharingSection(flow, texts, options = {}) {
       el("div", { class: "ff-sharing-actions" }, button)));
   }
 
-  /** "Remove" on a contact, asked first. @param {string} email @param {string} contactId @param {HTMLElement} button */
-  async function removeContact(email, contactId, button) {
+  /**
+   * "Remove" on a contact, asked first. An ordinary removal keeps this device's protection against older versions of the
+   * person's items; only the removal to make room (`freeRoom`) lets it go, and its question says so.
+   * @param {string} email @param {string} contactId @param {HTMLElement} button @param {boolean} [freeRoom]
+   */
+  async function removeContact(email, contactId, button, freeRoom = false) {
     if (actions === null) return;
     const yes = await askFirst({
       t, host, opener: button, fallback: pageTitle, title: t("sharing.contacts.remove_title", { email }),
-      body: [t("sharing.contacts.remove_body", { email }), t("sharing.contacts.remove_effects", { email }), t("sharing.contacts.remove_restored", { email })],
+      body: freeRoom
+        ? [t("sharing.contacts.remove_room_body", { email }), t("sharing.contacts.remove_effects", { email })]
+        : [t("sharing.contacts.remove_body", { email }), t("sharing.contacts.remove_effects", { email }), t("sharing.contacts.remove_restored", { email })],
       yes: t("sharing.contacts.remove_confirm"),
     });
     if (!yes || wiped) return;
     fail("");
-    const reply = await actions.removeContact(contactId);
+    const reply = await actions.removeContact(contactId, freeRoom);
     if (wiped) return;
     if (!reply.ok) {
       refused(reply.reason, t(errorKey(reply.reason), { email }));
@@ -433,7 +439,7 @@ export function createSharingSection(flow, texts, options = {}) {
     /** @param {{ contact_id: string, email: string }} c */
     const removeButton = (c) => {
       const button = el("button", { type: "button", class: "ff-button ff-small", "aria-label": t("sharing.contacts.remove_label", { email: c.email }), "data-role": "contact-remove", "data-contact": c.contact_id }, t("sharing.health.remove_named", { email: c.email }));
-      button.addEventListener("click", () => void removeContact(c.email, c.contact_id, button));
+      button.addEventListener("click", () => void removeContact(c.email, c.contact_id, button, true));
       return button;
     };
     const out = [];

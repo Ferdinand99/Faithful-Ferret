@@ -191,7 +191,7 @@ export function sharingData({ sync, engine, source = sharedSourceOf(sync) }) {
     },
     lookup: (email) => lookupContact(need(), email),
     confirm: (pending) => confirmContact(need(), pending),
-    remove: (accountId) => removeContact(need(), accountId),
+    remove: (accountId, options) => removeContact(need(), accountId, options),
     waiting: () => source.health()?.waiting ?? [],
     outgoing: () => outgoingShares(need()),
     outgoingNow: () => source.outgoing(),

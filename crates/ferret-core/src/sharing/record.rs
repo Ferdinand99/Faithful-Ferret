@@ -89,7 +89,7 @@ const FLOOR_ENTRY_LEN: usize = 48;
 /// No floor is ever let go on the server's word (an absence from the inbox
 /// is the server's to make): at the budget the contact's new items are
 /// refused ([`SharingRecord::has_room_for`]), and only the user's removal of
-/// the contact frees its room. Spec: Fase 1 § 8.9 ("The floor").
+/// the contact to make room frees it. Spec: Fase 1 § 8.9 ("The floor").
 pub const FLOORS_PER_CONTACT: usize = 300;
 
 const fn bad() -> Error {
@@ -310,12 +310,19 @@ impl SharingRecord {
     /// having confirmed them here go. Only then can a new comparison of all
     /// 30 digits take keys of a lower generation (an account that a
     /// legitimate restore took back). The floors this device kept for that
-    /// person's shares go with it (the room is the user's to free); every
-    /// other pin stays.
+    /// person's shares stay (a removal can be steered by the server: a book
+    /// without the contact, keys that make the user remove them), and so does
+    /// every other pin; only [`SharingRecord::free_contact_floors`] lets them go.
     pub fn forget_contact(&mut self, account: &AccountId) {
         self.contact_pins.retain(|p| p.keys.account_id != *account);
         self.confirmed_here.retain(|k| k.account_id != *account);
-        // The user's own act frees the room the contact used: its shares wait for a new comparison anyway.
+    }
+
+    /// Lets go of the floors this device keeps for a contact's shares: only
+    /// for the user's own removal of the contact to make room (the budget of
+    /// floors, a full record), whose words say that the protection against
+    /// older versions of the person's items starts again.
+    pub fn free_contact_floors(&mut self, account: &AccountId) {
         self.floors.retain(|f| f.sharer != *account);
     }
 
@@ -514,8 +521,8 @@ impl SharingRecord {
     /// sharer's budget (`budget` floors, [`FLOORS_PER_CONTACT`]): a floor the
     /// record holds already can always rise, and a new one fits under the
     /// budget. At the budget `false`: the sharer's new item is refused. No
-    /// floor is let go to make room: only the user's removal of the contact
-    /// ([`SharingRecord::forget_contact`]) frees it.
+    /// floor is let go to make room: only the user's removal of the contact to
+    /// make room ([`SharingRecord::free_contact_floors`]) frees it.
     pub fn has_room_for(&self, sharer: &AccountId, item_id: &ItemId, budget: usize) -> bool {
         self.floors
             .iter()

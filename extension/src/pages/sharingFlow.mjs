@@ -88,8 +88,8 @@ export function createSharingFlow(request) {
     compare: (senderRef) => ask("sharing_compare", { sender_ref: senderRef }),
     /** @param {string} candidateId @param {"match" | "no_match"} verdict */
     confirm: (candidateId, verdict) => ask("sharing_confirm", { candidate_id: candidateId, verdict }),
-    /** @param {string} contactId */
-    removeContact: (contactId) => ask("sharing_remove", { contact_id: contactId }),
+    /** @param {string} contactId @param {boolean} [freeRoom] the user's removal to make room */
+    removeContact: (contactId, freeRoom = false) => ask("sharing_remove", freeRoom ? { contact_id: contactId, free_room: true } : { contact_id: contactId }),
     /** @param {string} endedRef */
     dismiss: (endedRef) => ask("sharing_dismiss", { ended_ref: endedRef }),
     /** "Replace my sharing keys" (the page asks first). */

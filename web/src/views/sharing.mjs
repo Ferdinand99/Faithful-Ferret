@@ -37,7 +37,8 @@ import { compareStep, sharingCodeView } from "./sharingCode.mjs";
  * @property {() => Promise<import("../flows/contacts.mjs").Contact[]>} contacts the book (read from the server when it can be)
  * @property {(email: string) => Promise<any>} lookup `lookupContact`
  * @property {(pending: any) => Promise<unknown>} confirm `confirmContact`
- * @property {(accountId: string) => Promise<unknown>} remove `removeContact`
+ * @property {(accountId: string, options?: { freeRoom?: boolean }) => Promise<unknown>} remove `removeContact`; `freeRoom`: the
+ *   user's removal to make room, which also lets the floors of the person's shares go
  * @property {() => Array<{ shareId: string, sharerEmail: string, state: string, code: string | null, kept?: boolean }>} waiting the
  *   feed's waiting shares; `kept`: the last good copy of the share is still shown, marked
  * @property {() => Promise<import("../flows/share.mjs").OutgoingShare[]>} outgoing the user's shares
@@ -167,14 +168,14 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
       const most = contacts.filter((c) => (c.room ?? 0) > 0).sort((a, b) => (b.room ?? 0) - (a.room ?? 0)).slice(0, 3);
       out.push(el("div", { class: "notice notice-warning", role: "status", "data-role": "sharing-note", "data-note": "record_full" },
         el("p", null, t("sharing.health.record_full")),
-        ...(most.length > 0 ? [el("p", null, t("sharing.health.record_full_most")), el("div", { class: "actions" }, ...most.map((c) => removeButton(c, "sharing.health.remove_named")))] : [])));
+        ...(most.length > 0 ? [el("p", null, t("sharing.health.record_full_most")), el("div", { class: "actions" }, ...most.map((c) => removeButton(c, "sharing.health.remove_named", true)))] : [])));
     }
     // A contact whose room is spent on shares that are all still shared: their new shares wait. Named, with "Remove".
     for (const id of health.crowded ?? []) {
       const contact = contacts.find((c) => c.accountId === id);
       if (!contact) continue;
       out.push(el("div", { class: "notice notice-warning", role: "status", "data-role": "sharing-note", "data-note": "crowded" },
-        el("p", null, t("sharing.health.crowded", { email: contact.email })), el("div", { class: "actions" }, removeButton(contact, "sharing.health.remove_named"))));
+        el("p", null, t("sharing.health.crowded", { email: contact.email })), el("div", { class: "actions" }, removeButton(contact, "sharing.health.remove_named", true))));
     }
     if (health.refused > 0) note("info", t("sharing.health.refused"));
     if (health.offline) note("info", t("sharing.health.offline"));
@@ -283,7 +284,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     button.addEventListener("click", async () => {
       if (!touch()) return;
       const yes = await askConfirm({
-        t, host, title: "sharing.contacts.forget_here_title", body: "sharing.contacts.forget_here", confirm: "sharing.contacts.remove_confirm", cancel: "sharing.dialog.cancel", vars: { email },
+        t, host, title: "sharing.contacts.forget_here_title", body: "sharing.contacts.forget_here_body", confirm: "sharing.contacts.remove_confirm", cancel: "sharing.dialog.cancel", vars: { email },
       });
       if (!yes || gone) return;
       try {
@@ -300,23 +301,26 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
   }
 
   /**
-   * "Remove" on a contact (asked first): the contact goes from the book, with the room it used on this device; the
-   * person's shares wait for a new comparison.
+   * "Remove" on a contact (asked first): the contact goes from the book; the person's shares wait for a new comparison. An
+   * ordinary removal keeps this device's protection against older versions of the person's items; only the removal to
+   * make room (`freeRoom`, from the notes of a contact out of room and of a full record) lets it go, and says so.
    * @param {import("../flows/contacts.mjs").Contact} contact @param {string} label the text of the button
+   * @param {boolean} [freeRoom]
    */
-  function removeButton(contact, label) {
+  function removeButton(contact, label, freeRoom = false) {
     const remove = el("button", { type: "button", class: "btn btn-secondary btn-sm", "aria-label": t("sharing.contacts.remove_label", { email: contact.email }), "data-role": "contact-remove", "data-account": contact.accountId }, t(label, { email: contact.email }));
     remove.addEventListener("click", async () => {
       if (!touch()) return;
       const yes = await askConfirm({
-        t, host, title: "sharing.contacts.remove_title", body: "sharing.contacts.remove_body", confirm: "sharing.contacts.remove_confirm", cancel: "sharing.dialog.cancel", vars: { email: contact.email },
+        t, host, title: "sharing.contacts.remove_title", body: freeRoom ? "sharing.contacts.remove_room_body" : "sharing.contacts.remove_body",
+        confirm: "sharing.contacts.remove_confirm", cancel: "sharing.dialog.cancel", vars: { email: contact.email },
       });
       if (!yes) {
         /** @type {any} */ (remove).focus?.();
         return;
       }
       try {
-        await data.remove(contact.accountId);
+        await data.remove(contact.accountId, { freeRoom });
         say(t("sharing.contacts.removed", { email: contact.email }));
         // The shares of that person wait for a new comparison from now on.
         void data.refresh();

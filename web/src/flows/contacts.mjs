@@ -234,19 +234,22 @@ export async function confirmContact(env, pending) {
  * Removes a contact from the book (no share ends by it). On `409` the book is read again and the contact removed
  * from that one; a contact that is gone already is done. A contact that is no longer in the book but that this device
  * still holds a pin of (another device removed them, and this device carried its pin over a restore) is forgotten on this
- * device only: then the binding stages nothing, and the device's record is stored.
+ * device only: then the binding stages nothing, and the device's record is stored. The floors of the person's shares stay:
+ * only `freeRoom`, the user's own removal to make room (the contact's budget of floors, a full record), lets them go, with
+ * the user's own shares with the person.
  * @param {ContactsEnv} env
  * @param {string} accountId
+ * @param {{ freeRoom?: boolean }} [options]
  * @returns {Promise<Contact[]>}
  */
-export async function removeContact(env, accountId) {
+export async function removeContact(env, accountId, { freeRoom = false } = {}) {
   const { client } = env;
   for (let tries = 0; tries < 3; tries += 1) {
     const done = await bookTurn(env, async () => {
       /** @type {{ rev: number, blob: Uint8Array } | null} */
       let up;
       try {
-        up = await client.vault.contact_remove(hex16.decode(accountId));
+        up = await client.vault.contact_remove(hex16.decode(accountId), freeRoom === true);
       } catch (error) {
         if (/** @type {any} */ (error)?.code === "invalid_input" && tries > 0) return true; // gone already
         throw error;

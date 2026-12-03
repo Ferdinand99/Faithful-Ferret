@@ -319,8 +319,8 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
   };
   /** The removals the flow asked for (the shared flow uploads the book without the contact). @type {any[]} */
   const removed = [];
-  const removeContact = async (/** @type {any} */ given, /** @type {string} */ accountId) => {
-    removed.push({ env: given, accountId });
+  const removeContact = async (/** @type {any} */ given, /** @type {string} */ accountId, /** @type {any} */ options = {}) => {
+    removed.push({ env: given, accountId, freeRoom: options?.freeRoom === true });
     const next = server.fail.get("remove")?.shift();
     if (next) throw next[0] === "core" ? Object.assign(new Error(next[1]), { code: next[1] }) : new ApiError(next[0], next[1]);
     if (!core.book.has(accountId)) throw Object.assign(new Error("invalid_input"), { code: "invalid_input" });

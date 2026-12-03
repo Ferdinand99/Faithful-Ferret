@@ -1084,7 +1084,9 @@ export const UI_TYPES = defineTypes({
   // "Remove" on a contact: the book without the person, uploaded (no share ends by it; their shares wait for a new
   // comparison). After a removal, keys of the person older than the ones the book held are compared like any others.
   sharing_remove: {
-    request: object({ contact_id: sharingRef }),
+    // `free_room`: the user's removal to make room (the notes of a contact out of room and of a full record), which also lets
+    // the floors of the person's shares go; an ordinary removal keeps them.
+    request: object({ contact_id: sharingRef, free_room: boolean() }, { optional: ["free_room"] }),
     reply: okReply,
   },
   // "Dismiss" on the note of a share a re-key ended.

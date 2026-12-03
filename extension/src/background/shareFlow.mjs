@@ -686,7 +686,8 @@ export function createShareFlow({
     const contact = lookup(session, args?.contact_id, "contact");
     if (contact === null) return { ok: false, reason: "contact_gone" };
     return run("sharing_remove", { keys: false }, async (env) => {
-      await removeIt(env, contact.accountId);
+      // Only the user's removal to make room lets the floors of the person's shares go.
+      await removeIt(env, contact.accountId, { freeRoom: args?.free_room === true });
       endRefsOf("contact", contact.accountId);
       endRefsOf("candidate", contact.accountId);
       changed.delete(contact.accountId);

@@ -645,6 +645,13 @@ test("a_restore_the_sync_took_by_itself_is_offered_and_accepted_only_on_the_user
   assert.equal((await w.call("sharing_overview", {})).restore_offer, undefined);
 });
 
+test("only_a_removal_to_make_room_asks_to_let_the_floors_go", async () => {
+  const w = await shareWorld();
+  const someone = (await w.call("sharing_overview", {})).contacts[0];
+  assert.deepEqual(await w.call("sharing_remove", { contact_id: someone.contact_id, free_room: true }), { ok: true });
+  assert.equal(w.removed[0].freeRoom, true);
+});
+
 test("a_full_record_and_a_contact_out_of_room_are_named_with_a_reference_to_remove_them", async () => {
   const w = await shareWorld();
   const first = await w.call("sharing_overview", {});
@@ -714,6 +721,7 @@ test("removing_a_contact_lets_a_new_comparison_take_older_keys", async () => {
   assert.deepEqual(await w.call("sharing_remove", { contact_id: kari.contact_id }), { ok: true });
   assert.deepEqual(w.removed.map((/** @type {any} */ r) => r.accountId), [KARI]);
   assert.equal(w.removed[0].env.api, w.env.api, "the shared flow gets the sync's env");
+  assert.equal(w.removed[0].freeRoom, false, "an ordinary removal keeps the floors of her shares");
   assert.equal(w.core.book.has(KARI), false);
   assert.ok(w.state.refreshes > refreshes, "the feed reads again: her shares wait for a new comparison");
   assert.deepEqual(await w.call("sharing_confirm", { candidate_id: open.candidate_id, verdict: "match" }), { ok: false, reason: "candidate_gone" });

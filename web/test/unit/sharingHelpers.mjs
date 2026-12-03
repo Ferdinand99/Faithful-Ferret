@@ -478,21 +478,25 @@ export function fakeSharingClient({ accountId }) {
       candidates.delete(n);
       return stage(b, c.keys);
     },
-    contact_remove(/** @type {Uint8Array} */ account) {
+    contact_remove(/** @type {Uint8Array} */ account, /** @type {boolean | undefined} */ freeRoom) {
       const id = hex16.encode(account);
       if (!book?.contacts[id]) {
-        // Not in the book, but pinned here: forgotten on this device only.
+        // Not in the book, but pinned here: forgotten on this device only (its floors too, only to make room).
         if (!needRecord().contactPins[id]) fail("invalid_input");
         delete record.contactPins[id];
+        if (freeRoom === true) for (const key of Object.keys(record.floors ?? {})) if (key.startsWith(`${id}.`)) delete record.floors[key];
         return null;
       }
       const b = structuredClone({ contacts: book.contacts, floors: book.floors, floorsEpoch: book.floorsEpoch, shares: book.shares ?? {} });
       delete b.contacts[id];
-      // The person's floors and the user's own shares with the person go with them.
-      for (const key of Object.keys(b.floors)) if (key.startsWith(`${id}.`)) delete b.floors[key];
-      for (const [sid, e] of Object.entries(b.shares)) if (/** @type {any} */ (e).recipient === id) delete b.shares[sid];
+      // Only a removal to make room takes the person's floors and the user's own shares with the person.
+      if (freeRoom === true) {
+        for (const key of Object.keys(b.floors)) if (key.startsWith(`${id}.`)) delete b.floors[key];
+        for (const [sid, e] of Object.entries(b.shares)) if (/** @type {any} */ (e).recipient === id) delete b.shares[sid];
+      }
       const up = stage(b);
       /** @type {any} */ (pendingBook).removed = id;
+      /** @type {any} */ (pendingBook).freeRoom = freeRoom === true;
       return up;
     },
     contacts_floor(/** @type {number} */ share, /** @type {number} */ rev) {
@@ -534,9 +538,9 @@ export function fakeSharingClient({ accountId }) {
       }
       const removed = /** @type {any} */ (pendingBook).removed;
       if (typeof removed === "string") {
-        // The record forgets the person: the pin, and the floors it kept for the person's shares.
+        // The record forgets the person's pin; the floors of the person's shares go only for a removal to make room.
         delete record.contactPins[removed];
-        for (const key of Object.keys(record.floors ?? {})) if (key.startsWith(`${removed}.`)) delete record.floors[key];
+        if (/** @type {any} */ (pendingBook).freeRoom === true) for (const key of Object.keys(record.floors ?? {})) if (key.startsWith(`${removed}.`)) delete record.floors[key];
       }
       book = { rev, ...pendingBook.book };
       pendingBook = null;

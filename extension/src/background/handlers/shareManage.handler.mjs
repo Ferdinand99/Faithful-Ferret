@@ -35,7 +35,7 @@ const REQUEST_KEYS = Object.freeze({
   share_stop: Object.freeze(["stop_id"]),
   share_resume: Object.freeze(["share_ref"]),
   sharing_overview: Object.freeze([]),
-  sharing_remove: Object.freeze(["contact_id"]),
+  sharing_remove: Object.freeze(["contact_id", "free_room"]),
   sharing_dismiss: Object.freeze(["ended_ref"]),
   sharing_rotate: Object.freeze([]),
   sharing_accept_restore: Object.freeze(["epoch"]),
