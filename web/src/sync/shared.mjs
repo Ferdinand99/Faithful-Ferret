@@ -496,12 +496,11 @@ export function createSharedFeed({
       entry.rowCode = codeOf(error); // shared_rev_lower, shared_row_invalid, shared_row_unsigned, decrypt
       return;
     }
-    // The row raised the floor in the device's record. A row is shown and kept only once its floor is durable: the record
-    // is stored sealed first, whatever becomes of the write of the book, so a share that disappears and comes back, or a
-    // sign-out, never loses it (spec § 8.9). A record too full to seal (`record_full`) leaves the book: when it cannot take
-    // the floor either, the last copy that checked out stays, and health() says the record is full.
-    const sealed = await saveRecord();
-    if (!sealed && !(await raiseFloor(entry, row.rev))) {
+    // The row raised the floor in the device's record. A row is shown and kept only once its floor is durable in this
+    // device's sealed record, whatever becomes of the write of the book, so a share that disappears and comes back, or a
+    // sign-out, never loses it (spec § 8.9). The book is no proof (two devices of the user can seal two books of one
+    // revision): a record too full to seal (`record_full`) keeps the last copy that checked out, and health() says so.
+    if (!(await saveRecord())) {
       entry.rowCode = "record_full";
       return;
     }
@@ -510,7 +509,7 @@ export function createSharedFeed({
     entry.rowCode = null;
     dropKept(entry); // the new copy checked out: it replaces the kept one
     await shared.put(await store.open(), where, { shareId: entry.grant.share_id, grant: entry.grant, row });
-    if (sealed) await raiseFloor(entry, row.rev);
+    await raiseFloor(entry, row.rev);
   }
 
   /** Opens what the store holds, without the network: the book the device last had, then each kept share. @param {number} mine */
