@@ -231,7 +231,7 @@ test("removing_a_contact_asks_first_and_is_the_way_back_after_a_restore", async 
   assert.equal(dialog.getAttribute("aria-modal"), "true");
   assert.equal(u.doc.activeElement, p.el("dialog-title"), "the focus is on the question, not on a button");
   assert.deepEqual(p.all("confirm-body").map((n) => n.textContent), [
-    t("sharing.contacts.remove_body"), t("sharing.contacts.remove_effects", { email: "kari@example.test" }), t("sharing.contacts.remove_restored", { email: "kari@example.test" }),
+    t("sharing.contacts.remove_body", { email: "kari@example.test" }), t("sharing.contacts.remove_effects", { email: "kari@example.test" }), t("sharing.contacts.remove_restored", { email: "kari@example.test" }),
   ]);
   assert.ok(t("sharing.contacts.remove_effects", { email: "x" }).includes("Waiting for you"));
   assert.ok(inertBelow(p.body).includes(p.other), "the rest of the page is inert");
@@ -271,7 +271,7 @@ test("remove_on_this_device_is_offered_from_the_refusal_of_older_keys", async ()
   await click(p.el("contact-forget-here"));
   const dialog = p.el("confirm-dialog");
   assert.ok(dialog);
-  assert.deepEqual(p.all("confirm-body").map((n) => n.textContent), [t("sharing.contacts.forget_here", { email: "kari@example.test" }), t("sharing.contacts.remove_body")]);
+  assert.deepEqual(p.all("confirm-body").map((n) => n.textContent), [t("sharing.contacts.forget_here", { email: "kari@example.test" }), t("sharing.contacts.remove_body", { email: "kari@example.test" })]);
   press(dialog, "Escape");
   await settle();
   assert.deepEqual(u.w.removed, []);

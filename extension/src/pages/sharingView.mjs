@@ -270,7 +270,7 @@ export function createSharingSection(flow, texts, options = {}) {
       if (actions === null) return;
       const yes = await askFirst({
         t, host, opener: button, fallback: pageTitle, title: t("sharing.contacts.forget_here_title", { email }),
-        body: [t("sharing.contacts.forget_here", { email }), t("sharing.contacts.remove_body")], yes: t("sharing.contacts.remove_confirm"),
+        body: [t("sharing.contacts.forget_here", { email }), t("sharing.contacts.remove_body", { email })], yes: t("sharing.contacts.remove_confirm"),
       });
       if (!yes || wiped || actions === null) return;
       fail("");
@@ -295,7 +295,7 @@ export function createSharingSection(flow, texts, options = {}) {
     if (actions === null) return;
     const yes = await askFirst({
       t, host, opener: button, fallback: pageTitle, title: t("sharing.contacts.remove_title", { email }),
-      body: [t("sharing.contacts.remove_body"), t("sharing.contacts.remove_effects", { email }), t("sharing.contacts.remove_restored", { email })],
+      body: [t("sharing.contacts.remove_body", { email }), t("sharing.contacts.remove_effects", { email }), t("sharing.contacts.remove_restored", { email })],
       yes: t("sharing.contacts.remove_confirm"),
     });
     if (!yes || wiped) return;

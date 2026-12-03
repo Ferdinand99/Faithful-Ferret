@@ -290,8 +290,6 @@ export const BYTES_ARGS = {
   share_seal: [[2, false, false], [3, true, false]],
   row_sign: [[1, true, false]],
   rekey_item: [[3, true, false], [4, true, false]],
-  sharing_record_seal_floor: [[2, false, false]],
-  sharing_floor_commit: [[2, false, false]],
 };
 
 /** Arguments that are master or export password text: a string is encoded. */

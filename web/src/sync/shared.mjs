@@ -207,7 +207,7 @@ export function createSharedFeed({
    * @type {number | null}
    */
   let restoreOffer = null;
-  /** The contacts (sharer ids) whose budget of floors is spent on shares that are all active: their new shares are refused. */
+  /** The contacts (sharer ids) whose budget of floors is spent: their new shares are refused until the user removes them. */
   const crowded = new Set();
   /** The book could not be taken (`contacts_older`): an attack warning. @type {string | null} */
   let bookCode = null;
@@ -274,15 +274,13 @@ export function createSharedFeed({
   }
   /** `storeFloor` in the record's turn. @param {Entry} entry @param {number} rev @returns {Promise<boolean>} */
   async function storeFloorNow(entry, rev) {
-    // The shares the inbox lists now: at a contact's budget of floors, only the floor of an ended share makes room.
-    const active = listedPairs();
     let sealed;
     try {
-      sealed = await client.vault.sharing_record_seal_floor(entry.share, rev, active);
+      sealed = await client.vault.sharing_record_seal_floor(entry.share, rev);
     } catch (error) {
       const code = codeOf(error);
       if (code === "contacts_full") {
-        crowded.add(entry.grant.sharer_id); // the contact's budget is spent on shares that are all active: said, by name
+        crowded.add(entry.grant.sharer_id); // the contact's budget of floors is spent: said, by name; only a removal frees it
         return false;
       }
       if (code !== "too_large") throw error;
@@ -290,7 +288,7 @@ export function createSharedFeed({
       return false;
     }
     await shared.setRecord(await store.open(), where, sealed);
-    await client.vault.sharing_floor_commit(entry.share, rev, active);
+    await client.vault.sharing_floor_commit(entry.share, rev);
     recordFull = false;
     return true;
   }

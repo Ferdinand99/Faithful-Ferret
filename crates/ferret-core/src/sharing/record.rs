@@ -85,10 +85,11 @@ const FLOOR_ENTRY_LEN: usize = 48;
 /// quarter of the record's padded body (61 440 bytes): one contact can
 /// never fill the record by itself, whatever it shares. The server lets one
 /// account share at most 200 items with another at a time (the pair quota),
-/// so a contact at this budget has at least 100 ended shares whose floors
-/// can make room ([`SharingRecord::make_room_for`]): an honest sharer never
-/// meets the refusal, only a server that lists more active shares than the
-/// quota allows. Spec: Fase 1 § 8.9 ("The floor").
+/// so an honest sharer reaches the budget only after many items over time.
+/// No floor is ever let go on the server's word (an absence from the inbox
+/// is the server's to make): at the budget the contact's new items are
+/// refused ([`SharingRecord::has_room_for`]), and only the user's removal of
+/// the contact frees its room. Spec: Fase 1 § 8.9 ("The floor").
 pub const FLOORS_PER_CONTACT: usize = 300;
 
 const fn bad() -> Error {
@@ -510,40 +511,16 @@ impl SharingRecord {
     }
 
     /// Whether the record can keep a floor of `sharer`'s `item_id` within the
-    /// sharer's budget (`budget` floors, [`FLOORS_PER_CONTACT`]). A floor the
-    /// record holds already can always rise. A new one fits under the budget;
-    /// at the budget, the oldest floor of the sharer whose share is not in
-    /// `active` (the shares the inbox lists now, as sharer and item) goes to
-    /// make room, and only the floor of an ended share ever does. With none
-    /// ended, `false`: the sharer's new share is refused, and nothing changes.
-    pub fn make_room_for(
-        &mut self,
-        sharer: &AccountId,
-        item_id: &ItemId,
-        budget: usize,
-        active: &[(AccountId, ItemId)],
-    ) -> bool {
-        if self
-            .floors
+    /// sharer's budget (`budget` floors, [`FLOORS_PER_CONTACT`]): a floor the
+    /// record holds already can always rise, and a new one fits under the
+    /// budget. At the budget `false`: the sharer's new item is refused. No
+    /// floor is let go to make room: only the user's removal of the contact
+    /// ([`SharingRecord::forget_contact`]) frees it.
+    pub fn has_room_for(&self, sharer: &AccountId, item_id: &ItemId, budget: usize) -> bool {
+        self.floors
             .iter()
             .any(|f| f.sharer == *sharer && f.item_id == *item_id)
-        {
-            return true;
-        }
-        let held = self.floors.iter().filter(|f| f.sharer == *sharer).count();
-        if held < budget {
-            return true;
-        }
-        let ended = self.floors.iter().position(|f| {
-            f.sharer == *sharer && !active.iter().any(|(s, i)| s == sharer && *i == f.item_id)
-        });
-        match ended {
-            Some(at) => {
-                self.floors.remove(at);
-                true
-            }
-            None => false,
-        }
+            || self.recipient_floor_count(sharer) < budget
     }
 
     /// How many recipient's floors the record keeps for a contact.

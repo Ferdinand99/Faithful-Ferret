@@ -541,14 +541,20 @@ test("a_contact_that_shares_and_stops_over_and_over_fills_only_its_own_room", as
   const adaShare = await w.share(ada);
   await feed.refresh();
   assert.ok(feed.list().some((i) => i.id === adaShare), "Ada's share opens");
-  // Cid stops a share: its floor is the one that makes room, and the fourth share opens.
+  // The server hides one of Cid's active shares from the inbox: its absence is the server's word, and frees nothing.
+  const hidden = serveShare(w, first[0].shareId);
+  hidden.set({ listed: false });
+  await feed.refresh();
+  assert.ok(!feed.list().some((i) => i.id === fourth.shareId), "a withheld share's floor is never evicted");
+  assert.deepEqual(feed.health().crowded, [cid.id]);
+  // Nor does a stop: no server data ever lowers a floor.
+  hidden.set(null);
   await stopSharing({ ...cid.env, guard: cid.guard }, first[0].item, [first[0].shareId]);
   await feed.refresh();
-  assert.ok(feed.list().some((i) => i.id === fourth.shareId), "an ended share's floor made room");
-  assert.deepEqual(feed.health().crowded, []);
-  // Removing Cid frees all of Cid's room on this device.
+  assert.ok(!feed.list().some((i) => i.id === fourth.shareId), "an ended share frees nothing either");
   const before = (await w.clients[w.bea].vault.contacts_list()).find((c) => hex16.encode(c.account_id) === cid.id);
   assert.equal(before.floors, 3);
+  // Only the user's own removal of Cid frees Cid's room on this device.
   await removeContact(beaEnv, cid.id);
   const stored = JSON.parse(new TextDecoder().decode(await shared.record(await w.store.open(), w.scope)).slice(3));
   assert.deepEqual(Object.keys(stored.floors).filter((k) => k.startsWith(`${cid.id}.`)), [], "Cid's floors are gone");

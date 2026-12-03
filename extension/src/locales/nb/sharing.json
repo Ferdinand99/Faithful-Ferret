@@ -1,7 +1,7 @@
 {
-  "sharing.health.record_full_most": "Disse personene bruker mest plass på denne enheten. Fjerner du en av dem, frigjøres plassen vedkommende bruker; delingene deres venter da til dere sammenligner kodene igjen.",
+  "sharing.health.record_full_most": "Disse personene bruker mest plass på denne enheten. Fjerner du en av dem, frigjøres plassen vedkommende bruker, og elementene deres forsvinner til dere sammenligner kodene igjen.",
   "sharing.health.remove_named": "Fjern {email}",
-  "sharing.health.crowded": "{email} deler flere elementer med deg enn denne enheten kan holde oversikt over for én person, og alle er fortsatt delt. Nye delinger fra {email} venter til en av dem avsluttes. Fjerner du {email}, frigjøres plassen.",
+  "sharing.health.crowded": "{email} deler flere elementer med deg enn denne enheten holder oversikt over for én person (300). Nye elementer fra {email} venter. Bare det å fjerne {email} frigjør plassen, og det tilbakestiller også beskyttelsen mot eldre versjoner av elementene {email} deler med deg.",
   "sharing.health.record_full": "Denne enhetens oversikt over deling er full. Nye versjoner av elementer som er delt med deg, og nye delinger, venter til det er plass igjen.",
   "sharing.add.email": "E-postadresse",
   "sharing.add.heading": "Legg til kontakt",
@@ -29,7 +29,7 @@
   "sharing.contacts.compare_label": "Sammenlign kodene med {email} igjen",
   "sharing.contacts.refused": "Serveren viser eldre eller andre nøkler for {email} enn denne enheten har bekreftet. Ingenting deles med eller fra dem før du har sammenlignet alle 30 sifrene på nytt.",
   "sharing.contacts.remove_action": "Fjern",
-  "sharing.contacts.remove_body": "Ingen deling slutter av dette. For å avslutte en deling, bruk Slutt å dele.",
+  "sharing.contacts.remove_body": "Elementer {email} deler med deg forsvinner fra denne enheten til dere sammenligner kodene igjen, og enheten glemmer hvor langt den har sett dem: beskyttelsen mot eldre versjoner av disse elementene starter på nytt. Gjør dette bare for en person du ikke lenger deler med, eller for å få plass.",
   "sharing.contacts.remove_confirm": "Fjern",
   "sharing.contacts.remove_effects": "Elementer {email} deler med deg, venter under Venter på deg til du sammenligner kodene på nytt, og en deling fra deg til dem slutter ved neste stopp eller nye deling av det elementet.",
   "sharing.contacts.remove_label": "Fjern {email} fra kontaktene",

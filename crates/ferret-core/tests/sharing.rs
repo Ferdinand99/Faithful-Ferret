@@ -1687,27 +1687,22 @@ fn the_record_keeps_a_recipients_floor_per_restore_epoch() {
 }
 
 #[test]
-fn a_contact_keeps_at_most_its_budget_of_floors_and_only_ended_shares_make_room() {
+fn a_contact_keeps_at_most_its_budget_of_floors_and_none_is_let_go_for_room() {
     let mut r = SharingRecord::empty();
-    let active: Vec<(AccountId, ItemId)> = (0..3).map(|n| (sharer(1), item(n))).collect();
     for n in 0..3 {
-        assert!(r.make_room_for(&sharer(1), &item(n), 3, &active));
+        assert!(r.has_room_for(&sharer(1), &item(n), 3));
         r.note_recipient_floor(sharer(1), item(n), 1, 0);
     }
     assert_eq!(r.recipient_floor_count(&sharer(1)), 3);
-    // At the budget, with every share active: no room, and nothing changes.
-    let before = r.clone();
-    assert!(!r.make_room_for(&sharer(1), &item(9), 3, &active));
-    assert_eq!(r, before);
+    // At the budget a new item has no room, and nothing goes to make some.
+    assert!(!r.has_room_for(&sharer(1), &item(9), 3));
+    assert_eq!(r.recipient_floor_count(&sharer(1)), 3);
     // A floor the record holds can always rise, and another contact is not touched.
-    assert!(r.make_room_for(&sharer(1), &item(1), 3, &active));
-    assert!(r.make_room_for(&sharer(2), &item(9), 3, &active));
-    // Once a share ended, its floor (the oldest ended one) makes room.
-    let now: Vec<(AccountId, ItemId)> = vec![(sharer(1), item(0)), (sharer(1), item(2))];
-    assert!(r.make_room_for(&sharer(1), &item(9), 3, &now));
-    assert_eq!(r.recipient_floor(&sharer(1), &item(1), 0), None);
-    assert_eq!(r.recipient_floor(&sharer(1), &item(0), 0), Some(1));
-    assert_eq!(r.recipient_floor_count(&sharer(1)), 2);
+    assert!(r.has_room_for(&sharer(1), &item(1), 3));
+    assert!(r.has_room_for(&sharer(2), &item(9), 3));
+    // Only a removal of the contact frees the room.
+    r.forget_contact(&sharer(1));
+    assert!(r.has_room_for(&sharer(1), &item(9), 3));
     assert_eq!(FLOORS_PER_CONTACT, 300);
 }
 

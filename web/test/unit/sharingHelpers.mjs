@@ -315,21 +315,14 @@ export function fakeSharingClient({ accountId }) {
   };
   const needRecord = () => record ?? fail("invalid_state");
   /**
-   * The record's floor of an opened share's item rises, within the sharer's budget (`state.floorBudget`): at the budget the
-   * oldest floor of the sharer's ended shares (not in `active`, sharer ‖ item, 32 bytes each) makes room; with none,
-   * `contacts_full`.
+   * The record's floor of an opened share's item rises, within the sharer's budget (`state.floorBudget`): at the budget a new
+   * item of the sharer is `contacts_full` (no floor ever goes to make room).
    */
-  const raiseFloor = (/** @type {any} */ s, /** @type {number} */ rev, /** @type {Uint8Array} */ active) => {
-    if (!(active instanceof Uint8Array) || active.length % 32 !== 0) fail("invalid_input");
+  const raiseFloor = (/** @type {any} */ s, /** @type {number} */ rev) => {
     const r = needRecord();
     const key = `${s.sharer}.${s.item}`;
-    const listed = new Set(Array.from({ length: active.length / 32 }, (_, n) => `${hex16.encode(active.subarray(32 * n, 32 * n + 16))}.${hex16.encode(active.subarray(32 * n + 16, 32 * n + 32))}`));
     const mine = Object.keys(r.floors).filter((k) => k.startsWith(`${s.sharer}.`));
-    if (!(key in r.floors) && mine.length >= state.floorBudget) {
-      const ended = mine.find((k) => !listed.has(k));
-      if (ended === undefined) fail("contacts_full");
-      delete r.floors[/** @type {string} */ (ended)];
-    }
+    if (!(key in r.floors) && mine.length >= state.floorBudget) fail("contacts_full");
     noteFloor(key, rev);
   };
   /** The record's floor of a sharer's item rises, for good (a floor of an older epoch is replaced, and older ones go). */
@@ -719,26 +712,26 @@ export function fakeSharingClient({ accountId }) {
     close_item(/** @type {number} */ h) {
       handles.delete(h);
     },
-    sharing_record_seal_floor(/** @type {number} */ share, /** @type {number} */ rev, /** @type {Uint8Array} */ active) {
+    sharing_record_seal_floor(/** @type {number} */ share, /** @type {number} */ rev) {
       const s = opened.get(share);
       if (!s) fail("invalid_handle");
       const saved = record;
       record = structuredClone(record);
       try {
-        raiseFloor(s, rev, active);
+        raiseFloor(s, rev);
         return vault.sharing_record_seal();
       } finally {
         record = saved; // the record itself is not changed
       }
     },
-    sharing_floor_commit(/** @type {number} */ share, /** @type {number} */ rev, /** @type {Uint8Array} */ active) {
+    sharing_floor_commit(/** @type {number} */ share, /** @type {number} */ rev) {
       const s = opened.get(share);
       if (!s) fail("invalid_handle");
       const next = structuredClone(record);
       const saved = record;
       record = next;
       try {
-        raiseFloor(s, rev, active);
+        raiseFloor(s, rev);
       } catch (error) {
         record = saved;
         throw error;

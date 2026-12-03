@@ -1,7 +1,7 @@
 {
-  "sharing.health.record_full_most": "These people use the most room on this device. Removing one of them frees the room they use; their shares then wait until you compare codes again.",
+  "sharing.health.record_full_most": "These people use the most room on this device. Removing one of them frees the room they use, and their items disappear until you compare the codes again.",
   "sharing.health.remove_named": "Remove {email}",
-  "sharing.health.crowded": "{email} shares more items with you than this device can keep track of for one person, and all of them are still shared. New shares from {email} wait until one of them ends. Removing {email} frees the room.",
+  "sharing.health.crowded": "{email} shares more items with you than this device keeps track of for one person (300). New items from {email} wait. Only removing {email} frees that room, and it also resets the protection against older versions of the items {email} shares with you.",
   "sharing.health.record_full": "This device's record of sharing is full. New versions of items shared with you, and new shares, wait until there is room again.",
   "sharing.add.email": "E-mail address",
   "sharing.add.heading": "Add contact",
@@ -29,7 +29,7 @@
   "sharing.contacts.compare_label": "Compare the codes with {email} again",
   "sharing.contacts.refused": "The server shows older or other keys for {email} than this device confirmed. Nothing is shared with them, or from them, until you have compared all 30 digits again.",
   "sharing.contacts.remove_action": "Remove",
-  "sharing.contacts.remove_body": "No share ends by this. To end a share, use Stop sharing.",
+  "sharing.contacts.remove_body": "Items {email} shares with you disappear from this device until you compare the codes again, and this device forgets how far it has seen them: the protection against older versions of those items starts again. Do this only for a person you no longer share with, or to make room.",
   "sharing.contacts.remove_confirm": "Remove",
   "sharing.contacts.remove_effects": "Items {email} shares with you wait under Waiting for you until you compare the codes again, and a share of yours with them ends at the next stop or new share of that item.",
   "sharing.contacts.remove_label": "Remove {email} from the contacts",
