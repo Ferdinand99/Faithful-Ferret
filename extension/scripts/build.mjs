@@ -252,14 +252,14 @@ export const PASSKEY_WASM_EXPORTS = Object.freeze({
  * Sharing page and the feed of shared items, so a release is built only from a package that has all of it (a package from
  * before sharing has none of it, and every sharing call in a build made with it would fail at run time). The names are
  * every `client.vault.*` sharing call of the shared modules and the background; the worker protocol of `js/protocol.mjs`
- * names `sharing_record_open` and `contacts_floor` as methods it lets through (as keys of its tables).
+ * names `sharing_record_open`, `contacts_floor` and the two floor calls as methods it lets through (as keys of its tables).
  */
 export const SHARING_WASM_EXPORTS = Object.freeze({
   "pkg-web/ferret_core_wasm.js": Object.freeze(["contact_candidate", "contact_confirm", "contact_remove", "contacts_commit",
     "contacts_floor", "contacts_list", "contacts_open", "contacts_rebase", "contacts_rollback", "contacts_seal", "open_shared_item",
     "rekey_item", "row_sign", "share_close", "share_open", "share_seal", "sharing_floor_commit", "sharing_record_open", "sharing_record_seal_floor",
     "sharing_record_seal", "user_keys_action", "user_keys_commit", "user_keys_new", "user_keys_open", "user_keys_rotate"]),
-  "js/protocol.mjs": Object.freeze(["sharing_record_open", "contacts_floor"]),
+  "js/protocol.mjs": Object.freeze(["sharing_record_open", "contacts_floor", "sharing_record_seal_floor", "sharing_floor_commit"]),
 });
 
 /** The build refused the WASM package: it lacks what the feature needs. Exit status 3, so that a caller can tell it from any other failure. */

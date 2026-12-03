@@ -1126,8 +1126,8 @@ test("a_release_is_not_built_against_a_package_that_lacks_what_sharing_calls", a
     assert.ok(releaseProblems(files, hosts).some((p) => p === "wasm package: the package lacks what sharing calls (pkg-web/ferret_core_wasm.js: share_open)"));
     // The protocol names a method as a key of its tables, which counts.
     const keyed = tarOf(wasmFiles());
-    keyed.set("js/protocol.mjs", Buffer.from("// sharing_record_open and contacts_floor are said in a comment only\n"));
-    assert.equal(wasmSharingProblems(keyed).filter((m) => m.startsWith("js/protocol.mjs")).length, 2);
+    keyed.set("js/protocol.mjs", Buffer.from("// sharing_record_open, contacts_floor, sharing_record_seal_floor and sharing_floor_commit are said in a comment only\n"));
+    assert.equal(wasmSharingProblems(keyed).filter((m) => m.startsWith("js/protocol.mjs")).length, 4);
   } finally {
     env.cleanup();
   }
