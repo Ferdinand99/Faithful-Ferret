@@ -218,11 +218,29 @@ export function createSharedFeed({
   }
 
   /**
+   * The writes of the device's sharing record, one after the other, each from its seal to its write in the store (and, for
+   * a floor, to its commit): a seal made before another write and stored after it would undo that write. Every flow stores
+   * the record through this feed (`record.save`), so this is the one queue.
+   */
+  /** @type {Promise<unknown>} */
+  let recordTail = Promise.resolve();
+  /** @template T @param {() => Promise<T>} fn @returns {Promise<T>} */
+  function recordTurn(fn) {
+    const run = recordTail.then(fn, fn);
+    recordTail = run.catch(() => {});
+    return run;
+  }
+
+  /**
    * Stores the device's sharing record sealed. A record too large to seal stays as it was stored last (`record_full`, said
    * in `health().recordFull`). Answers whether it was stored.
    * @returns {Promise<boolean>}
    */
-  async function saveRecord() {
+  function saveRecord() {
+    return recordTurn(saveRecordNow);
+  }
+  /** `saveRecord` in the record's turn. @returns {Promise<boolean>} */
+  async function saveRecordNow() {
     try {
       const sealed = await client.vault.sharing_record_seal();
       await shared.setRecord(await store.open(), where, sealed);
@@ -240,7 +258,11 @@ export function createSharedFeed({
    * whether the floor is stored.
    * @param {Entry} entry @param {number} rev @returns {Promise<boolean>}
    */
-  async function storeFloor(entry, rev) {
+  function storeFloor(entry, rev) {
+    return recordTurn(() => storeFloorNow(entry, rev));
+  }
+  /** `storeFloor` in the record's turn. @param {Entry} entry @param {number} rev @returns {Promise<boolean>} */
+  async function storeFloorNow(entry, rev) {
     let sealed;
     try {
       sealed = await client.vault.sharing_record_seal_floor(entry.share, rev);
@@ -255,14 +277,20 @@ export function createSharedFeed({
     return true;
   }
   /** Opens the device's record again from what is stored (a change that could not be kept is undone). */
-  async function reloadRecord() {
-    recordItems = (await client.vault.sharing_record_open(await shared.record(await store.open(), where), epoch)).items;
+  function reloadRecord() {
+    return recordTurn(async () => {
+      recordItems = (await client.vault.sharing_record_open(await shared.record(await store.open(), where), epoch)).items;
+    });
   }
   const record = { save: saveRecord, reload: reloadRecord };
   const env = { api, client, store, scope: where, record, now };
 
   /** Opens the record for the restore epoch the device has accepted. */
-  async function openRecord() {
+  function openRecord() {
+    return recordTurn(openRecordNow);
+  }
+  /** `openRecord` in the record's turn (no write of the record lands between its read and the open). */
+  async function openRecordNow() {
     const db = await store.open();
     const stored = await shared.record(db, where);
     epoch = await epochOf();

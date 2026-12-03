@@ -441,6 +441,50 @@ test("a_row_whose_floor_cannot_be_kept_is_not_shown_and_the_last_good_copy_stays
   feed.stop();
 });
 
+test("a_record_write_of_another_flow_and_the_floor_of_a_shown_row_both_survive", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  await w.share(item);
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  w.write(item, { ...LOGIN, name: "Netflix 2" });
+  await w.sign(item);
+  // While the feed stores the floor of revision 2, another flow changes the record (a contact) and stores it as well.
+  const client = w.clients[w.bea];
+  const MARK = "c".repeat(32);
+  const seal = client.vault.sharing_record_seal_floor;
+  /** @type {Promise<unknown> | null} */
+  let other = null;
+  // That flow is slow to reach the store (its write lands a little later).
+  const open = w.store.open;
+  let slow = false;
+  w.store.open = async () => {
+    if (slow) {
+      slow = false;
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    return open();
+  };
+  client.vault.sharing_record_seal_floor = (/** @type {any[]} */ ...args) => {
+    const sealed = seal(...args);
+    other ??= (async () => {
+      client.record().contactPins[MARK] = { key_generation: 1 };
+      slow = true;
+      await feed.saveRecord();
+    })();
+    return sealed;
+  };
+  await feed.refresh();
+  await other;
+  assert.equal(feed.list()[0].rev, 2);
+  const stored = JSON.parse(new TextDecoder().decode(await shared.record(await w.store.open(), w.scope)).slice(3));
+  assert.deepEqual(stored.floors[`${w.ada}.${item}`], { rev: 2, epoch: 0 }, "the floor of the shown row is stored");
+  assert.ok(stored.contactPins[MARK], "and so is the other flow's change");
+  feed.stop();
+});
+
 test("a_sign_out_keeps_the_floors_the_book_does_not_hold", async () => {
   const w = await world();
   // The book takes no floor (contacts_full): only the device holds them.
