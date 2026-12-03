@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.15.0](https://github.com/Ferdinand99/Faithful-Ferret/compare/v0.14.0...v0.15.0) (2026-12-03)
+
+
+### Features
+
+* share single items between accounts ([#354](https://github.com/Ferdinand99/Faithful-Ferret/issues/354)) ([d866aef](https://github.com/Ferdinand99/Faithful-Ferret/commit/d866aef9f4859cabd84c95a5478471980e116493))
+
+
+### Bug Fixes
+
+* **core:** hold page addresses to 8 KiB as written, so every origin reads again ([#353](https://github.com/Ferdinand99/Faithful-Ferret/issues/353)) ([47c3aef](https://github.com/Ferdinand99/Faithful-Ferret/commit/47c3aef858a9a15e9dae9219e90b1f5106725109))
+* **deps:** move pin-project-lite off the yanked 0.2.17 ([#351](https://github.com/Ferdinand99/Faithful-Ferret/issues/351)) ([565b54f](https://github.com/Ferdinand99/Faithful-Ferret/commit/565b54f104fe07705832e5895e3939bc31b1cec9))
+
 ## [0.14.0](https://github.com/Ferdinand99/Faithful-Ferret/compare/v0.13.0...v0.14.0) (2026-11-29)
 
 
