@@ -127,7 +127,7 @@ const sameGrant = (a, b) =>
  * state's epoch by itself whenever the server raises its own and the device's checkpoint verifies, without asking the user,
  * so that epoch never moves the floors: a server cannot make an older genuine row open again by raising a number.
  * @param {{ store: { open(): Promise<any>, loadSyncState?: (db: any, serverUrl: string, accountId: string) => Promise<any> }, scope: { serverUrl: string, accountId: string } }} env
- * @returns {Promise<number>}
+ * @returns {Promise<number | null>} null on a first contact before the sync has stored an epoch: the feed waits for it
  */
 export async function acceptedRestoreEpoch({ store, scope }) {
   const db = await store.open();
@@ -135,7 +135,8 @@ export async function acceptedRestoreEpoch({ store, scope }) {
   const held = Math.max(meta.restoreEpoch, meta.acceptedEpoch ?? 0);
   if (held > 0 || meta.book !== null || (await shared.record(db, scope)) !== null) return held;
   const state = typeof store.loadSyncState === "function" ? await store.loadSyncState(db, scope.serverUrl, scope.accountId) : null;
-  return Number.isSafeInteger(state?.restoreEpoch) ? state.restoreEpoch : 0;
+  // Not before the engine's first pass has stored the epoch: a device that started at 0 would keep 0 for good.
+  return Number.isSafeInteger(state?.restoreEpoch) ? state.restoreEpoch : null;
 }
 
 /**
@@ -158,7 +159,7 @@ export async function noteAcceptedRestore({ store, scope }, epoch) {
  *   now?: () => number,
  *   timers?: Timers,
  *   win?: any,
- *   restoreEpoch?: () => Promise<number>,
+ *   restoreEpoch?: () => Promise<number | null>,
  *   pollMs?: number,
  *   ownGeneration?: () => number | null,
  *   onNewerKeys?: (generation: number) => void,
@@ -191,6 +192,8 @@ export function createSharedFeed({
   let bookRev = -1;
   /** The restore epoch the record was opened with. */
   let epoch = 0;
+  /** A first contact whose epoch the sync has not stored yet: the record is not opened, and the rounds wait. */
+  let waitingEpoch = false;
   /** The device's record could not be opened: it works as a device with no record (said, never silent). */
   let recordUnreadable = false;
   /** The record no longer fits its sealed form: it is kept as last stored. */
@@ -293,7 +296,11 @@ export function createSharedFeed({
   async function openRecordNow() {
     const db = await store.open();
     const stored = await shared.record(db, where);
-    epoch = await epochOf();
+    const known = await epochOf();
+    // A first contact waits for the epoch of the engine's first pass: nothing of sharing is opened or stored before it.
+    waitingEpoch = known === null;
+    if (known === null) return;
+    epoch = known;
     try {
       recordItems = (await client.vault.sharing_record_open(stored, epoch)).items;
       recordUnreadable = false;
@@ -597,8 +604,13 @@ export function createSharedFeed({
 
   /** One round with the server. @param {number} mine */
   async function round(mine) {
+    if (waitingEpoch) {
+      await openRecord();
+      if (waitingEpoch || stale(mine)) return;
+    }
     // A restore accepted meanwhile (the engine's "Accept older state"): the record takes the newer epoch.
-    if ((await epochOf()) !== epoch) {
+    const known = await epochOf();
+    if (known !== null && known !== epoch) {
       await saveRecord();
       await openRecord();
       for (const entry of entries.values()) closeEntry(entry);
@@ -726,7 +738,7 @@ export function createSharedFeed({
       try {
         await openRecord();
         if (stale(mine)) return;
-        await openCached(mine);
+        if (!waitingEpoch) await openCached(mine);
       } catch (error) {
         if (mine === generation) feed.stop();
         throw error;

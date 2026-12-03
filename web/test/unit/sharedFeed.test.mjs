@@ -271,6 +271,26 @@ test("a_device_floor_of_an_older_restore_epoch_does_not_hold_back_the_restored_i
   feed.stop();
 });
 
+test("a_fresh_device_takes_its_first_epoch_from_the_first_sync_pass_never_0_before_it", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  await w.share(item);
+  // The server was restored before this device ever saw it (epoch 3), and the engine's first pass has not stored that yet.
+  w.store.restoreEpoch = null;
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  assert.deepEqual(feed.list(), [], "nothing is opened before the device knows its epoch");
+  assert.equal(await shared.record(await w.store.open(), w.scope), null, "and no record is stored at a guessed epoch");
+  // The first pass stores epoch 3: the feed starts at it.
+  w.store.restoreEpoch = 3;
+  await feed.refresh();
+  assert.equal(feed.list().length, 1);
+  assert.equal((await shared.meta(await w.store.open(), w.scope)).restoreEpoch, 3);
+  feed.stop();
+});
+
 test("a_restore_epoch_the_server_raised_by_itself_keeps_the_floors_until_the_user_accepts_a_restore", async () => {
   const w = await world();
   const { shareId, row2 } = await threeRevisions(w);
