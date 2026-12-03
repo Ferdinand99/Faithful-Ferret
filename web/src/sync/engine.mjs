@@ -217,7 +217,7 @@ const realTimers = /** @type {Timers} */ ({
  *   `freshKey` is the seam to sharing (see {@link FreshKey}): without it every
  *   version is written again under the item key it had. `onRestoreAccepted` is told the restore epoch of an older
  *   state the user accepted ("Accept older state", also when an accept that was cut off is finished at the next start),
- *   once the epoch is stored, and only then: the floors of shared items move with it (`sync/shared.mjs`), never with an
+ *   before the restore's note is removed (an error keeps the note, and the next start tells it again), and only then: the floors of shared items move with it (`sync/shared.mjs`), never with an
  *   epoch the engine stores by itself when the server raises its own and the checkpoint verifies.
  */
 export function createSyncEngine({
@@ -3026,12 +3026,10 @@ export function createSyncEngine({
     await saveFlags(db);
     cursor = inputs.asOf;
     relistFirst = false; // this listing is the one that was owed
+    // The sharing side takes the accepted epoch before the restore's note goes: a crash or an error here leaves the note,
+    // and the next start finishes the restore and tells it again (the call only ever raises the epoch it keeps).
+    await onRestoreAccepted?.(inputs.epoch);
     await memory.withLock(async (state) => ({ ...state, restoreEpoch: Math.max(state.restoreEpoch ?? 0, inputs.epoch), restore: null }));
-    try {
-      await onRestoreAccepted?.(inputs.epoch);
-    } catch {
-      // The floors of shared items stay at the epoch before: the side that refuses, never the side that lowers.
-    }
     alive();
     changed(new Set([...before, ...index.keys()]));
   }

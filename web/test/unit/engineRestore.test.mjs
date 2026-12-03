@@ -351,6 +351,31 @@ test("only_an_older_state_the_user_accepts_is_told_to_the_sharing_side_never_an_
   r.engine.stop();
 });
 
+test("the_restore_note_stays_until_the_sharing_side_has_the_accepted_epoch", async () => {
+  /** @type {number[]} */
+  const told = [];
+  let broken = true;
+  const onRestoreAccepted = (/** @type {number} */ epoch) => {
+    if (broken) throw new Error("the sharing side could not store it");
+    told.push(epoch);
+  };
+  const d = await restoredWorld({ onRestoreAccepted });
+  await assert.rejects(() => d.engine.acceptOlderState());
+  const state = await stateOf(d);
+  assert.equal(state.restore?.phase, "queued", "the note of the restore stays");
+  assert.equal(state.restoreEpoch, 0, "and the epoch is not stored");
+  d.engine.stop();
+  // The next start finishes the restore, and the sharing side is told then.
+  broken = false;
+  const again = await syncDevice({ model: d.model, client: d.client, db: d.store.database, locks: d.locks, onRestoreAccepted });
+  await again.engine.start();
+  assert.deepEqual(told, [1]);
+  const after = await stateOf(again);
+  assert.equal(after.restore, null);
+  assert.equal(after.restoreEpoch, 1);
+  again.engine.stop();
+});
+
 test("a_raised_epoch_with_a_checkpoint_that_does_not_verify_gives_the_offer", async () => {
   const model = new Model();
   const client = createFakeClient();
