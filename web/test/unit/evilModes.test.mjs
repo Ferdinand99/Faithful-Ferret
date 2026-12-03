@@ -762,10 +762,11 @@ describe("evil modes", () => {
       assert.equal(refused.status, 403);
     }
     assert.deepEqual(r.proxy.mode(), { mode: "honest", params: {} });
-    // The summary is counts, never content.
+    // The summary is counts, never content: of sharing, counts and the ids of the shares that were made (no key, no body).
     await r.put(A, live(0, 1));
     const summary = JSON.parse((await call(r.ports.control, "GET", "/recorded")).body.toString("utf8"));
-    assert.deepEqual(Object.keys(summary).sort(), ["checkpoints", "items", "now", "top_seq", "versions"]);
+    assert.deepEqual(Object.keys(summary).sort(), ["checkpoints", "items", "now", "reshaped", "sharing", "top_seq", "unserved", "versions"]);
+    assert.deepEqual(Object.keys(summary.sharing).sort(), ["books", "grants", "key_writes", "shares_made"]);
     assert.equal(summary.items, 1);
   });
 
@@ -796,7 +797,12 @@ describe("evil modes", () => {
       assert.throws(() => parseMode(bad), ModeError, JSON.stringify(bad));
     }
     for (const name of MODE_NAMES) {
-      const params = { swap_blobs: { a: A, b: B }, replay_old: { id: A }, hide: { id: A }, fake_tombstone: { id: A }, seq_lie: { latest_seq: 3 }, rollback: { at: 5 }, fork: { sid: SID_A } }[/** @type {"hide"} */ (name)] ?? {};
+      const params = {
+        swap_blobs: { a: A, b: B }, replay_old: { id: A }, hide: { id: A }, fake_tombstone: { id: A }, seq_lie: { latest_seq: 3 }, rollback: { at: 5 }, fork: { sid: SID_A },
+        // The modes about sharing (sharing.mjs, tested in evilSharing.test.mjs).
+        swap_user_keys: { email: "a@example.test" }, older_user_keys: { email: "a@example.test" }, swap_seal: { a: A, b: B }, inject_share: { email: "a@example.test" },
+        replay_shared_old: { share: A }, hide_share: { share: A }, hide_stop: { share: A }, forge_row: { share: A }, hide_own_keys: { sid: SID_A },
+      }[/** @type {"hide"} */ (name)] ?? {};
       assert.equal(parseMode({ mode: name, ...params }).mode, name);
     }
     const r = await rig();

@@ -35,17 +35,24 @@ pub struct DerivedKeyBytes {
     pub seed_a: [u8; 32],
     /// `pk_a`.
     pub pk_a: [u8; 32],
+    /// `K_contacts` (delivery 2).
+    pub k_contacts: [u8; 32],
+    /// `K_record` (delivery 2).
+    pub k_record: [u8; 32],
 }
 
-/// `K_head`, `K_del`, `K_meta`, `seed_a` and `pk_a` for `vk` in `ctx`.
+/// `K_head`, `K_del`, `K_meta`, `seed_a`, `pk_a`, `K_contacts` and
+/// `K_record` for `vk` in `ctx`.
 pub fn derived_keys(ctx: &VaultContext, vk: &VaultKey) -> Result<DerivedKeyBytes, Error> {
-    let [k_head, k_del, k_meta, seed_a] = keys::derived_key_bytes(ctx, vk)?;
+    let [k_head, k_del, k_meta, seed_a, k_contacts, k_record] = keys::derived_key_bytes(ctx, vk)?;
     Ok(DerivedKeyBytes {
         k_head,
         k_del,
         k_meta,
         seed_a,
         pk_a: crate::prim::ed25519::ed25519_from_seed(&seed_a).public_key(),
+        k_contacts,
+        k_record,
     })
 }
 

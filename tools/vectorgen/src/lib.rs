@@ -22,6 +22,8 @@ mod passkey_groups;
 mod passkey_import_groups;
 mod pin_groups;
 mod server_groups;
+mod share_groups;
+mod sharing_groups;
 mod text_groups;
 mod totp_groups;
 mod url_match_groups;
@@ -96,6 +98,8 @@ const GROUPS: &[Group] = &[
     ("internal/url-match.json", url_match_groups::url_match),
     ("internal/generator.json", generator_groups::generator_file),
     ("internal/pin.json", pin_groups::pin),
+    ("internal/sharing_keys.json", sharing_groups::sharing_keys),
+    ("internal/sharing_share.json", share_groups::sharing_share),
 ];
 
 /// Serializes a vector file the way every generated file is written:

@@ -1,4 +1,4 @@
-// The browser's local storage for the vault: one IndexedDB database with eight
+// The browser's local storage for the vault: one IndexedDB database with nine
 // object stores.
 //
 //   pinned          the non-secret record of what this device has seen of an account
@@ -13,15 +13,21 @@
 //   device_keys     the key of a device client on a server: a non-extractable
 //                   signing key, its public JWK, the server's device id and the
 //                   refresh token (one record per server, keyed by its origin)
+//   shared          items other accounts share with this one: per share its grant and
+//                   the last good row, as ciphertext, never an item key or plaintext;
+//                   one meta record per account and the device's sealed sharing record
+//                   (see store/shared.mjs)
 //
 // Nothing here holds a master password, a recovery key or a vault key, and the
 // decrypted item index never comes here: it lives in memory and is dropped on
 // lock. Clearing the rows (and the trash, which is a copy of rows) leaves the
 // other stores alone.
 //
-// The database is at version 3. Version 1 had the first five stores, version 2
-// added `sync_state` and `trash`, and version 3 adds `device_keys`. Each upgrade
-// creates stores only and touches no existing record.
+// The database is at version 4. Version 1 had the first five stores, version 2
+// added `sync_state` and `trash`, version 3 added `device_keys`, and version 4
+// adds `shared`. Each upgrade creates stores only and touches no existing record.
+// IndexedDB cannot go back a version: a browser that opened version 4 cannot be
+// opened by an older web vault again (it fails to open, and the data stays).
 
 /** An error of the local store. `code` is a word for the caller to switch on. */
 export class StoreError extends Error {
@@ -37,10 +43,10 @@ export class StoreError extends Error {
   }
 }
 
-export const STORES = Object.freeze(["pinned", "rows", "outbox", "settings", "device_secrets", "sync_state", "trash", "device_keys"]);
+export const STORES = Object.freeze(["pinned", "rows", "outbox", "settings", "device_secrets", "sync_state", "trash", "device_keys", "shared"]);
 
 /** The version of the database that this code opens (and creates). */
-export const DB_VERSION = 3;
+export const DB_VERSION = 4;
 
 /**
  * @typedef {object} Store
@@ -89,6 +95,10 @@ export function openStore(factory = indexedDB, name = "ferret", keyRange = globa
       if (event.oldVersion < 3) {
         // Version 3.
         db.createObjectStore("device_keys", { keyPath: "serverUrl" });
+      }
+      if (event.oldVersion < 4) {
+        // Version 4.
+        db.createObjectStore("shared", { keyPath: ["serverUrl", "accountId", "shareId"] });
       }
     };
     request.onsuccess = () => {

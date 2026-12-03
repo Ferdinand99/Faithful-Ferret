@@ -13,7 +13,11 @@
 #   scripts/lanbox-ferret-e2e-gate.sh m3         the recovery, export, import and backup scenarios 18 to 26 in every browser
 #   scripts/lanbox-ferret-e2e-gate.sh m5a        the device scenarios (27) in every browser, a fresh stack for each
 #   scripts/lanbox-ferret-e2e-gate.sh l1         the scenarios of several accounts (32 to 34) in every browser, a fresh stack for each
+#   scripts/lanbox-ferret-e2e-gate.sh l2         sharing (35) and a lying server against sharing (36) in every browser, a fresh
+#                                               stack for each; then the extension's sharing specs (73, 74) in Firefox Release
+#                                               and ESR, as MV2 and MV3
 #   scripts/lanbox-ferret-e2e-gate.sh --parallel [step]   (or all-parallel) the same, but one stack per browser, all at once
+#                                               (for l2, the extension's part runs once, after the browsers)
 #
 # With --parallel every browser runs the steps on a stack of its own, at the same time: its own suffix (the
 # name of the browser), network and, when DEV_RUN is set, dev.run=<DEV_RUN>-<browser>. What each one prints
@@ -52,9 +56,19 @@
 #     and the join, 33 two accounts in one browser profile (and a passkey of the invited account, in Chromium), 34 what
 #     the administrator does to another account on the Users page and what that account sees.
 #
+#  7. Sharing between accounts (step l2), in each browser on a fresh stack: 01-setup, then 35 sharing (both compare the
+#     codes, a share, an edit, a stop, new keys) and 36 the lying server (web/test/e2e-stack/evil/sharing.mjs: swapped and
+#     older keys, forged and swapped grants, a made-up share, old and forged rows, a hidden share and a hidden stop, a
+#     rolled-back contact book, hidden own keys). Then the extension's specs 73 (sharing from the extension, with the
+#     lying server's swapped and older keys and a rolled-back book) and 74 (shared items in the extension, with the
+#     passkey fixture) through scripts/lanbox-ext.sh e2e, each manifest of FERRET_L2_MANIFESTS (default "mv2 mv3") in
+#     both channels, each channel on a stack of its own. FERRET_L2_EXTENSION=0 leaves the extension out, FERRET_L2_WEB=0
+#     the web vault's part.
+#
 # Env: FERRET_DOCKER_ARGS (default "--context lanbox"), FERRET_E2E_SUFFIX and FERRET_E2E_SUBNET (another stack name
 # and network, see scripts/lanbox-ferret-test.sh), FERRET_E2E_BROWSERS (default "chromium firefox webkit"),
-# DEV_RUN and DEV_TITLE (labels for the containers, see scripts/lanbox-ferret-test.sh).
+# DEV_RUN and DEV_TITLE (labels for the containers, see scripts/lanbox-ferret-test.sh), FERRET_WASM_SOURCE (lock or tree:
+# the WASM package of the stacks and of the extension's runs).
 # For --parallel: FERRET_E2E_PARALLEL_SUBNETS (the first three octets of one network for each browser, in the
 # order of the browsers; default "172.30.241 172.30.242 172.30.243"), FERRET_E2E_PARALLEL_LOGS (the folder of
 # the logs; default test-results/out/parallel) and FERRET_E2E_PARALLEL_WRAP (a command put in front of each
@@ -72,6 +86,30 @@ m3_specs=(18-sheet 19-new-device 20-password 21-recover 22-recovery-key 23-expor
 shots_dir=test-results/out/m2-shots
 m5a_specs=(01-setup 27-device)
 l1_specs=(01-setup 32-invite 33-two-accounts 34-admin-accounts)
+l2_specs=(01-setup 35-sharing 36-sharing-evil)
+# The tests of the extension's sharing specs, by name (lanbox-ext.sh e2e --grep is a pattern over the test names of every
+# end-to-end spec): 73-sharing-manage and 74-shared.
+l2_ext_tests=(
+  the_extension_makes_its_user_keys_with_its_device_token
+  both_confirm_codes_in_the_extension_and_the_first_share_arrives
+  not_matching_in_the_extension_adds_no_contact
+  stop_from_the_extension_removes_the_item_at_the_recipient_and_offers_a_new_password
+  sharing_offline_in_the_extension_says_so
+  no_reply_carries_key_material
+  the_extension_and_the_web_vault_show_the_same_codes_for_both
+  not_matching_in_the_extension_adds_no_contact_and_sharing_is_refused
+  a_share_made_in_the_extension_stops_in_the_web_vault_and_the_other_way
+  leak_tap_finds_no_item_password_after_the_sharing_flows
+  remove_and_compare_again_after_older_keys
+  a_swapped_key_shows_another_code_in_the_extension_too
+  a_rolled_back_contact_book_never_confirms_again_in_the_extension
+  replace_my_sharing_keys_in_the_extension_and_the_contact_compares_again
+  the_recipient_fills_password_and_totp_from_a_shared_item
+  offline_with_pin_the_shared_item_still_fills
+  a_made_up_share_or_a_forged_row_never_fills
+  a_stopped_share_disappears_from_the_popup_and_storage
+  both_people_sign_in_with_the_same_passkey
+)
 main_specs=(01-setup 02-signin 03-vault 03-folders 04-sync 05-lock 05-unlock 06-admin 06-admin-signout 07-transport 08-plaintext 09-csp 28-previous-passwords 29-unlock-methods 30-unlock-passkey 31-totp)
 failures=0
 vault_origin="$e2e_vault_url"
@@ -484,6 +522,52 @@ l1_phase() {
   done
 }
 
+# ------------------------------------------------------------------------- l2
+
+# Sharing between accounts: 35 and 36 in each browser on a fresh stack (01-setup makes the first account; the second is
+# invited in the run), then the extension's specs 73 and 74 in both Firefox channels for each manifest. The extension's runs
+# make stacks of their own (lanbox-ext.sh e2e, one per channel) and remove them; 74's passkey test needs the passkey fixture,
+# which is started for it and removed again when this step started it.
+l2_phase() {
+  local browser
+  if [ "${FERRET_L2_WEB:-1}" = 1 ]; then
+    for browser in $browsers; do
+      say "sharing scenarios in $browser on a fresh stack"
+      e2e_up >&2
+      if run_phase l2 "$browser" "${l2_specs[@]}"; then ok "$browser: the sharing scenarios (35, 36) passed"; else bad "$browser: the sharing scenarios (35, 36) failed"; fi
+      save_shots "$phase_out"
+    done
+  fi
+  [ "${FERRET_L2_EXTENSION:-1}" = 1 ] || return 0
+  l2_extension
+}
+
+# The extension's part of step l2: specs 73 and 74 for each manifest, both channels. Run once per gate (with --parallel, after
+# the browsers' runs have ended), because it makes stacks of its own and shares the passkey fixture.
+l2_extension() {
+  local manifest pattern rp_started=0
+  pattern="^($(IFS='|'; printf '%s' "${l2_ext_tests[*]}"))\$"
+  if ! bash scripts/lanbox-passkey-rp.sh status 2> /dev/null | grep -q running; then
+    if bash scripts/lanbox-passkey-rp.sh up >&2; then
+      rp_started=1
+    else
+      # Spec 74's passkey test needs it: two full Firefox runs would only fail on it.
+      bad "the passkey fixture did not start"
+      return
+    fi
+  fi
+  for manifest in ${FERRET_L2_MANIFESTS:-mv2 mv3}; do
+    say "the extension's sharing specs (73, 74), $manifest, Firefox Release and ESR"
+    # Its own stacks: the suffix and the network of this gate's stack are not handed on.
+    if (unset FERRET_E2E_SUFFIX FERRET_E2E_SUBNET; bash scripts/lanbox-ext.sh e2e --wasm "${FERRET_WASM_SOURCE:-lock}" --manifest "$manifest" --passkey-rp --grep "$pattern") >&2; then
+      ok "extension $manifest: the sharing specs (73, 74) passed"
+    else
+      bad "extension $manifest: the sharing specs (73, 74) failed"
+    fi
+  done
+  [ "$rp_started" = 0 ] || bash scripts/lanbox-passkey-rp.sh down >&2 || true
+}
+
 # ------------------------------------------------------------------------ m3
 
 # The same search as search_data, in the backup sets of the stack: they hold a copy of the database and of the secret files, so
@@ -542,8 +626,11 @@ m3_phase() {
 # one table says what each did. The exit code is 1 when any of them failed.
 parallel_gate() { # step
   local step="$1" engine index=0 logs subnets=() subnet title start now pid engines=() pids=() subnets_used=() rcs=() ends=() failed_total=0 running=1
-  local oks fails verdict elapsed
+  local oks fails verdict elapsed child_extension
   logs="${FERRET_E2E_PARALLEL_LOGS:-test-results/out/parallel}"
+  # Step l2: the extension's part runs once, after every browser has ended (below), not once per browser.
+  child_extension="${FERRET_L2_EXTENSION:-1}"
+  [ "$step" != l2 ] || child_extension=0
   # shellcheck disable=SC2206
   subnets=(${FERRET_E2E_PARALLEL_SUBNETS:-172.30.241 172.30.242 172.30.243})
   # shellcheck disable=SC2206
@@ -569,7 +656,7 @@ parallel_gate() { # step
         unset DEV_RUN DEV_TITLE
       fi
       # shellcheck disable=SC2086
-      exec ${FERRET_E2E_PARALLEL_WRAP:-} bash "$0" "$step" > "$logs/$engine.log" 2>&1
+      FERRET_L2_EXTENSION="$child_extension" exec ${FERRET_E2E_PARALLEL_WRAP:-} bash "$0" "$step" > "$logs/$engine.log" 2>&1
     ) &
     pids+=($!)
     rcs+=("")
@@ -635,9 +722,15 @@ parallel_gate() { # step
     printf '   FERRET_E2E_SUFFIX=%s FERRET_E2E_SUBNET=%s scripts/lanbox-ferret-test.sh e2e-down\n' "$engine" "${subnets_used[$index]}" >&2
     index=$((index + 1))
   done
-  if [ "$failed_total" -eq 0 ]; then
+  # Step l2: the extension's specs, once, now that the browsers' stacks are done.
+  if [ "$step" = l2 ] && [ "${FERRET_L2_EXTENSION:-1}" = 1 ]; then
+    say "step l2: the extension's part, once for all browsers"
+    l2_extension
+  fi
+  if [ "$failed_total" -eq 0 ] && [ "$failures" -eq 0 ]; then
     echo "e2e gate (parallel): all ${#engines[@]} browsers passed" >&2
   else
+    [ "$failures" -eq 0 ] || echo "e2e gate (parallel): $failures check(s) of the extension's part failed" >&2
     echo "e2e gate (parallel): $failed_total of ${#engines[@]} browsers failed" >&2
     exit 1
   fi
@@ -654,7 +747,7 @@ main_gate() {
   done
   if [ "$parallel" = 1 ]; then
     case "$step" in
-      all | browsers | m2 | m3 | m5a | l1 | restart | limits)
+      all | browsers | m2 | m3 | m5a | l1 | l2 | restart | limits)
         parallel_gate "$step"
         return
         ;;
@@ -672,6 +765,7 @@ main_gate() {
     m3) m3_phase ;;
     m5a) m5a_phase ;;
     l1) l1_phase ;;
+    l2) l2_phase ;;
     restart)
       first="$(printf '%s' "$browsers" | awk '{print $1}')"
       e2e_up >&2

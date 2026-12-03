@@ -355,6 +355,20 @@ pub(crate) fn seal_item_padded<R: SecureRng>(
         Some(existing) => existing_key(vault, item_id, existing)?,
         None => new_key(rng, vault, item_id, opts)?,
     };
+    seal_with_key(rng, vault, item_id, rev, padded, &key, opts)
+}
+
+/// Seals a padded body under `key` and writes the envelope around it: the
+/// header, the `ik_wrap` of `key` and the body (one nonce drawn).
+fn seal_with_key<R: SecureRng>(
+    rng: &mut R,
+    vault: &UnlockedVault,
+    item_id: &ItemId,
+    rev: u64,
+    padded: &[u8],
+    key: &KeyWrap,
+    opts: &SealOpts,
+) -> Result<Vec<u8>, Error> {
     let body_aad = body_aad(opts.aad, false, &vault.context().vault_id, item_id, rev)?;
     let body = aead_seal(rng, key.ik.expose(), &body_aad, padded)?;
     let mut envelope = Vec::with_capacity(
@@ -430,10 +444,84 @@ fn seal_item_plaintext<R: SecureRng>(
     Ok(SealedItem { envelope, tag, rev })
 }
 
+/// Seals a padded body under a **fresh** item key and computes the tag;
+/// returns the new item key as well, for the sharing code that seals it to
+/// the recipients and commits to it. Draws the key, the nonce of its wrap,
+/// then the nonce of the body.
+///
+/// Spec: Fase 1 § 4.4 ("A stop gives the item a new IK", "Re-key").
+pub(crate) fn seal_item_new_key<R: SecureRng>(
+    rng: &mut R,
+    vault: &UnlockedVault,
+    item_id: ItemId,
+    rev: u64,
+    padded: &[u8],
+) -> Result<(SealedItem, ItemKey), Error> {
+    check_item_id(&item_id)?;
+    if !is_padded_len(padded.len()) {
+        return Err(malformed());
+    }
+    let opts = SealOpts::PRODUCTION;
+    let key = new_key(rng, vault, &item_id, &opts)?;
+    let envelope = seal_with_key(rng, vault, &item_id, rev, padded, &key, &opts)?;
+    let tag = item_tag(vault, item_id, rev, &envelope)?;
+    let KeyWrap { ik, .. } = key;
+    Ok((SealedItem { envelope, tag, rev }, ik))
+}
+
+/// Opens an item row completely (structure, tag, item key, body AEAD) and
+/// returns its item key with the padded body. What the sharer's client
+/// checks before it seals a row's key to a recipient, signs the row or
+/// re-keys it.
+///
+/// The checks are those of [`open_item_padded`], the one body of a full open,
+/// with the reserved manifest id refused first (`malformed_envelope`). The
+/// key returned is the one in the `ik_wrap` of the same envelope bytes that
+/// check has just verified.
+///
+/// Spec: Fase 1 § 4.4 ("Sharing IK": IK is opened as for any read).
+pub(crate) fn open_item_checked(
+    vault: &UnlockedVault,
+    item_id: ItemId,
+    rev: u64,
+    envelope: &[u8],
+    tag: &[u8; 32],
+) -> Result<(ItemKey, Zeroizing<Vec<u8>>), Error> {
+    check_item_id(&item_id)?;
+    let padded = open_item_padded(vault, item_id, rev, envelope, tag)?;
+    let ik = existing_key(vault, &item_id, envelope)?.ik;
+    Ok((ik, padded))
+}
+
+/// Opens the body of an item envelope with an item key alone, as the
+/// recipient of a share does: it holds IK but neither VK nor `K_head`, so
+/// the `ik_wrap` and the tag are not checked here (the sharer's row
+/// signature covers both). The envelope must be an item (`kind` 1: the
+/// manifest is the same `Decrypt` as any other change), and the body's AAD
+/// binds the sharer's `vault_id`, the `item_id` and `rev`. A body with a
+/// `schema` above 1 opens with `read_only` set.
+///
+/// Spec: Fase 1 § 5.3 ("For the recipient of a share").
+pub(crate) fn open_item_with_key(
+    ik: &ItemKey,
+    vault_id: &VaultId,
+    item_id: ItemId,
+    rev: u64,
+    envelope: &[u8],
+) -> Result<DecodedItem, Error> {
+    check_item_id(&item_id)?;
+    let view = parse_as(envelope, Some(KIND_ITEM))?;
+    let aad = body_aad(AadHeader::new(KIND_ITEM), false, vault_id, &item_id, rev)?;
+    let padded = aead_open(ik.expose(), &aad, view.body)?;
+    ItemBody::from_cbor(plaintext_of(&padded)?)
+}
+
 // ---------------------------------------------------------------- opening
 
 /// Opens an item envelope down to the padded body: structure, tag, key
 /// unwrap, body AEAD. Every failure after the structure check is `Decrypt`.
+/// This is the one body of a full open of an item row; [`open_item_checked`]
+/// builds on it.
 pub(crate) fn open_item_padded(
     vault: &UnlockedVault,
     item_id: ItemId,

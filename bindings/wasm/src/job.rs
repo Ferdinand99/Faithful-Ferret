@@ -173,6 +173,15 @@ struct RekeyInputDto {
     password_method_id: [u8; 16],
     #[serde(with = "b16")]
     recovery_method_id: [u8; 16],
+    /// The account's user keys as the server shows them
+    /// (`GET /api/sharing/keys/self`), or `null` for `404`. Required.
+    #[serde(deserialize_with = "crate::sharing::nullable_keys")]
+    user_keys: Option<crate::sharing::SealedKeysDto>,
+    /// The device's sealed sharing record as it is stored
+    /// (`Vault.sharing_record_seal`), or `null` for none. Required; the
+    /// record the vault has open, if any, is the one that counts.
+    #[serde(with = "crate::convert::opt_bytes")]
+    sharing_record: Option<Vec<u8>>,
 }
 
 #[derive(Serialize)]
@@ -1024,7 +1033,13 @@ impl UnlockJob {
     /// plan. It needs a fresh sign-in of this job (`login_start`,
     /// `login_finish`) for `KEK_pw`. `input` is `{ base_seq, old_checkpoint,
     /// old_manifest, items, tombstones, password_method_id,
-    /// recovery_method_id }`; `pinned` is the record of this device with its
+    /// recovery_method_id, user_keys, sharing_record }`; `user_keys` is the
+    /// `keys/self` answer (`null` for `404`) and `sharing_record` the stored
+    /// sealed record of this device (`null` for none), both required: the
+    /// core refuses a rekey (`unsupported`, before anything is drawn) for an
+    /// account with user keys, or whose record pins its own keys or holds a
+    /// shared item (Fase 1 § 4.7). The vault's open keys and record count as
+    /// well, whatever the input says; `pinned` is the record of this device with its
     /// floors seeded. Returns the plan (`vk_epoch`, `base_seq`, `pk_a`,
     /// `pk_r`, `items`, `tombstones`, `wraps`, `manifest`, `checkpoint`,
     /// `pinned`: the record to store once the server has applied it, and
@@ -1077,6 +1092,26 @@ impl UnlockJob {
                 })
                 .collect();
             let unlocked = vault.unlocked()?;
+            let sharing = &vault.inner()?.sharing;
+            // The keys the server shows, else the ones this vault holds.
+            let shown_keys = dto
+                .user_keys
+                .as_ref()
+                .map(|k| k.core(unlocked))
+                .transpose()?;
+            let user_keys = shown_keys.as_ref().or(sharing.sealed_keys());
+            // The record this vault has open, else the stored one.
+            let stored_record = match (sharing.record(), &dto.sharing_record) {
+                (None, Some(blob)) => {
+                    Some(ferret_core::sharing::open_sharing_record(unlocked, blob)?)
+                }
+                _ => None,
+            };
+            let empty_record = ferret_core::sharing::SharingRecord::empty();
+            let sharing_record = sharing
+                .record()
+                .or(stored_record.as_ref())
+                .unwrap_or(&empty_record);
             let kek = Kek::from_export_key(&unlocked.context().account_id, &done.export_key)?;
             let mut memory = ferret_core::SyncMemory::from_bytes(&sync_memory)?;
             let bundle = unlocked.rekey(
@@ -1099,6 +1134,9 @@ impl UnlockJob {
                     ),
                     recovery_method_id: MethodId::from_bytes(dto.recovery_method_id),
                     pinned: &record,
+                    // The core refuses a rekey of an account that shares.
+                    user_keys,
+                    sharing_record,
                 },
                 ferret_core::RollbackMemory::Remembered(&mut memory),
             )?;
@@ -1251,6 +1289,8 @@ impl Shaped for RekeyInputDto {
         ("tombstones", &Shape::List(&RekeyTombDto::SHAPE)),
         ("password_method_id", &ANY),
         ("recovery_method_id", &ANY),
+        ("user_keys", &crate::sharing::SealedKeysDto::SHAPE),
+        ("sharing_record", &ANY),
     ]);
 }
 

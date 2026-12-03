@@ -833,6 +833,8 @@ test("a_rekey_is_signed_by_the_old_vault_and_put_into_force_after", () => {
       tombstones: [{ item_id: fill(16, 0x62), rev: 4, tomb: tomb.tomb }],
       password_method_id: IDS.password_method_id,
       recovery_method_id: fill(16, 0x74),
+      user_keys: null,
+      sharing_record: null,
     },
     created.pinned,
     memory,

@@ -48,5 +48,6 @@
   "offer.error.sync_not_running": "Synken har ikke startet, så hvelvet er ikke klart. Lås og lås opp for å prøve igjen.",
   "offer.error.worker_failed": "Ferrets hvelv stoppet mens det jobbet. Lås det opp igjen.",
   "offer.error.read_only": "Den lagrede innloggingen er laget av en nyere Ferret og kan ikke endres her.",
-  "offer.error.unknown": "Det gikk ikke. Ingenting ble lagret."
+  "offer.error.unknown": "Det gikk ikke. Ingenting ble lagret.",
+  "offer.error.shared_read_only": "Den innloggingen er delt med deg, så bare den som deler den, kan endre passordet. Lagre den som en ny innlogging i stedet."
 }

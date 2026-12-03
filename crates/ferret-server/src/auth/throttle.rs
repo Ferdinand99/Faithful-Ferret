@@ -16,7 +16,11 @@
 //! Every other stage is not limited yet; the full set comes in a later release.
 //!
 //! The nonces of signed requests have a limit of their own, by session, which
-//! the library cannot key on: [`ChallengeLimit`], 30 per session per minute.
+//! the library cannot key on: [`ChallengeLimit`], 30 per session per minute,
+//! and 30 per device per minute for a device's token (delivery 2).
+//! The lookup of an account by e-mail for sharing has one by account:
+//! [`LookupLimit`], 20 per account per minute, the web vault's session and
+//! the devices' tokens in one bucket.
 //! So has the redeeming of a sign-in code, which the library never sees:
 //! [`RedeemLimit`], 10 per address per minute and 5 per typed e-mail address
 //! and address per hour. So has `invite/check`: [`InviteCheckLimit`], 10 per
@@ -53,7 +57,8 @@ use ferret_server_auth::{
 };
 use sha2::{Digest as _, Sha256};
 
-use crate::ids::SidHash;
+use crate::http::extract::device_binding;
+use crate::ids::{AccountId, DeviceId, SidHash};
 
 /// Length of the sliding window in seconds.
 const WINDOW_SECS: u64 = 60;
@@ -335,11 +340,22 @@ impl ChallengeLimit {
     /// Counts a request for a nonce by the session `sid` at `now` (Unix
     /// seconds), or says how long the session must wait.
     pub fn admit(&self, sid: &SidHash, now: u64) -> Result<(), RetryAfter> {
+        self.admit_key(sid.0, now)
+    }
+
+    /// Counts a request for a nonce by the device `device` with its token
+    /// at `now`, or says how long the device must wait: the same
+    /// [`CHALLENGES_PER_SESSION`] in a minute, keyed by the device's binding,
+    /// which never equals the hash of a session id.
+    pub fn admit_device(&self, device: &DeviceId, now: u64) -> Result<(), RetryAfter> {
+        self.admit_key(device_binding(device).0, now)
+    }
+
+    fn admit_key(&self, key: [u8; 32], now: u64) -> Result<(), RetryAfter> {
         // The same reasoning as `KitThrottle::lock`: a poisoned lock holds at
         // worst one count too many or too few.
         let mut table = self.table.lock().unwrap_or_else(PoisonError::into_inner);
         table.sweep(now, KitThrottle::SWEEP_BUDGET, WINDOW_SECS);
-        let key = sid.0;
         if let Some(attempts) = table.attempts.get_mut(&key) {
             expire(attempts, now, WINDOW_SECS);
             if attempts.len() >= CHALLENGES_PER_SESSION {
@@ -653,6 +669,57 @@ impl Default for InviteCheckLimit {
 impl std::fmt::Debug for InviteCheckLimit {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str("InviteCheckLimit([redacted])")
+    }
+}
+
+/// Lookups by e-mail one account may make per minute.
+///
+/// Spec: Fase 1 § 8.8 ("The lookup"), § 11 ("Sharing", the limits).
+pub const LOOKUPS_PER_ACCOUNT: usize = 20;
+
+/// The limit on `POST /api/sharing/lookup`: [`LOOKUPS_PER_ACCOUNT`] per
+/// account in a sliding minute, keyed by the caller's account, so the web
+/// vault's session and every device's token of the account count in one
+/// bucket. Counted like [`KitThrottle`]: an attempt counts when it is
+/// admitted, a refused one does not, and a full table
+/// ([`LookupLimit::DEFAULT_MAX_KEYS`] accounts) drops the account added first.
+/// A server holds far fewer accounts than that.
+pub struct LookupLimit(WindowLimit<[u8; 16]>);
+
+impl LookupLimit {
+    /// The most accounts the limit keeps counters for.
+    pub const DEFAULT_MAX_KEYS: usize = 100_000;
+
+    /// A limit with room for [`LookupLimit::DEFAULT_MAX_KEYS`] accounts.
+    pub fn new() -> Self {
+        Self(WindowLimit::new(
+            LOOKUPS_PER_ACCOUNT,
+            WINDOW_SECS,
+            Self::DEFAULT_MAX_KEYS,
+        ))
+    }
+
+    /// Counts a lookup by `account` at `now` (Unix seconds), or says how long
+    /// the account must wait.
+    pub fn admit(&self, account: &AccountId, now: u64) -> Result<(), RetryAfter> {
+        self.0.admit(*account.as_bytes(), now)
+    }
+
+    /// How many accounts the limit holds counters for.
+    pub fn tracked_keys(&self) -> usize {
+        self.0.tracked_keys()
+    }
+}
+
+impl Default for LookupLimit {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl std::fmt::Debug for LookupLimit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("LookupLimit([redacted])")
     }
 }
 

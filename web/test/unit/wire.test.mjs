@@ -19,6 +19,10 @@ import {
 } from "../../src/wire.mjs";
 import { ACCESS_TOKEN_SECS, MAX_DEVICE_LIST, MAX_DEVICES, PLATFORMS, TOKEN_CHARS } from "../../src/wire.mjs";
 import { INVITE_CHARS, MAX_EVENTS_PAGE } from "../../src/wire.mjs";
+import {
+  IK_COMMIT_LEN, IK_SEAL_LEN, KEYS_WRAP_LEN, MAX_CONTACTS_BLOB, MAX_EMAIL_BYTES, MAX_KEY_GENERATION, MAX_OUTGOING_ITEMS,
+  MAX_RECIPIENTS_PER_ITEM, MAX_SHARES_IN, MAX_SHARES_OUT, SIGNATURE_LEN,
+} from "../../src/wire.mjs";
 
 const DIR = join(SERVER_HEADERS_JSON, "..");
 const NOT_SHAPES = [
@@ -832,6 +836,42 @@ test("invalid_cases_are_refused_the_same_way_in_rust_and_js", () => {
     assert.ok(l1.some((c) => c.name === name), name);
   }
   assert.ok(l1.some((c) => c.shape === "register_start_req_invite" && c.error === "malformed_registration_request"));
+
+  // The shapes of sharing, the same way.
+  const l2 = parseFile("invalid.json").filter((c) => L2_SHAPES.includes(c.shape));
+  assert.ok(l2.length >= 500, `found only ${l2.length} cases`);
+  for (const c of l2) {
+    const label = `${c.name} (${c.why})`;
+    assert.ok(codes.includes(c.error), label);
+    if (c.layer === "parse") {
+      assert.equal(refusalOf(() => readWire(c.shape, c.json)), c.error, label);
+    } else {
+      assert.equal(c.layer, "validate", label);
+      const value = readWire(c.shape, c.json); // reads without error
+      assert.equal(refusalOf(() => checkStep(c.shape, value)), c.error, label);
+    }
+  }
+  for (const kind of L2_SHAPES) assert.ok(l2.some((c) => c.shape === kind), kind);
+  for (const kind of ["contacts_res", "stop_req", "resume_req"]) {
+    assert.ok(l2.some((c) => c.shape === kind && c.layer === "validate"), kind);
+  }
+  for (const code of ["user_keys_invalid", "too_large"]) assert.ok(l2.some((c) => c.error === code), code);
+  // An item key sealed in 79 and 81 bytes, 11 shares in `reseal`, an e-mail of 255 characters, a key generation of 0.
+  for (const name of [
+    "share_create_req ik_seal one short", "share_create_req ik_seal one long", "inbox_res share ik_seal one short",
+    "stop_req reseal ik_seal one long", "stop_req with 11 in reseal", "resume_req with 11 in reseal",
+    "stop_req with 11 in stop", "stop_req: 4 in stop and 7 in reseal", "lookup_req email 255 characters",
+    "lookup_req email 255 bytes in 128 characters", "inbox_res share sharer_email 255 characters",
+    "user_keys_put_req key_generation 0", "lookup_res keys key_generation 0", "share_create_req key_generation 0",
+    "stop_req reseal key_generation 0", "contacts_put_req blob of 65 537 bytes", "contacts_res: rev 0 with a book",
+    "resume_req: an empty reseal", "share_create_req rev 0", "row_sig_req rev 0", "inbox_res share rev 0",
+    "shared_row_res rev 0", "outgoing_res item signed_rev 0", "row_unsigned_res signed_rev 0", "stop_res rev 0",
+    "contacts_put_res rev 0", "inbox_res share with a repeated field", "stop_req reseal with a repeated field",
+  ]) {
+    assert.ok(l2.some((c) => c.name === name), name);
+  }
+  // A repeated field is refused in every shape of sharing.
+  for (const kind of L2_SHAPES) assert.ok(l2.some((c) => c.shape === kind && c.name.endsWith("with a repeated field")), kind);
 });
 
 // ---------------------------------------------------- the third milestone
@@ -1364,6 +1404,199 @@ test("invite_codes_have_their_statuses_on_both_sides", () => {
     assert.equal(STATUS_OF[code], status, code);
     assert.equal(ERROR_STATUS[code], status, code);
   }
-  // They close the list, after the codes of devices.
-  assert.deepEqual(codes.slice(-2), ["invite_invalid", "email_taken"]);
+  // They follow the codes of devices; only the codes of sharing come after them.
+  const at = codes.indexOf("invite_invalid");
+  assert.equal(codes[at - 1], "device_revoked");
+  assert.deepEqual(codes.slice(at, at + 3), ["invite_invalid", "email_taken", "no_sharing_keys"]);
+});
+
+// ---------------------------------------------------------------- sharing
+
+/** The shapes of sharing (`/api/sharing/*`). */
+const L2_SHAPES = [
+  "user_keys_self_res", "user_keys_put_req", "lookup_req", "lookup_res", "contacts_res", "contacts_put_req",
+  "contacts_put_res", "current_rev_res", "share_create_req", "share_create_res", "outgoing_res", "inbox_res",
+  "shared_row_res", "row_unsigned_res", "stop_req", "resume_req", "stop_res", "row_sig_req",
+];
+const L2_FIXTURES = [
+  "contacts_put_req.json", "contacts_put_res.json", "contacts_res.empty.json", "contacts_res.json", "current_rev_res.json",
+  "inbox_res.empty.json", "inbox_res.json", "lookup_req.json", "lookup_res.json", "outgoing_res.empty.json",
+  "outgoing_res.json", "resume_req.json", "row_sig_req.json", "row_unsigned_res.json", "share_create_req.json",
+  "share_create_res.json", "shared_row_res.json", "stop_req.json", "stop_req.rekey.json", "stop_res.json",
+  "user_keys_put_req.json", "user_keys_put_req.rotation.json", "user_keys_self_res.json",
+];
+
+test("l2_fixtures_decode_and_reencode_identically", () => {
+  const all = fixtures();
+  assert.deepEqual(all.filter((name) => L2_SHAPES.includes(kindOf(name))), L2_FIXTURES);
+  for (const name of L2_FIXTURES) {
+    const kind = kindOf(name);
+    const text = read(name);
+    const value = readWire(kind, text);
+    assert.equal(`${JSON.stringify(value)}\n`, text, name);
+    assert.equal(`${encodeWire(kind, value)}\n`, text, name);
+    checkStep(kind, value);
+    assert.ok(!hasNull(value), name);
+  }
+  for (const kind of L2_SHAPES) assert.ok(kind in SHAPES, kind);
+  assert.deepEqual([IK_SEAL_LEN, KEYS_WRAP_LEN, SIGNATURE_LEN, IK_COMMIT_LEN], [80, 104, 64, 32]);
+  assert.deepEqual(
+    [MAX_RECIPIENTS_PER_ITEM, MAX_SHARES_OUT, MAX_SHARES_IN, MAX_OUTGOING_ITEMS, MAX_CONTACTS_BLOB, MAX_EMAIL_BYTES],
+    [10, 1000, 1000, 10000, 65536, 254],
+  );
+  assert.equal(MAX_KEY_GENERATION, 2 ** 32 - 1);
+
+  // The caller's own keys, in the server's order; another account's keys are the public part only.
+  const own = readWire("user_keys_self_res", read("user_keys_self_res.json"));
+  assert.deepEqual(Object.keys(own), ["key_generation", "sign_public", "seal_public", "self_sig", "keys_wrap", "vk_epoch"]);
+  assert.deepEqual(readWire("user_keys_put_req", read("user_keys_put_req.json")), own);
+  assert.equal(readWire("user_keys_put_req", read("user_keys_put_req.rotation.json")).key_generation, own.key_generation + 1);
+  assert.equal(decode(own.keys_wrap).length, KEYS_WRAP_LEN);
+  const lookup = readWire("lookup_res", read("lookup_res.json"));
+  assert.deepEqual(Object.keys(lookup.keys), ["key_generation", "sign_public", "seal_public", "self_sig"]);
+  assert.equal(refusalOf(() => readWire("lookup_res", JSON.stringify({ ...lookup, keys: own }))), "bad_request");
+  assert.equal(readWire("lookup_req", read("lookup_req.json")).email, lookup.email);
+
+  // The contact book: none at revision 0; an upload stores base_rev + 1.
+  assert.equal(JSON.stringify(readWire("contacts_res", read("contacts_res.empty.json"))), '{"rev":0}');
+  const book = readWire("contacts_res", read("contacts_res.json"));
+  const upload = readWire("contacts_put_req", read("contacts_put_req.json"));
+  assert.equal(upload.base_rev, book.rev);
+  assert.equal(readWire("contacts_put_res", read("contacts_put_res.json")).rev, upload.base_rev + 1);
+
+  // A share, the outgoing list with it, the inbox with the sharer's vault, and the row of a share.
+  const share = readWire("share_create_req", read("share_create_req.json"));
+  assert.equal(readWire("share_create_res", read("share_create_res.json")).share_id, share.share_id);
+  assert.equal(decode(share.ik_seal).length, IK_SEAL_LEN);
+  const outgoing = readWire("outgoing_res", read("outgoing_res.json"));
+  assert.equal(outgoing.shares[0].share_id, share.share_id);
+  assert.ok(outgoing.shares.some((s) => s.paused));
+  assert.ok(outgoing.items.some((item) => item.rekey_due && !outgoing.shares.some((s) => s.item_id === item.item_id)));
+  const inbox = readWire("inbox_res", read("inbox_res.json"));
+  assert.deepEqual(Object.keys(inbox.shares[0]), [
+    "share_id", "sharer_id", "sharer_vault_id", "sharer_email", "sharer_keys", "item_id", "rev", "key_generation",
+    "ik_seal", "grant_sig", "created_at",
+  ]);
+  const row = readWire("shared_row_res", read("shared_row_res.json"));
+  assert.deepEqual([row.share_id, row.item_id, row.rev], [inbox.shares[0].share_id, inbox.shares[0].item_id, inbox.shares[0].rev]);
+  assert.equal(JSON.stringify(readWire("row_unsigned_res", read("row_unsigned_res.json"))), '{"error":"row_unsigned","signed_rev":3}');
+
+  // A stop and a re-key reseal the item's active shares that do not end (a paused share keeps its old seal); a
+  // resume reseals the one paused share it resumes and the item's active ones, and has no `stop`.
+  const sharesOf = (item, paused) => outgoing.shares.filter((s) => s.item_id === item && s.paused === paused).map((s) => s.share_id).sort();
+  const resealed = (request) => request.reseal.map((r) => r.share_id).sort();
+  const stop = readWire("stop_req", read("stop_req.json"));
+  assert.deepEqual(stop.stop, [share.share_id]);
+  const active = sharesOf(stop.item_id, false);
+  assert.ok(stop.stop.every((id) => active.includes(id)));
+  assert.deepEqual(resealed(stop), active.filter((id) => !stop.stop.includes(id)));
+  const rekey = readWire("stop_req", read("stop_req.rekey.json"));
+  assert.deepEqual(rekey.stop, []);
+  assert.deepEqual(resealed(rekey), active);
+  const resume = readWire("resume_req", read("resume_req.json"));
+  const paused = sharesOf(resume.item_id, true);
+  assert.equal(paused.length, 1);
+  assert.deepEqual(resealed(resume), [...sharesOf(resume.item_id, false), ...paused].sort());
+  assert.ok(!("stop" in resume));
+  assert.deepEqual(Object.keys(stop.write), ["base_rev", "blob", "tag", "idem"]);
+});
+
+test("sharing_codes_have_their_statuses_on_both_sides", () => {
+  const statuses = parseFile("error_statuses.json");
+  const codes = errorCodes();
+  const sharing = [
+    ["no_sharing_keys", 409], ["key_changed", 409], ["shares_changed", 409], ["row_unsigned", 409],
+    ["grant_invalid", 422], ["row_sig_invalid", 422], ["user_keys_invalid", 422], ["pair_quota_exceeded", 413],
+  ];
+  for (const [code, status] of sharing) {
+    assert.equal(statuses[code], status, code);
+    assert.equal(STATUS_OF[code], status, code);
+    assert.equal(ERROR_STATUS[code], status, code);
+  }
+  // They close the list, after the codes of several accounts.
+  assert.deepEqual(codes.slice(-sharing.length), sharing.map(([code]) => code));
+  assert.equal(codes[codes.length - sharing.length - 1], "email_taken");
+});
+
+test("sharing_lists_have_their_caps", () => {
+  const outgoing = parseFile("outgoing_res.json");
+  const page = (shares, items) =>
+    JSON.stringify({ shares: Array(shares).fill(outgoing.shares[0]), items: Array(items).fill(outgoing.items[0]) });
+  assert.equal(readWire("outgoing_res", page(MAX_SHARES_OUT, MAX_OUTGOING_ITEMS)).items.length, MAX_OUTGOING_ITEMS);
+  assert.equal(refusalOf(() => readWire("outgoing_res", page(MAX_SHARES_OUT + 1, 0))), "bad_request");
+  assert.equal(refusalOf(() => readWire("outgoing_res", page(0, MAX_OUTGOING_ITEMS + 1))), "bad_request");
+  const received = parseFile("inbox_res.json").shares[0];
+  const inbox = (n) => JSON.stringify({ shares: Array(n).fill(received) });
+  assert.equal(readWire("inbox_res", inbox(MAX_SHARES_IN)).shares.length, MAX_SHARES_IN);
+  assert.equal(refusalOf(() => readWire("inbox_res", inbox(MAX_SHARES_IN + 1))), "bad_request");
+
+  // A stop: 10 shares in `stop` and `reseal` together, each once; a resume reseals 1 to 10.
+  const base = parseFile("stop_req.json");
+  const ids = (n, kind) => Array.from({ length: n }, (_, i) => `${kind.repeat(30)}${i.toString(16).padStart(2, "0")}`);
+  const reseals = (n) => ids(n, "7").map((share_id) => ({ ...base.reseal[0], share_id }));
+  const stop = (stopped, kept) => JSON.stringify({ ...base, stop: ids(stopped, "6"), reseal: reseals(kept) });
+  for (const [stopped, kept] of [[0, 0], [10, 0], [0, 10], [3, 7], [1, 0]]) {
+    checkStep("stop_req", readWire("stop_req", stop(stopped, kept)));
+  }
+  for (const [stopped, kept] of [[11, 0], [0, 11]]) {
+    assert.equal(refusalOf(() => readWire("stop_req", stop(stopped, kept))), "bad_request", `${stopped} ${kept}`);
+  }
+  for (const [stopped, kept] of [[4, 7], [10, 1]]) {
+    const value = readWire("stop_req", stop(stopped, kept));
+    assert.equal(refusalOf(() => checkStep("stop_req", value)), "bad_request", `${stopped} ${kept}`);
+  }
+  const resume = parseFile("resume_req.json");
+  const resumed = (n) => JSON.stringify({ ...resume, reseal: reseals(n) });
+  checkStep("resume_req", readWire("resume_req", resumed(1)));
+  checkStep("resume_req", readWire("resume_req", resumed(10)));
+  assert.equal(refusalOf(() => checkStep("resume_req", readWire("resume_req", resumed(0)))), "bad_request");
+  assert.equal(refusalOf(() => readWire("resume_req", resumed(11))), "bad_request");
+});
+
+test("sharing_generations_emails_and_books_have_their_bounds", () => {
+  // A key generation is 1 to 2^32 - 1: out of it is `user_keys_invalid` for the user keys and a plain bad
+  // request for a share; a value that is no wire integer is always a plain bad request.
+  const own = parseFile("user_keys_put_req.json");
+  const keysAt = (key_generation) => JSON.stringify({ ...own, key_generation });
+  for (const good of [1, MAX_KEY_GENERATION]) assert.equal(readWire("user_keys_put_req", keysAt(good)).key_generation, good);
+  for (const [bad, code] of [[0, "user_keys_invalid"], [MAX_KEY_GENERATION + 1, "user_keys_invalid"], [-1, "bad_request"], ["1", "bad_request"]]) {
+    assert.equal(refusalOf(() => readWire("user_keys_put_req", keysAt(bad))), code, String(bad));
+  }
+  assert.equal(refusalOf(() => readWire("user_keys_put_req", '{"key_generation":9007199254740992}')), "bad_request");
+  const share = parseFile("share_create_req.json");
+  for (const bad of [0, MAX_KEY_GENERATION + 1]) {
+    assert.equal(refusalOf(() => readWire("share_create_req", JSON.stringify({ ...share, key_generation: bad }))), "bad_request");
+  }
+
+  // An e-mail is 1 to 254 bytes, not characters.
+  const lookup = (email) => JSON.stringify({ email });
+  assert.ok(readWire("lookup_req", lookup("a".repeat(254))));
+  assert.ok(readWire("lookup_req", lookup("é".repeat(127))), "254 bytes");
+  for (const bad of ["", "a".repeat(255), `${"é".repeat(127)}a`]) {
+    assert.equal(refusalOf(() => readWire("lookup_req", lookup(bad))), "bad_request", String(bad.length));
+  }
+
+  // A contact book is 1 to 65 536 bytes; a larger one is `too_large`.
+  const book = (n) => JSON.stringify({ base_rev: 0, blob: b64u.encode(new Uint8Array(n).fill(7)) });
+  assert.ok(readWire("contacts_put_req", book(1)));
+  assert.ok(readWire("contacts_put_req", book(MAX_CONTACTS_BLOB)));
+  assert.equal(refusalOf(() => readWire("contacts_put_req", book(0))), "bad_request");
+  assert.equal(refusalOf(() => readWire("contacts_put_req", book(MAX_CONTACTS_BLOB + 1))), "too_large");
+});
+
+test("a_device_reads_the_sharing_answers_and_drops_unknown_fields_at_every_depth", () => {
+  // The extension reads these answers with `unknown: "ignore"` (see the top of src/wire.mjs).
+  const inbox = parseFile("inbox_res.json");
+  const later = {
+    shares: [{ ...inbox.shares[0], later: 1, sharer_keys: { ...inbox.shares[0].sharer_keys, later: 2 } }],
+    later: 3,
+  };
+  assert.equal(JSON.stringify(readWire("inbox_res", JSON.stringify(later), { unknown: "ignore" })), JSON.stringify(inbox));
+  assert.equal(refusalOf(() => readWire("inbox_res", JSON.stringify(later))), "bad_request");
+  const outgoing = parseFile("outgoing_res.json");
+  const more = { ...outgoing, items: outgoing.items.map((item) => ({ ...item, later: true })) };
+  assert.equal(JSON.stringify(readWire("outgoing_res", JSON.stringify(more), { unknown: "ignore" })), JSON.stringify(outgoing));
+  // A known field with a wrong value is refused as before.
+  const bad = { ...inbox, shares: [{ ...inbox.shares[0], ik_seal: "AA" }] };
+  assert.equal(refusalOf(() => readWire("inbox_res", JSON.stringify(bad), { unknown: "ignore" })), "bad_request");
 });

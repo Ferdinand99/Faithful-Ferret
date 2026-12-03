@@ -24,6 +24,12 @@
 // same way): the name, the 30 days and "Undo". The line goes when the vault locks and when a form opens (it would cover
 // the form's foot); an Undo that waits then still goes on in the background, and the list shows the item when it is read
 // again.
+//
+// Sharing: an own item the background says can be shared (`shareable`) has "Share" next to "Edit", and the
+// view says how many people it is shared with (`shared_out`, from the sharer's side, FE7: the person who shares keeps "Edit").
+// "Share" opens the share dialog (shareDialog.mjs) over the popup; an item someone else shares with the user has neither.
+// After a stop, "Change password now" opens the edit form of the item with a new generated password in it (FE8); the
+// stored password never comes to the popup. The lock closes the dialog.
 
 import { el, mount } from "../shared/dom.mjs";
 import { FEATURES } from "../shared/features.mjs";
@@ -31,6 +37,7 @@ import { EDIT_LIMITS, EDIT_REASONS } from "../shared/protocol.mjs";
 import { createCodeCard } from "./codeCard.mjs";
 import { createCopyMenu } from "./copyMenu.mjs";
 import { COPY_FIELDS, FILTER_TYPES, actionErrorKey } from "./popupFlow.mjs";
+import { closeDialogsIn, openShareDialog } from "./shareDialog.mjs";
 
 /** @typedef {import("./page.mjs").Texts} Texts */
 /** @typedef {import("./popupFlow.mjs").Row} Row */
@@ -44,7 +51,7 @@ const TOAST_MS = 4000;
 const TINTS = 6;
 
 /** The icons of the layout (popup.css draws each one as a mask in the text colour). */
-const ICONS = Object.freeze(["vault", "search", "filter", "copy", "open", "back", "more", "edit"]);
+const ICONS = Object.freeze(["vault", "search", "filter", "copy", "open", "back", "more", "edit", "share"]);
 
 /**
  * The item types the popup's edit form edits (itemFormFlow.mjs `EDIT_TYPES`, which this file cannot import: it is a file
@@ -102,6 +109,9 @@ function tintOf(name) {
   return `ff-tint-${n % TINTS}`;
 }
 
+/** A row that names an item only by a reference (the edit form a stop opens): nothing else of it is known here. @param {string} ref @returns {Row} */
+const refRow = (ref) => ({ ref, name: "", username: "", favorite: false, type: "login", site: false, hasTotp: false, insecure: false, frameId: null });
+
 /** The first letter of a name, for its tile. @param {string} name */
 const initialOf = (name) => ([...name.trim()][0] ?? "?").toLocaleUpperCase();
 
@@ -116,6 +126,8 @@ const initialOf = (name) => ([...name.trim()][0] ?? "?").toLocaleUpperCase();
  * }} EditParts what the item's view needs for "Edit" and the vault for "+ New" (a build with the `edit` feature): the
  *   form, the line after a deletion, the port, the generator's options, the host of the signed-in server, and the way to
  *   the web vault
+ * @typedef {{ flow: import("./sharingFlow.mjs").SharingFlow, openWebVault?: (() => void) | null }} ShareParts what the item's view
+ *   needs for "Share": the steps of sharing over the popup's port, and the way to the web vault (after a stop, without the edit form)
  */
 
 /**
@@ -126,12 +138,13 @@ const initialOf = (name) => ([...name.trim()][0] ?? "?").toLocaleUpperCase();
  *   onFilled: () => void,
  *   onGrant: (origin: string) => void,
  *   edit?: EditParts | null,
+ *   share?: ShareParts | null,
  *   timers?: { setTimeout(fn: () => void, ms: number): unknown, clearTimeout(id: any): void },
  * }} options `tabId` is the tab whose page the popup is about (null: none); `onFilled` runs after a fill worked;
  *   `onGrant` opens the tab that asks for a frame's host permission; `edit`: null in a build without the feature;
- *   `timers`: the clock of the search's delay (a test's own)
+ *   `share`: the share dialog's parts (null: no "Share"); `timers`: the clock of the search's delay (a test's own)
  */
-export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = null, timers = globalThis }) {
+export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = null, share = null, timers = globalThis }) {
   const t = texts.t;
   /** The filter by type that is on, or null. @type {string | null} */
   let type = null;
@@ -211,7 +224,11 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
           },
         })
       : null;
-  const root = el("div", { class: "ff-vault", "data-role": "vault" }, picker, searchRow, chips, body, trash?.root ?? null, toast);
+  /** Where the share dialog opens, over the popup. */
+  const dialogHost = el("div", { class: "ff-sharing-host", "data-role": "share-dialog-host" });
+  /** The share dialog that is open, if one is. @type {{ isOpen(): boolean } | null} */
+  let shareDialog = null;
+  const root = el("div", { class: "ff-vault", "data-role": "vault" }, picker, searchRow, chips, body, trash?.root ?? null, toast, dialogHost);
 
   /**
    * The search that still waits for the typing to stop is not made: the user picked from the list on show (a row's menu,
@@ -326,8 +343,18 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
         { class: "ff-row-text" },
         el("span", { class: "ff-row-name", "data-role": "row-name" }, name, row.favorite ? el("span", { class: "ff-star", role: "img", "aria-label": t("popup.item.favorite") }, " ★") : null),
         row.username !== "" ? el("span", { class: "ff-row-user", "data-role": "row-user" }, row.username) : null,
+        sharedMark(row.sharedBy),
       ),
     ];
+  }
+
+  /**
+   * "Shared by <e-mail>" on a row or an item another account shares with the user (read only), or nothing for an own item.
+   * @param {unknown} by
+   */
+  function sharedMark(by) {
+    if (typeof by !== "string" || by === "") return null;
+    return el("span", { class: "ff-row-shared", "data-role": "shared-by", dir: "auto" }, t("popup.item.shared_by", { email: by }));
   }
 
   /**
@@ -639,7 +666,10 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
       el(
         "section",
         { class: "ff-item", "data-role": "item-view" },
-        el("div", { class: "ff-item-top" }, back, editButton(row, view)),
+        el("div", { class: "ff-item-top" }, back, el("span", { class: "ff-item-actions" }, shareButton(row, view), editButton(row, view))),
+        sharedMark(typeof view.shared_by === "string" ? view.shared_by : row.sharedBy),
+        sharedOut(view),
+        ...keyWarnings(view),
         editReason(view),
         el("div", { class: "ff-item-head" }, el("span", { class: `ff-tile ${tintOf(name)}`, "aria-hidden": "true" }, initialOf(name)), el("h2", { class: "ff-item-name", "data-role": "item-name" }, name, view.favorite ? el("span", { class: "ff-star", role: "img", "aria-label": t("popup.item.favorite") }, " ★") : null)),
         copyable.includes("username") ? valueRow("username", typeof view.username === "string" ? view.username : "") : null,
@@ -684,6 +714,58 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
   }
 
   /**
+   * "Share" at the top of an own item's view, when the background says it can be shared (never on an item someone else shares
+   * with the user). It opens the share dialog over the popup; after a share or a stop the view is read again when the dialog
+   * closes (its count of people).
+   * @param {Row} row @param {any} view
+   */
+  function shareButton(row, view) {
+    if (share === null || view?.shareable !== true) return null;
+    const button = el("button", { type: "button", class: "ff-edit-open ff-share-open", "data-role": "item-share" }, icon("share"), t("sharing.item.share"));
+    button.addEventListener("click", () => {
+      closeDialogsIn(dialogHost);
+      let changed = false;
+      shareDialog = openShareDialog({
+        t, host: dialogHost, flow: share.flow, ref: row.ref, opener: button,
+        changePassword: canEdit ? (editRef) => void openForm(refRow(editRef), { generate: true }) : null,
+        openWebVault: share.openWebVault ?? null,
+        onChanged: () => {
+          changed = true;
+        },
+        onClose: () => {
+          shareDialog = null;
+          if (changed && showing === "item" && form === null) void showItem(row);
+        },
+      });
+    });
+    return button;
+  }
+
+  /** "Shared with N people" on an own item that is shared (`shared_out`), or nothing. @param {any} view */
+  function sharedOut(view) {
+    const count = view?.shared_out;
+    if (typeof count !== "number" || count < 1) return null;
+    return el("p", { class: "ff-hint ff-item-shared-out", "data-role": "item-shared-out" }, t(count === 1 ? "sharing.item.shared_with_one" : "sharing.item.shared_with_many", { count }));
+  }
+
+  /**
+   * A key that changed, on the item, both ways (`key_warnings`): on an own item, each person it is shared with whose key
+   * changed or is refused, or who is no longer a contact (the next stop or share of the item ends their share); on an item
+   * shared with the user, the person who shares it (compare the codes again on the Sharing page), and whether the item shows
+   * its last good copy because what the server shows now did not check out.
+   * @param {any} view
+   */
+  function keyWarnings(view) {
+    const own = typeof view?.shared_by !== "string";
+    const whys = own ? ["changed", "refused", "unverified"] : ["changed", "refused", "kept"];
+    const list = Array.isArray(view?.key_warnings) ? view.key_warnings.slice(0, 10) : [];
+    return list
+      .filter((/** @type {any} */ w) => typeof w?.email === "string" && whys.includes(w.why))
+      .map((/** @type {any} */ w) => el("p", { class: "ff-sharing-warn", "data-role": "item-key-warning", "data-why": w.why },
+        t(`sharing.item.key_${w.why}_${own ? "out" : "in"}`, { email: w.email })));
+  }
+
+  /**
    * Why an item cannot be edited here, when the background says so (or the item is of a type the popup's form does not
    * edit yet), and the way to the web vault where the item can be changed there. A refusal without a reason gets the
    * plain "cannot be edited here".
@@ -709,10 +791,11 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
 
   /**
    * The edit form of an item in place of its view: asked for with the row's reference, which the background turns into an
-   * edit reference bound to the item and the revision it has now.
-   * @param {Row} row
+   * edit reference bound to the item and the revision it has now. `generate`: a login's password field gets a new generated
+   * password as the form opens ("Change password now" after a stop; the stored one never comes here).
+   * @param {Row} row @param {{ generate?: boolean }} [how]
    */
-  async function openForm(row) {
+  async function openForm(row, { generate = false } = {}) {
     if (!canEdit || edit === null) return;
     settleSearch();
     generation += 1;
@@ -750,6 +833,7 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
       start: reply,
       options: edit.options,
       serverHost: edit.serverHost ?? "",
+      generate,
       onCancel: () => void showItem(row),
       onReopen: () => void openForm(row),
       onSaved: ({ pending }) => {
@@ -880,13 +964,27 @@ export function createVaultList({ texts, list, tabId, onFilled, onGrant, edit = 
     reload,
     focus: () => input.focus(),
     /** Whether the user is in the middle of something the list must not be built again under (the edit form among them). */
-    busy: () => form !== null || showing === "form" || openMenu !== null || !filterMenu.hidden || body.querySelector('[data-role="item-view"]') !== null,
+    busy: () =>
+      form !== null || showing === "form" || openMenu !== null || !filterMenu.hidden || shareDialog?.isOpen() === true || body.querySelector('[data-role="item-view"]') !== null,
+    /**
+     * "Change password now" after a stop on the Sharing page: the edit form of the item the stop named (`editRef`, a reference of
+     * this popup's session), with a new generated password in it.
+     * @param {string} editRef
+     */
+    changePassword: (editRef) => {
+      if (!canEdit) return;
+      closeDialogsIn(dialogHost);
+      void openForm(refRow(editRef), { generate: true });
+    },
     /** Empties the edit form, if one is open, and hides the line after a deletion (the vault locked, another view is shown, the popup closes). */
     wipe: () => {
       // An answer to "Edit" that is still on its way builds nothing after this.
       generation += 1;
       endForm();
       trash?.hide();
+      // The share dialog: its e-mails, codes and references go with the lock.
+      closeDialogsIn(dialogHost);
+      shareDialog = null;
     },
   };
 }

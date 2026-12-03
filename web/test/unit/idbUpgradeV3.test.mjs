@@ -1,4 +1,4 @@
-// Opening a database of version 2 at version 3: one new store (`device_keys`),
+// Opening a database of version 2 at the current version: the stores of the later versions (`device_keys`, `shared`) are new,
 // and every record of version 2 is as it was (every golden record of
 // test/fixtures/stored/v2/ is written by the version-2 schema first).
 import assert from "node:assert/strict";
@@ -138,11 +138,11 @@ test("idb_upgrade_adds_one_store_and_keeps_every_record", async () => {
   old.close();
 
   const store = await openStore(factory, "ferret", IDBKeyRange);
-  assert.equal(DB_VERSION, 3);
-  assert.equal(store.db.version, 3);
-  // One store more, and only that one.
-  assert.deepEqual(sorted(store.db.objectStoreNames), sorted([...Object.keys(V2), "device_keys"]));
-  assert.deepEqual(sorted(STORES), sorted([...Object.keys(V2), "device_keys"]));
+  assert.ok(DB_VERSION >= 3);
+  assert.equal(store.db.version, DB_VERSION);
+  // The stores of the later versions are new, and only those.
+  assert.deepEqual(sorted(store.db.objectStoreNames), sorted([...Object.keys(V2), "device_keys", "shared"]));
+  assert.deepEqual(sorted(STORES), sorted([...Object.keys(V2), "device_keys", "shared"]));
   const after = await dump(store.db, [...Object.keys(V2), "device_keys"]);
   assert.deepEqual(after.device_keys, { keyPath: "serverUrl", autoIncrement: false, indexes: [], keys: [], values: [] });
 
@@ -180,7 +180,7 @@ test("idb_upgrade_adds_one_store_and_keeps_every_record", async () => {
 
   // Opening it again changes nothing more.
   const again = await openStore(factory, "ferret", IDBKeyRange);
-  assert.equal(again.db.version, 3);
+  assert.equal(again.db.version, DB_VERSION);
   assert.deepEqual(sorted(again.db.objectStoreNames), sorted(STORES));
   again.close();
 });
@@ -197,7 +197,7 @@ test("a_tab_on_version_2_is_closed_by_the_upgrade_to_version_3", async () => {
     new Promise((_, reject) => setTimeout(() => reject(new Error("the upgrade was blocked by the old tab")), 2000)),
   ]);
   assert.equal(closed, 1, "the old tab was told");
-  assert.equal(opened.db.version, 3);
+  assert.equal(opened.db.version, DB_VERSION);
   assert.deepEqual((await dump(opened.db, ["settings"])).settings.values, ["kept"]);
   opened.close();
 });

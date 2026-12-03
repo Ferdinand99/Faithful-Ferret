@@ -229,6 +229,16 @@ pub(crate) fn tlv() -> Result<Vec<u8>, Error> {
         vec![Field::U8(0x14, 5)],
     ));
     cases.push(tlv_case(
+        "tlv/tag/recipient_id",
+        "tag 0x15 recipient_id (delivery 2)",
+        vec![Field::Bytes(0x15, pattern(0x50, 16))],
+    ));
+    cases.push(tlv_case(
+        "tlv/tag/share_id",
+        "tag 0x16 share_id (delivery 2)",
+        vec![Field::Bytes(0x16, pattern(0x70, 16))],
+    ));
+    cases.push(tlv_case(
         "tlv/tag/vk_epoch",
         "tag 0x20 vk_epoch",
         vec![Field::U64(0x20, 7)],
@@ -247,6 +257,11 @@ pub(crate) fn tlv() -> Result<Vec<u8>, Error> {
         "tlv/tag/seq",
         "tag 0x23 seq",
         vec![Field::U64(0x23, 4_294_967_296)],
+    ));
+    cases.push(tlv_case(
+        "tlv/tag/key_generation",
+        "tag 0x24 key_generation (delivery 2, the largest valid value)",
+        vec![Field::U64(0x24, 4_294_967_295)],
     ));
     let mut kdf = Vec::new();
     for v in [65_536u32, 3, 1] {
@@ -296,6 +311,16 @@ pub(crate) fn tlv() -> Result<Vec<u8>, Error> {
         "tlv/tag/header",
         "tag 0x39 header (stored verbatim)",
         vec![Field::Bytes(0x39, pattern(0xe0, 10))],
+    ));
+    cases.push(tlv_case(
+        "tlv/tag/s_public",
+        "tag 0x3a s_public (delivery 2: pk_s)",
+        vec![Field::Bytes(0x3a, pattern(0x90, 32))],
+    ));
+    cases.push(tlv_case(
+        "tlv/tag/x_public",
+        "tag 0x3b x_public (delivery 2: pk_x)",
+        vec![Field::Bytes(0x3b, pattern(0xb0, 32))],
     ));
 
     // Values.

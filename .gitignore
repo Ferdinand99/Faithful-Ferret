@@ -35,3 +35,6 @@ node_modules/
 
 # The WebAssembly package built from the tree for test builds (scripts/lanbox-wasm.sh --tree)
 /wasm-package/
+
+# The client sources of the release the upgrade drill starts from (scripts/lanbox-ferret-test.sh upgrade-drill)
+/.upgrade-release-*/

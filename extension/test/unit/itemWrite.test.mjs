@@ -935,3 +935,16 @@ test("field_labels_match_the_importer_and_the_web_vault", async () => {
   // In English they are the importer's own defaults, too.
   for (const id of ids) assert.equal(FIELD_LABELS.en[/** @type {keyof typeof FIELD_LABELS.en} */ (id)], DEFAULT_LABELS[id], id);
 });
+
+test("undo_of_an_item_that_may_have_been_shared_waits_for_the_sharing_keys", async () => {
+  // The engine's seam brings a deleted item back under a fresh item key, which needs the user keys: until they are open the
+  // engine holds the restore (and makes it once they are), and Undo says so.
+  const w = await writerOver([stored(1, { name: "Example" })]);
+  await w.writer.remove({ itemId: idOf(1), rev: 1 });
+  w.verify();
+  w.engine.restoreFromTrash = async () => {
+    throw Object.assign(new Error("sharing_keys"), { code: "sharing_keys" });
+  };
+  await assert.rejects(w.writer.undo(idOf(1)), { code: "sharing_keys" });
+  assert.equal(w.trash.size, 1, "the item stays in the trash");
+});

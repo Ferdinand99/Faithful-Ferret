@@ -72,6 +72,7 @@
   "sync.item.error.not_found": "This item does not wait for a choice any more. Nothing was done.",
   "sync.item.error.not_offered": "This list is out of date. Open it again.",
   "sync.item.error.not_shown": "Look at both versions again before you choose. Nothing was done.",
+  "sync.item.error.sharing_keys": "The item may be shared, so this version is kept under a new key, which needs your sharing keys. It is kept as soon as they are open.",
   "sync.item.error.sync_not_running": "Sync is not running. Unlock the vault first.",
   "sync.item.error.unknown": "That did not work. Nothing was changed on this device.",
   "sync.item.error.vault_locked": "The vault is locked. Unlock it and try again.",
@@ -153,5 +154,6 @@
   "sync.warning.trash_copy_skipped": "The server deleted an item, and no copy of it could be put in the trash on this device. The deletion was still applied here. The item cannot be restored from the trash on this device.",
   "sync.warning.unexpected_rev": "The server saved a change under an unexpected version number.",
   "sync.warning.unknown": "Sync found something on the server that is not right. Nothing was deleted on this device.",
-  "sync.warning.verify_deferred": "Checkpoint checks are paused. An item that the server hid was uploaded again from this device, so the server's checkpoint cannot be compared with it until the item has been changed past its old version. No checkpoints are uploaded meanwhile. Nothing was deleted."
+  "sync.warning.verify_deferred": "Checkpoint checks are paused. An item that the server hid was uploaded again from this device, so the server's checkpoint cannot be compared with it until the item has been changed past its old version. No checkpoints are uploaded meanwhile. Nothing was deleted.",
+  "sync.item.error.shared_read_only": "This item is shared with you. Only the person who shares it can change it."
 }

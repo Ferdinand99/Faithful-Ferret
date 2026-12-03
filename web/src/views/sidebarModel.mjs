@@ -14,7 +14,7 @@ const HEADINGS = Object.freeze({
 
 /** The icons the menu draws (styles/shell.css has one picture for each). */
 export const ICONS = Object.freeze([
-  "plus", "items", "star", "folder", "generator", "health", "transfer", "trash",
+  "plus", "items", "star", "shared", "folder", "generator", "health", "transfer", "trash",
 ]);
 
 /**
@@ -24,7 +24,7 @@ export const ICONS = Object.freeze([
  * @property {string} icon one of ICONS
  * @property {string} role the `data-role` of the link, `nav-` and lower-case letters
  * @property {string} [title] an i18n key; the route's own title when not given
- * @property {"all" | "favorites"} [count] a number shown beside the entry
+ * @property {"all" | "favorites" | "shared"} [count] a number shown beside the entry
  * @property {readonly string[]} [activeFor] more paths that belong to this entry (whole pages, or `/x/` for everything below `/x`)
  *
  * @typedef {object} SidebarEntry
@@ -35,7 +35,7 @@ export const ICONS = Object.freeze([
  * @property {string | null} href `#/path`, or null for an entry that is not a link
  * @property {string} role
  * @property {number | null} count
- * @property {"all" | "favorites" | null} countKey which number it shows, so that it can change in place
+ * @property {"all" | "favorites" | "shared" | null} countKey which number it shows, so that it can change in place
  * @property {number} depth how far a folder stands below a pinned one (0 for everything else)
  * @property {readonly string[]} paths what makes it the current entry
  * @property {string | null} folder the name of a pinned folder (what unpinning needs), else null
@@ -63,19 +63,23 @@ function isMeta(value) {
     && typeof meta.role === "string" && ROLE.test(meta.role)
     && (meta.order === undefined || Number.isFinite(meta.order))
     && (meta.title === undefined || typeof meta.title === "string")
-    && (meta.count === undefined || meta.count === "all" || meta.count === "favorites")
+    && (meta.count === undefined || meta.count === "all" || meta.count === "favorites" || meta.count === "shared")
     && (meta.activeFor === undefined || (Array.isArray(meta.activeFor) && meta.activeFor.every((/** @type {unknown} */ p) => typeof p === "string" && PATH.test(p))));
 }
 
 /**
- * The counts that entries show.
- * @param {readonly { id: string, favorite?: boolean }[]} items
+ * The counts that entries show. The items other accounts share with the user count in "All items" and in "Shared with me".
+ * @param {readonly { id: string, favorite?: boolean, shared?: unknown }[]} items
  * @param {string} [manifestId] a row that is never an item
- * @returns {{ all: number, favorites: number }}
+ * @returns {{ all: number, favorites: number, shared: number }}
  */
 export function countItems(items, manifestId = "") {
   const real = items.filter((item) => item.id !== manifestId);
-  return { all: real.length, favorites: real.filter((item) => item.favorite === true).length };
+  return {
+    all: real.length,
+    favorites: real.filter((item) => item.favorite === true).length,
+    shared: real.filter((item) => item.shared !== null && typeof item.shared === "object").length,
+  };
 }
 
 /**
@@ -131,14 +135,14 @@ export function pinnedTree(folders, pinned) {
  * The menu.
  * @param {{
  *   routes: readonly any[],
- *   counts?: { all: number, favorites: number },
+ *   counts?: { all: number, favorites: number, shared?: number },
  *   folders?: readonly { id: string, name: string, parentId?: string | null }[],
  *   pinned?: readonly string[],
  *   folderHref?: (id: string) => string,
  * }} options `pinned` holds the names of the pinned folders; `folderHref` is where a folder entry leads
  * @returns {SidebarSection[]}
  */
-export function sidebarModel({ routes, counts = { all: 0, favorites: 0 }, folders = [], pinned = [], folderHref = (id) => `#/folders/${id}` }) {
+export function sidebarModel({ routes, counts = { all: 0, favorites: 0, shared: 0 }, folders = [], pinned = [], folderHref = (id) => `#/folders/${id}` }) {
   /** @type {Record<string, { order: number, entry: SidebarEntry }[]>} */
   const bySection = { primary: [], main: [], pinned: [], tools: [], manage: [] };
   for (const route of routes) {
@@ -150,7 +154,7 @@ export function sidebarModel({ routes, counts = { all: 0, favorites: 0 }, folder
       order: meta.order ?? 100,
       entry: {
         id: route.path, kind: "link", label: title, icon: meta.icon, href: `#${route.path}`, role: meta.role,
-        count: meta.count ? counts[meta.count] : null, countKey: meta.count ?? null, depth: 0, paths: [route.path, ...(meta.activeFor ?? [])], folder: null,
+        count: meta.count ? counts[meta.count] ?? 0 : null, countKey: meta.count ?? null, depth: 0, paths: [route.path, ...(meta.activeFor ?? [])], folder: null,
       },
     });
   }

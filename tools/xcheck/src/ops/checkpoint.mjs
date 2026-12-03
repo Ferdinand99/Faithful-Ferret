@@ -49,7 +49,7 @@ ops['checkpoint.verify'] = ({ input }) => {
 };
 
 // ---- mutation proofs (section 4.6) -----------------------------------------------------------
-const AUTH_OPS = ['unlock-method.add', 'unlock-method.remove', 'unlock-method.password.put', 'unlock-method.recovery.put', 'rekey'];
+const AUTH_OPS = ['unlock-method.add', 'unlock-method.remove', 'unlock-method.password.put', 'unlock-method.recovery.put', 'rekey', 'user-keys.put'];
 
 export function proofMessage(lab, op, accountId, nonce, vkEpoch, body) {
   return tlvs(label(lab), fBytes(T.op, ascii(op)), fBytes(T.account_id, accountId), fBytes(T.nonce, nonce), fU64(T.vk_epoch, vkEpoch), fBytes(T.hash, sha256(body)));

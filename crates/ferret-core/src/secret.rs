@@ -162,6 +162,10 @@ secret_types! {
     KDel, 32;
     /// Key for the manifest.
     KMeta, 32;
+    /// Key for the contact book (`K_contacts`, delivery 2).
+    KContacts, 32;
+    /// Key for the device's sharing record at rest (`K_record`, delivery 2).
+    KRecord, 32;
     /// Seed for the authentication key pair.
     AuthSeed, 32;
     /// Content key of an export file (EK).

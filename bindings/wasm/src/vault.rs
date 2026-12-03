@@ -20,6 +20,7 @@ use crate::convert::{
 use crate::error::{Fail, Res, run};
 use crate::item::{DraftDto, ViewDto, build_body};
 use crate::pin::{checked_pin, pin_wrap_out, timed};
+use crate::sharing::Sharing;
 use ferret_core::{
     AuthOp, Checkpoint, CheckpointEntry, Error, ExportDraft, ExportItem, ItemBody, ItemId, Kek,
     KsfProfile, Manifest, ManifestRow, MethodId, OsRng, PinProfile, Pinned, PinnedField, PrfOutput,
@@ -38,12 +39,28 @@ use zeroize::Zeroizing;
 /// body in WASM memory.
 pub(crate) const MAX_OPEN: usize = 4_096;
 
-/// An item that is open: its decrypted body and the envelope it came from
-/// (kept so that an edit can keep the item key).
+/// An item that is open: its decrypted body and the row it came from (the
+/// envelope is kept so that an edit can keep the item key; the revision and
+/// the tag so that a share can seal and sign exactly that row).
 pub(crate) struct OpenItem {
     pub(crate) item_id: ItemId,
     pub(crate) envelope: Vec<u8>,
     pub(crate) body: ItemBody,
+    pub(crate) rev: u64,
+    pub(crate) tag: [u8; 32],
+    /// The number of the opened share (`share_open`) this item came through,
+    /// for an item another account shared with this one; it is never written.
+    pub(crate) shared: Option<u32>,
+}
+
+impl OpenItem {
+    /// `shared_read_only` for an item of another account.
+    pub(crate) fn writable(&self) -> Res<&Self> {
+        match self.shared {
+            Some(_) => Err(Fail::SharedReadOnly),
+            None => Ok(self),
+        }
+    }
 }
 
 /// Secrets of an account setup, kept so the user can be shown the recovery
@@ -137,9 +154,26 @@ pub(crate) struct Inner {
     pub(crate) import: Option<Vec<ExportItem>>,
     pub(crate) passkey: Option<PendingPasskey>,
     pub(crate) grant: Option<ReauthGrant>,
+    /// The user keys, the contact book, the device's sharing record and the
+    /// opened shares (see `sharing`).
+    pub(crate) sharing: Sharing,
 }
 
 impl Inner {
+    /// `shared_read_only` when `id` is the id of an item another account
+    /// shared with this one (an opened share, or an open item from one).
+    pub(crate) fn check_own_id(&self, id: &ItemId) -> Res<()> {
+        let shared = self
+            .items
+            .values()
+            .any(|i| i.shared.is_some() && i.item_id == *id)
+            || self.sharing.holds_shared_item(id);
+        if shared {
+            return Err(Fail::SharedReadOnly);
+        }
+        Ok(())
+    }
+
     /// A handle that is not in use. Item handles and the handle of a pending
     /// passkey share one space, so none is handed out twice.
     pub(crate) fn new_handle(&mut self) -> Res<u32> {
@@ -192,6 +226,7 @@ impl Vault {
                 import: None,
                 passkey: None,
                 grant: None,
+                sharing: Sharing::new(),
             })),
         }
     }
@@ -481,12 +516,16 @@ impl Vault {
         run(|| {
             let id = ItemId::from_bytes(arr(&item_id)?);
             let inner = self.inner_mut()?;
-            let decoded =
-                decrypt_item(&inner.vault, id, js_u64(rev)?, &envelope, &arr::<32>(&tag)?)?;
+            let tag = arr::<32>(&tag)?;
+            let rev = js_u64(rev)?;
+            let decoded = decrypt_item(&inner.vault, id, rev, &envelope, &tag)?;
             inner.open(OpenItem {
                 item_id: id,
                 envelope,
                 body: decoded.body,
+                rev,
+                tag,
+                shared: None,
             })
         })
     }
@@ -521,9 +560,9 @@ impl Vault {
     /// `reveal_password_history`); `[]` for an item without history.
     pub fn item_view(&self, handle: u32) -> Result<JsValue, JsValue> {
         run(|| {
-            let body = &self.inner()?.item(handle)?.body;
-            let view = body.view();
-            to_js(&ViewDto::of(&view, body))
+            let item = self.inner()?.item(handle)?;
+            let view = item.body.view();
+            to_js(&ViewDto::of(&view, &item.body).shared(item.shared.is_some()))
         })
     }
 
@@ -685,6 +724,9 @@ impl Vault {
     /// `folder_too_long`, `folder_bad_character`, `folder_too_many` and
     /// `folder_duplicate`, and nothing is sealed. An entry that is not a
     /// string is `invalid_input`.
+    ///
+    /// An item another account shared with this one (its handle, or its id
+    /// without one) is `shared_read_only`: the recipient never writes it.
     pub fn encrypt_item(
         &mut self,
         item_id: Vec<u8>,
@@ -699,9 +741,10 @@ impl Vault {
             let now = js_time(now_ms)?;
             let draft: DraftDto = from_js(draft)?;
             let inner = self.inner_mut()?;
+            inner.check_own_id(&id)?;
             let (body, envelope) = match existing_handle {
                 Some(h) => {
-                    let open = inner.item(h)?;
+                    let open = inner.item(h)?.writable()?;
                     if open.item_id != id {
                         return Err(Fail::Input);
                     }
@@ -724,6 +767,8 @@ impl Vault {
             if let Some(open) = existing_handle.and_then(|h| inner.items.get_mut(&h)) {
                 open.envelope = sealed.envelope;
                 open.body = body;
+                open.rev = sealed.rev;
+                open.tag = sealed.tag;
             }
             Ok(out)
         })
@@ -754,6 +799,7 @@ impl Vault {
     /// credential id, and the relying party has one credential for it. The
     /// caller does not offer a copy of such an item. `now_ms` is the time of
     /// the write in unix milliseconds.
+    /// An item another account shared with this one is `shared_read_only`.
     ///
     /// Spec: Fase 1 § 8.5 ("Keep both" creates a new item), § 4.4 (an item
     /// key per item), § 5.1 (the envelope).
@@ -768,7 +814,7 @@ impl Vault {
             let new_id = ItemId::from_bytes(arr(&new_item_id)?);
             let now = js_time(now_ms)?;
             let inner = self.inner_mut()?;
-            let open = inner.item(handle)?;
+            let open = inner.item(handle)?.writable()?;
             if new_id == open.item_id || new_id == ItemId::MANIFEST {
                 return Err(Fail::Input);
             }
@@ -784,14 +830,16 @@ impl Vault {
     }
 
     /// The tombstone of a deleted item at revision `rev`: `{ rev, tomb }`.
+    ///
+    /// The id of an item another account shared with this one (an opened
+    /// share, or an open item from one) is `shared_read_only`.
     pub fn make_tombstone(&self, item_id: Vec<u8>, rev: f64) -> Result<JsValue, JsValue> {
         run(|| {
-            let t = make_tombstone(
-                &mut OsRng,
-                self.unlocked()?,
-                ItemId::from_bytes(arr(&item_id)?),
-                js_u64(rev)?,
-            )?;
+            let id = ItemId::from_bytes(arr(&item_id)?);
+            let rev = js_u64(rev)?;
+            let inner = self.inner()?;
+            inner.check_own_id(&id)?;
+            let t = make_tombstone(&mut OsRng, &inner.vault, id, rev)?;
             to_js(&TombDto {
                 rev: t.rev,
                 tomb: t.tomb,
@@ -1265,6 +1313,13 @@ impl Vault {
     /// and the new recovery key can be shown with `reveal_recovery_code`. Call
     /// it after the old vault has signed the request (`auth_sign("rekey")`)
     /// and the server has accepted it.
+    ///
+    /// The device's sharing record and the contact book stay open across the
+    /// rekey: seal them again under the new vault key (`sharing_record_seal`
+    /// and `contacts_seal`) and store and upload what they return, so neither
+    /// is left behind under the old key (Fase 1 § 4.5, § 4.7). A rekey never
+    /// runs for an account with user keys or shares (the core refuses it), so
+    /// there are none to carry.
     pub fn rekey_commit(&mut self) -> Result<(), JsValue> {
         run(|| {
             let inner = self.inner_mut()?;
@@ -1276,6 +1331,7 @@ impl Vault {
             inner.import = None;
             inner.passkey = None;
             inner.grant = None;
+            inner.sharing.after_rekey();
             Ok(())
         })
     }

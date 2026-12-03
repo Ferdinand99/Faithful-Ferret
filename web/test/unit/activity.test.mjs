@@ -123,9 +123,9 @@ test("an_unknown_kind_shows_as_another_event", async () => {
       assert.equal(rows[1].getAttribute("data-kind"), "sign_in_code_issued");
     });
   }
-  // The known kinds are the seven of delivery 1.
+  // The known kinds are the seven of delivery 1 and `shares_ended` of delivery 2.
   assert.deepEqual([...EVENT_KINDS].sort(), [
-    "account_created", "account_disabled", "account_enabled", "server_restored", "sign_in_code_issued", "sign_in_code_redeemed", "signed_out_everywhere",
+    "account_created", "account_disabled", "account_enabled", "server_restored", "shares_ended", "sign_in_code_issued", "sign_in_code_redeemed", "signed_out_everywhere",
   ]);
 });
 

@@ -18,6 +18,15 @@
 import { b64u } from "./b64.mjs";
 import { checkStep, readJson, readWire, SHAPES } from "./wire.mjs";
 
+/** The routes of sharing: each needs `Ferret-Protocol: 1`, a GET too. */
+const SHARING_PREFIX = "/api/sharing/";
+
+/**
+ * The one signed write a device client makes: the account's user keys (`user-keys.put`, spec Fase 1 § 4.6, § 8.9 "The
+ * browser extension"). The server checks its proof against the device's binding; every other signed route takes a session.
+ */
+export const DEVICE_SIGNED = Object.freeze({ method: "PUT", path: "/api/sharing/keys/self" });
+
 /** Statuses the server answers for a request that retrying cannot fix. */
 const TERMINAL_STATUSES = Object.freeze([400, 403, 413, 422]);
 
@@ -87,6 +96,9 @@ function secondsOf(value) {
 /**
  * @typedef {object} CallOptions
  * @property {string} [shape] a key of the wire shapes (`wire.mjs`): the answer is checked against it
+ * @property {boolean} [empty] the route answers a success with no body (`200` or `201` and nothing else, as
+ *   `PUT /api/sharing/keys/self` and `PUT /api/sharing/row-sig` do): such an answer is `null`. Without it, a
+ *   success that is not JSON is `bad_response` (a proxy page)
  *
  * @typedef {object} Api
  * @property {(path: string, options?: CallOptions) => Promise<any>} get
@@ -215,8 +227,9 @@ export function createApi({ base = "", fetchImpl = fetch, timeoutMs = 60_000, au
       } else if (body !== undefined) {
         init.body = JSON.stringify(body);
       }
-    } else if (auth !== null) {
-      // A token request carries the protocol header on every method, GET too.
+    } else if (auth !== null || path.startsWith(SHARING_PREFIX)) {
+      // A token request carries the protocol header on every method, GET too; so does every request of sharing, whose
+      // routes need it on a GET as well (spec Fase 1 § 8.9).
       headers["Ferret-Protocol"] = "1";
     }
 
@@ -228,6 +241,17 @@ export function createApi({ base = "", fetchImpl = fetch, timeoutMs = 60_000, au
       }
       const ok = status >= 200 && status < 300;
       if (ok && status === 204) return null;
+      if (ok && options.empty === true && (status === 200 || status === 201)) {
+        /** @type {string} */
+        let rest;
+        try {
+          rest = await response.text();
+        } catch {
+          throw new ApiError(status, "bad_response", retryAfter);
+        }
+        if (rest === "") return null;
+        throw new ApiError(status, "bad_response", retryAfter);
+      }
 
       const media = (response.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
       /** @type {string} */
@@ -313,8 +337,8 @@ export function createApi({ base = "", fetchImpl = fetch, timeoutMs = 60_000, au
    * A write with a proof. The body is sent as the bytes it is: the proof is over those bytes, so the call never builds the
    * body from a value, and a retry sends the same array. A wrong length of the nonce or the proof is refused before anything
    * is sent (the server answers 400 and burns no nonce for it, but a request that cannot be right is not worth a trip).
-   * A device client makes no signed call (sensitive operations take the web vault's session only), so with `auth` it is
-   * refused before anything is sent.
+   * A device client makes one signed call only, the upload of the user keys (`DEVICE_SIGNED`): every other sensitive
+   * operation takes the web vault's session, so with `auth` any other signed call is refused before anything is sent.
    * @param {"PUT" | "POST" | "DELETE"} method
    * @param {string} path
    * @param {Uint8Array} bodyBytes
@@ -322,7 +346,9 @@ export function createApi({ base = "", fetchImpl = fetch, timeoutMs = 60_000, au
    * @param {CallOptions} [options]
    */
   async function sendSigned(method, path, bodyBytes, proof, options = {}) {
-    if (auth !== null) throw new TypeError("a device client makes no signed call");
+    if (auth !== null && (method !== DEVICE_SIGNED.method || path !== DEVICE_SIGNED.path)) {
+      throw new TypeError("a device client makes no signed call but the upload of the user keys");
+    }
     if (method !== "PUT" && method !== "POST" && method !== "DELETE") throw new TypeError("a signed call is a PUT, a POST or a DELETE");
     if (!(bodyBytes instanceof Uint8Array)) throw new TypeError("a signed call sends bytes");
     if (proof === null || typeof proof !== "object") throw new TypeError("a signed call has a nonce and a proof");

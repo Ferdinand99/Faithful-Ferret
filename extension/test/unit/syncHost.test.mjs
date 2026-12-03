@@ -140,8 +140,10 @@ test("a_halt_shows_retry_and_forget_in_the_popup_and_nothing_else", async () => 
 
   // Nothing else can be asked of a stopped sync than these: the older state is accepted only through its preview and
   // its accept (acceptOlder.test.mjs); nothing shows "what happened" or checks again. (`folder_names` is the save card's list of folders; the pattern finds "older" in it.)
+  // `sharing_accept_restore` is the Sharing page's own accept, for sharing only (the floors of shared items), of a restore
+  // the sync took by itself: the user's click on that page, never the sync's (shareFlow.test.mjs).
   const syncTypes = Object.keys(UI_TYPES).filter((type) => /sync|forget|restore|accept|older/.test(type)).sort();
-  assert.deepEqual(syncTypes, ["folder_names", "forget_preview", "forget_server", "sync_accept_older", "sync_items", "sync_older_preview", "sync_retry", "sync_state"]);
+  assert.deepEqual(syncTypes, ["folder_names", "forget_preview", "forget_server", "sharing_accept_restore", "sync_accept_older", "sync_items", "sync_older_preview", "sync_retry", "sync_state"]);
   const { readFile } = await import("node:fs/promises");
   const { join } = await import("node:path");
   const popupSource = await readFile(join((await pkg()).dir, "pages", "popup.mjs"), "utf8");

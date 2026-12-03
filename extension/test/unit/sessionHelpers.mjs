@@ -450,6 +450,16 @@ export function fakeEngines(behaviour = {}) {
       async syncNow() {
         engine.syncs += 1;
       },
+      // The choices held for the sharing keys (none unless a test holds some), made again once the keys are open.
+      held: /** @type {string[]} */ ([]),
+      retried: 0,
+      heldChoices: () => [...engine.held],
+      async retryHeld() {
+        engine.retried += 1;
+        const done = await (behaviour.retryHeld?.(engine) ?? [...engine.held]);
+        engine.held = engine.held.filter((id) => !done.includes(id));
+        return done;
+      },
       on(/** @type {string} */ event, /** @type {(payload: any) => void} */ fn) {
         if (!listeners.has(event)) listeners.set(event, new Set());
         /** @type {Set<(payload: any) => void>} */ (listeners.get(event)).add(fn);
@@ -477,6 +487,11 @@ export function fakeEngines(behaviour = {}) {
       /** @type {any[]} */
       items: [],
       list: () => engine.items,
+      // The engine finds its items by id and answers `not_found` for any other (a test that opens items gives its own).
+      async open(/** @type {string} */ id) {
+        if (behaviour.open) return behaviour.open(engine, id);
+        throw Object.assign(new Error("not_found"), { code: "not_found" });
+      },
       previews: 0,
       accepts: 0,
       async restorePreview() {
@@ -682,6 +697,8 @@ export async function sessionWorld({ createSession, client = coreClient(), store
         win: null,
         ...(sync.createEngine ? { createEngine: sync.createEngine } : {}),
         ...(sync.createChannel ? { createChannel: sync.createChannel } : {}),
+        ...(sync.createFeed !== undefined ? { createFeed: sync.createFeed } : {}),
+        ...(sync.openKeys ? { openKeys: sync.openKeys } : {}),
       })
     : null;
   const events = createAlarmsAndIdle();

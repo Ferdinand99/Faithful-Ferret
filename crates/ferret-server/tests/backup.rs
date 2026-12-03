@@ -19,11 +19,12 @@ use ferret_server::cli::{self, Command};
 use ferret_server::data_lock;
 use ferret_server::secret::SecretUrl;
 use rusqlite::{Connection, OpenFlags, params};
-use support::accounts::add_account_to_app;
+use support::accounts::{add_account_to_app, id16};
 use support::backup::{
     Event, Reply, SpyPlatform, StandIn, capture_log, cfg, cfg_with_push, closed_port, copy_set,
     entries, job, listed, make,
 };
+use support::sharing::{raw_book, raw_share};
 use support::{START, TestApp};
 
 const DAY: i64 = 86_400;
@@ -109,6 +110,78 @@ async fn a_set_holds_the_database_the_three_secret_files_and_a_manifest() {
     set::verify(&dir, &build_migrations()).expect("a good set");
     // No half-written folder is left.
     assert!(!entries(&cfg.dir).iter().any(|n| n.starts_with(".tmp-")));
+}
+
+/// Every row of `table`, each as its columns in text, sorted.
+fn table_rows(conn: &Connection, table: &str) -> Vec<String> {
+    let mut stmt = conn
+        .prepare(&format!("SELECT * FROM {table}"))
+        .expect("prepare");
+    let columns = stmt.column_count();
+    let mut rows: Vec<String> = stmt
+        .query_map([], |r| {
+            let mut parts = Vec::with_capacity(columns);
+            for i in 0..columns {
+                let value: rusqlite::types::Value = r.get(i)?;
+                parts.push(format!("{value:?}"));
+            }
+            Ok(parts.join("|"))
+        })
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("rows");
+    rows.sort();
+    rows
+}
+
+#[tokio::test]
+async fn a_backup_set_holds_keys_books_and_shares() {
+    const SHARING: [&str; 4] = [
+        "ferret_user_keys",
+        "ferret_contact_books",
+        "ferret_shared_rows",
+        "ferret_shares",
+    ];
+    let app = TestApp::new().await;
+    let one = add_account_to_app(&app, 1).await;
+    let two = add_account_to_app(&app, 2).await;
+    let rows = app
+        .state
+        .vault_db
+        .with_conn(move |conn| {
+            let (a, b) = (one.account_id, two.account_id);
+            raw_share(conn, id16(0x7e, 1), &a, id16(0x10, 1), &b);
+            raw_share(conn, id16(0x7e, 2), &b, id16(0x10, 2), &a);
+            conn.execute(
+                "UPDATE ferret_shares SET paused_at = 7 WHERE share_id = ?1",
+                [id16(0x7e, 2).as_slice()],
+            )?;
+            raw_book(conn, &a);
+            Ok(SHARING.map(|table| table_rows(conn, table)))
+        })
+        .await
+        .expect("the sharing rows");
+    for (table, rows) in SHARING.iter().zip(&rows) {
+        assert!(!rows.is_empty(), "{table} has rows");
+    }
+
+    // The set is a `VACUUM INTO` copy of the whole database: the four tables
+    // are in it row for row, a paused share as paused, and the manifest names
+    // the migration that made them.
+    let cfg = cfg(&app);
+    let info = make(&app, &cfg, NOW).await.expect("a set");
+    let dir = cfg.dir.join(&info.name);
+    let manifest = read_manifest(&dir);
+    assert!(
+        manifest.migrations.iter().any(|m| m == "0011_sharing.sql"),
+        "{:?}",
+        manifest.migrations
+    );
+    let copy = open_copy(&dir.join("ferret.sqlite"));
+    for (table, rows) in SHARING.iter().zip(&rows) {
+        assert_eq!(&table_rows(&copy, table), rows, "{table}");
+    }
+    set::verify(&dir, &build_migrations()).expect("a good set");
 }
 
 #[tokio::test]

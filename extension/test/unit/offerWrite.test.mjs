@@ -553,6 +553,8 @@ const withoutComments = (text) => codeOf(text).replace(/^\s*import\s[^;]*;/gm, "
 const SYNC_ENGINE_METHODS = Object.freeze([
   "start", "stop", "health", "status", "syncNow", "discard", "resumeAfterHalt", "on", "list", "open",
   "restorePreview", "acceptOlderState", "conflict", "resolve", "keepMine",
+  // The choices the engine held for the sharing keys ("Keep mine", a restore from the trash), made once the keys are open.
+  "retryHeld", "heldChoices",
 ]);
 
 /**
@@ -595,6 +597,9 @@ test("sync_passes_the_engine_only_to_the_writers", async () => {
     "run.engine.remove(id);",
     "run.engine.restoreFromTrash(id);",
     "createItemWriterLike({ engine, language });",
+    // The sharing flows get a guard over the engine and the API client, never the engine.
+    "createShareFlow({ engine, api });",
+    "const env = { guard: run.engine, api };",
   ]) {
     assert.notDeepEqual(engineLeaks(leak), [], leak);
   }

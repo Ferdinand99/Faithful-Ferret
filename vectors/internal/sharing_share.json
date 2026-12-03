@@ -1,0 +1,2515 @@
+{
+  "format": "ferret-vectors/1",
+  "group": "sharing_share",
+  "suite": 1,
+  "spec": "Fase 1 § 4.4 (delivery 2), § 3.1, § 5.3 and § 8.9",
+  "generator": {
+    "tool": "ferret-vectorgen",
+    "core": "see-vectors-version",
+    "commit": "see-vectors-version",
+    "unicode": "16.0.0",
+    "rng": "hmac-sha256-ctr(seed)"
+  },
+  "cases": [
+    {
+      "id": "sharing_share/seal/valid/001",
+      "title": "IK of a schema 1 item to a confirmed recipient at generation 2",
+      "op": "sharing.share.seal",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [
+        "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"
+      ],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "recipient": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "intermediate": {
+        "aad": "01000f6665727265742f76312f736861726503000101100010101112131415161718191a1b1c1d1e1f110010202122232425262728292a2b2c2d2e2f120010c0c1c2c3c4c5c6c7c8c9cacbcccdcecf150010909192939495969798999a9b9c9d9e9f160010f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff2400080000000000000002",
+        "grant_message": "0100156665727265742f76312f73686172652d6772616e7403000101100010101112131415161718191a1b1c1d1e1f110010202122232425262728292a2b2c2d2e2f120010c0c1c2c3c4c5c6c7c8c9cacbcccdcecf150010909192939495969798999a9b9c9d9e9f160010f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff2400080000000000000002350020587c611de0cd75f486027257d322f3fe4bb847a8930711b8752b747daa9c4fd6",
+        "info": "0100146665727265742f76312f73686172652f696e666f03000101"
+      },
+      "expect": {
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        }
+      },
+      "expect_error": null
+    },
+    {
+      "id": "sharing_share/seal/valid/002",
+      "title": "IK of an item of a newer schema (it is never read)",
+      "op": "sharing.share.seal",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [
+        "2122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f40"
+      ],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "envelope": "010101a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf402ee54bb8fa3e6c394964ecbda8360bcdea1d95f391ac87442e14067d1b06fd2800b60846e022f41ef5f16c93cb28d5b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c76f1f8ccf1b83c76d52d73e65dba758290f1db01134d3abb88d2639f301f02f8a939e0764ecc3dec5dd88f3f4975ae5cc545931cce4b82022cc8c4f29c6847fbe3dc906a8bf0628841471c451da07dbbe428073e47beb402a7ccf933039e63b31d60fdbfbe05b1e0b40f57dccf9564805ef419e9ef890834f8868f3bb25b0280c0de970457411d31e5329a44821a866bf1c391b572ecb96f0c47fc0a214f2908fa4b507353e60d86dba79b292275d78ea990993369fdd4a1d48420c8256a8f3ae24969d140e8c294ebc7aa939d9f1d0c30948c934a667ad1bf9d6e9eaa9fa857ab1a0e53a24db5f405ddff2f636971cc7491e05e184ef50e597a32ff3308a8d2090465b1136cbfed7b3adc31093e072c0",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "recipient": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "rev": "4",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "tag": "60cbddda798fb96ada45df7b1ece2694467e68a8d9a71cdf86d5af0b10ccb292",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "intermediate": {
+        "aad": "01000f6665727265742f76312f736861726503000101100010101112131415161718191a1b1c1d1e1f110010202122232425262728292a2b2c2d2e2f120010c0c1c2c3c4c5c6c7c8c9cacbcccdcecf150010909192939495969798999a9b9c9d9e9f160010f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff2400080000000000000002",
+        "grant_message": "0100156665727265742f76312f73686172652d6772616e7403000101100010101112131415161718191a1b1c1d1e1f110010202122232425262728292a2b2c2d2e2f120010c0c1c2c3c4c5c6c7c8c9cacbcccdcecf150010909192939495969798999a9b9c9d9e9f160010f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff2400080000000000000002350020d4499902b3b349f386449b4fb3a8303997550b337768e11df89ec74074ab1312",
+        "info": "0100146665727265742f76312f73686172652f696e666f03000101"
+      },
+      "expect": {
+        "grant": {
+          "grant_sig": "ead41ce313e0c0e60b19cd31c9a9730e349995c322d0ae97f9ae25df37cdf733334247cad39f25dd7ef88bde3570ba6a3ef28dd5beddb290ebc3919c6482e804",
+          "ik_seal": "f893919dde3fb177273c07b0702c80b4efd07c883d328ef349e025aeced6150e1b18fcc14fb97b85a4fcdeca420efd8ae1a124856cc059d3806e613c4706f11a8d47c874b92bb2c1d648aab962107dc4",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        }
+      },
+      "expect_error": null
+    },
+    {
+      "id": "sharing_share/seal/invalid/unverified",
+      "title": "the recipient is not in the book",
+      "op": "sharing.share.seal",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": null,
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "recipient": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "contact_unverified"
+    },
+    {
+      "id": "sharing_share/seal/invalid/key_changed",
+      "title": "the server shows other keys at a higher generation",
+      "op": "sharing.share.seal",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "recipient": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "3",
+          "seal_public": "881909d2a6dfd01e18366fa062e3f901500f389d34bdc60b129d219825d9df01",
+          "self_sig": "695722e83a096ea764e3cd1a7b758f6ab2c55086edcf4391a2e690bb94bcacbd1d78889c4f0bfde77fab8481eebc3bf90dc718b7e19ee8c07974bc88f88f8305",
+          "sign_public": "11d624e49226d43c8c28e937f362640aaec1e00215fd6534b461118059220a5b"
+        },
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "contact_key_changed"
+    },
+    {
+      "id": "sharing_share/seal/invalid/older_than_pin",
+      "title": "the device pinned a higher generation of the recipient",
+      "op": "sharing.share.seal",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "pin": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "3",
+          "seal_public": "881909d2a6dfd01e18366fa062e3f901500f389d34bdc60b129d219825d9df01",
+          "sign_public": "11d624e49226d43c8c28e937f362640aaec1e00215fd6534b461118059220a5b"
+        },
+        "recipient": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "contact_key_older"
+    },
+    {
+      "id": "sharing_share/seal/invalid/self_sig",
+      "title": "a forged self-signature",
+      "op": "sharing.share.seal",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "recipient": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "726e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/seal/invalid/other_vault",
+      "title": "a row of another vault (its tag does not verify)",
+      "op": "sharing.share.seal",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "envelope": "0101013435363738393a3b3c3d3e3f404142434445464748494a4be4079db0ea3d7aebe739eebbdf3c3655f166e05e33af11637f1bf05a7e6adb34cf07cf3489698c8b7b4d630bcda96dad35363738393a3b3c3d3e3f404142434445464748494a4b4cb122fa2e0aa6626c1c922885c3b746ebbdbc1e3d60c409d710ddbf7fc2932a5b0325d68c0d2487a8064882a2a3e4429bbaf0ca05c3b4b41c0e3aed2a6f499c001fea991f3908a83a72f5acf7711018baa14da81c19148597eb69b09c582ab4b513f76752bea89a91e336fc8aa97703b1fb6401e12893b2920b98485617100dfbd55f9f222c28961a0a1f1f53473569bb7932e0730b27a83a317b6ec09e4834025049ceb4f9e8204364e81a6fc21f79d1d7b5d57f2dcc492ff2fe5915256bfb0b75f58f3eabe94012bd40054dde9c76ce9cc4e30fba4bd91a9260d719b68784de9a70427f32ddbe09248a60de8f43123f878daebe2b20a9065a02a3c7d9f3e0ddf45d7ef53f88a800bc04e9124b554f11",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "recipient": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "tag": "4cf52ef4dbb5fd26b7f6a66d9d81c7af570e66a9802b4bb649017dbfba3ecddc",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/seal/invalid/tag",
+      "title": "the key of a row whose tag does not verify is never sealed",
+      "op": "sharing.share.seal",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "recipient": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+        "tag": "1683c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/verify_grant/valid/001",
+      "title": "the grant verifies under the sharer's pk_s",
+      "op": "sharing.share.verify_grant",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "sharer_sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+      },
+      "expect": {},
+      "expect_error": null
+    },
+    {
+      "id": "sharing_share/verify_grant/invalid/sharer",
+      "title": "another sharer under the same signature",
+      "op": "sharing.share.verify_grant",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "01010101010101010101010101010101",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "sharer_sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/verify_grant/invalid/vault",
+      "title": "another vault under the same signature",
+      "op": "sharing.share.verify_grant",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "02020202020202020202020202020202"
+        },
+        "sharer_sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/verify_grant/invalid/item",
+      "title": "another item under the same signature",
+      "op": "sharing.share.verify_grant",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "03030303030303030303030303030303",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "sharer_sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/verify_grant/invalid/recipient",
+      "title": "another recipient under the same signature",
+      "op": "sharing.share.verify_grant",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "04040404040404040404040404040404",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "sharer_sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/verify_grant/invalid/share_id",
+      "title": "another share_id under the same signature",
+      "op": "sharing.share.verify_grant",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "05050505050505050505050505050505",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "sharer_sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/verify_grant/invalid/key_generation",
+      "title": "another key_generation under the same signature",
+      "op": "sharing.share.verify_grant",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "3",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "sharer_sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/verify_grant/invalid/seal",
+      "title": "another seal under the same signature",
+      "op": "sharing.share.verify_grant",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dfc24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "sharer_sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/verify_grant/invalid/swapped_seal",
+      "title": "a valid seal of another grant under this signature",
+      "op": "sharing.share.verify_grant",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "f893919dde3fb177273c07b0702c80b4efd07c883d328ef349e025aeced6150e1b18fcc14fb97b85a4fcdeca420efd8ae1a124856cc059d3806e613c4706f11a8d47c874b92bb2c1d648aab962107dc4",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "sharer_sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/verify_grant/invalid/other_key",
+      "title": "the recipient's pk_s does not verify the sharer's grant",
+      "op": "sharing.share.verify_grant",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "sharer_sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/open/valid/001",
+      "title": "the recipient opens the grant: ik_commit of the item's IK",
+      "op": "sharing.share.open",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect": {
+        "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b"
+      },
+      "expect_error": null
+    },
+    {
+      "id": "sharing_share/open/invalid/unverified",
+      "title": "the sharer is not in the recipient's book",
+      "op": "sharing.share.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": null,
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect_error": "share_unverified"
+    },
+    {
+      "id": "sharing_share/open/invalid/key_changed",
+      "title": "the server shows other keys for the sharer",
+      "op": "sharing.share.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "2",
+          "seal_public": "ef870aec6f763a7d96aa27a96b15f5c65bda745c880c8f91d3a5604aac75f716",
+          "self_sig": "d30d1ca1fda8708df611a45185c864293b514324305b855407caab87016110cecd7debb29754a16e7e317af8ebe2eca737e9ccb9e31ace44260d6fb1f6ad6702",
+          "sign_public": "8a5adf0edbc93fd8c689884831001b39cd2a1e365a18e1ec6f2d1b89f6f9cf68"
+        }
+      },
+      "expect_error": "share_key_changed"
+    },
+    {
+      "id": "sharing_share/open/invalid/older_than_pin",
+      "title": "the device pinned a higher generation of the sharer",
+      "op": "sharing.share.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "pin": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "2",
+          "seal_public": "ef870aec6f763a7d96aa27a96b15f5c65bda745c880c8f91d3a5604aac75f716",
+          "sign_public": "8a5adf0edbc93fd8c689884831001b39cd2a1e365a18e1ec6f2d1b89f6f9cf68"
+        },
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect_error": "contact_key_older"
+    },
+    {
+      "id": "sharing_share/open/invalid/other_account",
+      "title": "keys of another account than the grant's sharer",
+      "op": "sharing.share.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "909192939495969798999a9b9c9d9e9f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        }
+      },
+      "expect_error": "input_other_account"
+    },
+    {
+      "id": "sharing_share/open/invalid/not_me",
+      "title": "a grant addressed to another recipient",
+      "op": "sharing.share.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "grant": {
+          "grant_sig": "1de228de0ea5d234dda8ffd2fa502b4c9d7b9320516e852dc6f19390b55f518f07141c7248b69b463a36213d97dd14dafe5686143cc0e14c24e8616ae72dca06",
+          "ik_seal": "7185834dd6d8b62dc0d45c2e712af906808255fac1341cdbee18b2d9af07af23021f5acb9d08be5303daca059448a077e7aaaa6a219a1420629ada26175b96acd928576b557eaa1fd92477ca54361d08",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "1",
+          "recipient": "606162636465666768696a6b6c6d6e6f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/open/invalid/info",
+      "title": "a seal under another info, with a valid signature",
+      "op": "sharing.share.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "grant": {
+          "grant_sig": "d7521e9d28c6e1c0cca1bb2ddba877875379860b8f19f06994f5cd80db329cb0b0fd9c20362edf975cf79f1c116be30936456d9a72ae5c8da6e6c0449e613e06",
+          "ik_seal": "e3735e107d6ede975cd38fa2107ce79e3cd24bb8485db0f23f51ab941f02ef56bc74b61759d3b1aba7486d71a496667bed71dec9819c213a57a26cac70b265fb8555385e2eb4789a874b024dcf5a9a1e",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/open/invalid/signature",
+      "title": "a grant signed with another key",
+      "op": "sharing.share.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "grant": {
+          "grant_sig": "61c6714c675ac7cf62380e4b43614cf8af78806686efcc5f713d9b1caeeed186249e096959f165a3fa249ba2786c02a1b07438abc8cb6ba1f60e7e0763748604",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/open/invalid/aad_vault",
+      "title": "another vault in the AAD, the grant signed again",
+      "op": "sharing.share.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "grant": {
+          "grant_sig": "cb2cfea3d5160e95e641cd1cefd5b5c6b9a9f8ba7c422ab036b96ba5d420b33bef1f5d916a78d6f0e33b6b3ab8b46f7761fcc89bbba789b2cdde1d605a9abe0a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "02020202020202020202020202020202"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/open/invalid/aad_item",
+      "title": "another item in the AAD, the grant signed again",
+      "op": "sharing.share.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "grant": {
+          "grant_sig": "dfcaa2280e3e3dd4500570bfa5b1680e1d1a369a10b6d32973c2fa9d82c27f6a68831a02d76fec5dfe3d5cc002f8ebbd03796ddc5dfc034efb4fbe9cb445700d",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "03030303030303030303030303030303",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/open/invalid/aad_share_id",
+      "title": "another share_id in the AAD, the grant signed again",
+      "op": "sharing.share.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "grant": {
+          "grant_sig": "fcb6eef88dd7396668940d21a3210a84c8cbf66e76dde6a7e29a3003f640e01134c310e394156da29ff72b1d06237166014888926c387283add5c7f7c597960a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "05050505050505050505050505050505",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/open/invalid/aad_key_generation",
+      "title": "another key_generation in the AAD, the grant signed again",
+      "op": "sharing.share.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "grant": {
+          "grant_sig": "ce0f2eac91b9404e77055101ff4c1ab6aff80623d4f233af8aef16f0a557c301418d6f737d51a78983c02feb22aa947f412781176829e9afe1ddfa76e7a9b108",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "3",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/row_sign/valid/001",
+      "title": "a schema 1 row",
+      "op": "sharing.row.sign",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "intermediate": {
+        "message": "0100146665727265742f76312f7368617265642d726f7703000101100010101112131415161718191a1b1c1d1e1f110010202122232425262728292a2b2c2d2e2f120010c0c1c2c3c4c5c6c7c8c9cacbcccdcecf22000800000000000000032400080000000000000001350020e2c6ee3fd1e2c91991d24d7558d7a288c8a60599fd3e0dee3109646757f52c3c"
+      },
+      "expect": {
+        "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+        "row_sig": "7a427ebb8ba3df607574f9ce64f0b45df91f0079feaf58c8642a0b8ca55d7ae700f25b607849c8e96b8f1b08f6b82779d08f05d7fb22b6d24659e05aec2d8002"
+      },
+      "expect_error": null
+    },
+    {
+      "id": "sharing_share/row_sign/valid/002",
+      "title": "a row of a newer schema",
+      "op": "sharing.row.sign",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "envelope": "010101a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf402ee54bb8fa3e6c394964ecbda8360bcdea1d95f391ac87442e14067d1b06fd2800b60846e022f41ef5f16c93cb28d5b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c76f1f8ccf1b83c76d52d73e65dba758290f1db01134d3abb88d2639f301f02f8a939e0764ecc3dec5dd88f3f4975ae5cc545931cce4b82022cc8c4f29c6847fbe3dc906a8bf0628841471c451da07dbbe428073e47beb402a7ccf933039e63b31d60fdbfbe05b1e0b40f57dccf9564805ef419e9ef890834f8868f3bb25b0280c0de970457411d31e5329a44821a866bf1c391b572ecb96f0c47fc0a214f2908fa4b507353e60d86dba79b292275d78ea990993369fdd4a1d48420c8256a8f3ae24969d140e8c294ebc7aa939d9f1d0c30948c934a667ad1bf9d6e9eaa9fa857ab1a0e53a24db5f405ddff2f636971cc7491e05e184ef50e597a32ff3308a8d2090465b1136cbfed7b3adc31093e072c0",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "rev": "4",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "60cbddda798fb96ada45df7b1ece2694467e68a8d9a71cdf86d5af0b10ccb292",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "intermediate": {
+        "message": "0100146665727265742f76312f7368617265642d726f7703000101100010101112131415161718191a1b1c1d1e1f110010202122232425262728292a2b2c2d2e2f120010c0c1c2c3c4c5c6c7c8c9cacbcccdcecf220008000000000000000424000800000000000000013500205e156d1c5b31da818a55e5c16c0589b6ca1b8c3a8556ebff9e23ab08f85b8f85"
+      },
+      "expect": {
+        "ik_commit": "3671b5c3ce82c2fac8abc98e33d86ac2674ef1c46262cd5e7b3028c6e1487e54",
+        "row_sig": "c7ba9bb0a8921cc7416d08bb062b99a55e377e1cd9d9f05b0bc7557d0e1c3e5fecb2107e16dbee16ea86f84f62c5f833a48b12c4ca538523429db7d6870ea80b"
+      },
+      "expect_error": null
+    },
+    {
+      "id": "sharing_share/row_sign/invalid/tag",
+      "title": "a tag that does not verify",
+      "op": "sharing.row.sign",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1683c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/row_sign/invalid/rev",
+      "title": "another revision than the AAD's",
+      "op": "sharing.row.sign",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "rev": "4",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/row_sign/invalid/generation",
+      "title": "own keys at generation 0",
+      "op": "sharing.row.sign",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "0",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "malformed_user_keys"
+    },
+    {
+      "id": "sharing_share/row_sign/invalid/other_account",
+      "title": "own keys of another account than the vault's",
+      "op": "sharing.row.sign",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "01010101010101010101010101010101",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "input_other_account"
+    },
+    {
+      "id": "sharing_share/row_sign/invalid/other_keys",
+      "title": "a public part the seeds do not make",
+      "op": "sharing.row.sign",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/row_verify/valid/001",
+      "title": "the sharer's signature over blob, tag and ik_commit",
+      "op": "sharing.row.verify",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": "7a427ebb8ba3df607574f9ce64f0b45df91f0079feaf58c8642a0b8ca55d7ae700f25b607849c8e96b8f1b08f6b82779d08f05d7fb22b6d24659e05aec2d8002",
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+      },
+      "expect": {},
+      "expect_error": null
+    },
+    {
+      "id": "sharing_share/row_verify/invalid/unsigned",
+      "title": "no signature",
+      "op": "sharing.row.verify",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": null,
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+      },
+      "expect_error": "shared_row_unsigned"
+    },
+    {
+      "id": "sharing_share/row_verify/invalid/signature",
+      "title": "a flipped bit of the signature",
+      "op": "sharing.row.verify",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": "7a427eba8ba3df607574f9ce64f0b45df91f0079feaf58c8642a0b8ca55d7ae700f25b607849c8e96b8f1b08f6b82779d08f05d7fb22b6d24659e05aec2d8002",
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+      },
+      "expect_error": "shared_row_invalid"
+    },
+    {
+      "id": "sharing_share/row_verify/invalid/ik_commit",
+      "title": "another ik_commit",
+      "op": "sharing.row.verify",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c7d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": "7a427ebb8ba3df607574f9ce64f0b45df91f0079feaf58c8642a0b8ca55d7ae700f25b607849c8e96b8f1b08f6b82779d08f05d7fb22b6d24659e05aec2d8002",
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+      },
+      "expect_error": "shared_row_invalid"
+    },
+    {
+      "id": "sharing_share/row_verify/invalid/blob",
+      "title": "one changed byte of the blob",
+      "op": "sharing.row.verify",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1e",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": "7a427ebb8ba3df607574f9ce64f0b45df91f0079feaf58c8642a0b8ca55d7ae700f25b607849c8e96b8f1b08f6b82779d08f05d7fb22b6d24659e05aec2d8002",
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+      },
+      "expect_error": "shared_row_invalid"
+    },
+    {
+      "id": "sharing_share/row_verify/invalid/tag",
+      "title": "another tag",
+      "op": "sharing.row.verify",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": "7a427ebb8ba3df607574f9ce64f0b45df91f0079feaf58c8642a0b8ca55d7ae700f25b607849c8e96b8f1b08f6b82779d08f05d7fb22b6d24659e05aec2d8002",
+          "tag": "1683c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+      },
+      "expect_error": "shared_row_invalid"
+    },
+    {
+      "id": "sharing_share/row_verify/invalid/rev",
+      "title": "another revision",
+      "op": "sharing.row.verify",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "4",
+          "row_sig": "7a427ebb8ba3df607574f9ce64f0b45df91f0079feaf58c8642a0b8ca55d7ae700f25b607849c8e96b8f1b08f6b82779d08f05d7fb22b6d24659e05aec2d8002",
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+      },
+      "expect_error": "shared_row_invalid"
+    },
+    {
+      "id": "sharing_share/row_verify/invalid/generation",
+      "title": "another generation of the sharer",
+      "op": "sharing.row.verify",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": "7a427ebb8ba3df607574f9ce64f0b45df91f0079feaf58c8642a0b8ca55d7ae700f25b607849c8e96b8f1b08f6b82779d08f05d7fb22b6d24659e05aec2d8002",
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "2",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+      },
+      "expect_error": "shared_row_invalid"
+    },
+    {
+      "id": "sharing_share/row_verify/invalid/key",
+      "title": "another pk_s",
+      "op": "sharing.row.verify",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": "7a427ebb8ba3df607574f9ce64f0b45df91f0079feaf58c8642a0b8ca55d7ae700f25b607849c8e96b8f1b08f6b82779d08f05d7fb22b6d24659e05aec2d8002",
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+      },
+      "expect_error": "shared_row_invalid"
+    },
+    {
+      "id": "sharing_share/row_verify/invalid/vault",
+      "title": "another vault",
+      "op": "sharing.row.verify",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": "7a427ebb8ba3df607574f9ce64f0b45df91f0079feaf58c8642a0b8ca55d7ae700f25b607849c8e96b8f1b08f6b82779d08f05d7fb22b6d24659e05aec2d8002",
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "sharer_vault": "02020202020202020202020202020202"
+      },
+      "expect_error": "shared_row_invalid"
+    },
+    {
+      "id": "sharing_share/row_verify/invalid/item",
+      "title": "another item",
+      "op": "sharing.row.verify",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "item_id": "03030303030303030303030303030303",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": "7a427ebb8ba3df607574f9ce64f0b45df91f0079feaf58c8642a0b8ca55d7ae700f25b607849c8e96b8f1b08f6b82779d08f05d7fb22b6d24659e05aec2d8002",
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+      },
+      "expect_error": "shared_row_invalid"
+    },
+    {
+      "id": "sharing_share/item_open/valid/001",
+      "title": "a signed schema 1 row, no floor yet",
+      "op": "sharing.item.open",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "floor": null,
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": "7a427ebb8ba3df607574f9ce64f0b45df91f0079feaf58c8642a0b8ca55d7ae700f25b607849c8e96b8f1b08f6b82779d08f05d7fb22b6d24659e05aec2d8002",
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect": {
+        "body": "a966736368656d61016474797065656c6f67696e646e616d65674578616d706c65666669656c6473806475726c7380656e6f746573781973686172656420776974682074686520726563697069656e7467637265617465641b0000018bcfe56800686d6f6469666965641b0000018bcfe56800686661766f72697465f4",
+        "read_only": false
+      },
+      "expect_error": null
+    },
+    {
+      "id": "sharing_share/item_open/valid/002",
+      "title": "at the floor",
+      "op": "sharing.item.open",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "floor": "3",
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": "7a427ebb8ba3df607574f9ce64f0b45df91f0079feaf58c8642a0b8ca55d7ae700f25b607849c8e96b8f1b08f6b82779d08f05d7fb22b6d24659e05aec2d8002",
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect": {
+        "body": "a966736368656d61016474797065656c6f67696e646e616d65674578616d706c65666669656c6473806475726c7380656e6f746573781973686172656420776974682074686520726563697069656e7467637265617465641b0000018bcfe56800686d6f6469666965641b0000018bcfe56800686661766f72697465f4",
+        "read_only": false
+      },
+      "expect_error": null
+    },
+    {
+      "id": "sharing_share/item_open/valid/003",
+      "title": "a row of a newer schema opens read-only",
+      "op": "sharing.item.open",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "floor": "3",
+        "grant": {
+          "grant_sig": "ead41ce313e0c0e60b19cd31c9a9730e349995c322d0ae97f9ae25df37cdf733334247cad39f25dd7ef88bde3570ba6a3ef28dd5beddb290ebc3919c6482e804",
+          "ik_seal": "f893919dde3fb177273c07b0702c80b4efd07c883d328ef349e025aeced6150e1b18fcc14fb97b85a4fcdeca420efd8ae1a124856cc059d3806e613c4706f11a8d47c874b92bb2c1d648aab962107dc4",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "row": {
+          "envelope": "010101a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf402ee54bb8fa3e6c394964ecbda8360bcdea1d95f391ac87442e14067d1b06fd2800b60846e022f41ef5f16c93cb28d5b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c76f1f8ccf1b83c76d52d73e65dba758290f1db01134d3abb88d2639f301f02f8a939e0764ecc3dec5dd88f3f4975ae5cc545931cce4b82022cc8c4f29c6847fbe3dc906a8bf0628841471c451da07dbbe428073e47beb402a7ccf933039e63b31d60fdbfbe05b1e0b40f57dccf9564805ef419e9ef890834f8868f3bb25b0280c0de970457411d31e5329a44821a866bf1c391b572ecb96f0c47fc0a214f2908fa4b507353e60d86dba79b292275d78ea990993369fdd4a1d48420c8256a8f3ae24969d140e8c294ebc7aa939d9f1d0c30948c934a667ad1bf9d6e9eaa9fa857ab1a0e53a24db5f405ddff2f636971cc7491e05e184ef50e597a32ff3308a8d2090465b1136cbfed7b3adc31093e072c0",
+          "ik_commit": "3671b5c3ce82c2fac8abc98e33d86ac2674ef1c46262cd5e7b3028c6e1487e54",
+          "rev": "4",
+          "row_sig": "c7ba9bb0a8921cc7416d08bb062b99a55e377e1cd9d9f05b0bc7557d0e1c3e5fecb2107e16dbee16ea86f84f62c5f833a48b12c4ca538523429db7d6870ea80b",
+          "tag": "60cbddda798fb96ada45df7b1ece2694467e68a8d9a71cdf86d5af0b10ccb292"
+        },
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect": {
+        "body": "a966736368656d61026474797065656c6f67696e646e616d656f46726f6d2074686520667574757265666669656c6473806475726c7380676372656174656401686d6f64696669656402686661766f72697465f4657368696e79636e6577",
+        "read_only": true
+      },
+      "expect_error": null
+    },
+    {
+      "id": "sharing_share/item_open/invalid/below_floor",
+      "title": "a revision below the floor",
+      "op": "sharing.item.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "floor": "4",
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": "7a427ebb8ba3df607574f9ce64f0b45df91f0079feaf58c8642a0b8ca55d7ae700f25b607849c8e96b8f1b08f6b82779d08f05d7fb22b6d24659e05aec2d8002",
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect_error": "shared_rev_lower"
+    },
+    {
+      "id": "sharing_share/item_open/invalid/unsigned",
+      "title": "a row without a signature",
+      "op": "sharing.item.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "floor": null,
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": null,
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect_error": "shared_row_unsigned"
+    },
+    {
+      "id": "sharing_share/item_open/invalid/old_key",
+      "title": "the row after a stop, under a new IK, with the old grant",
+      "op": "sharing.item.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "floor": null,
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "row": {
+          "envelope": "01010162636465666768696a6b6c6d6e6f707172737475767778794ca85fb3b28611a2b3d203a50c98339c92761c3ebbdcd03f017f9f1378ff12ca42406b2b991b5976c2695686b406c9d6636465666768696a6b6c6d6e6f707172737475767778797a1506520de46d99f778465f89e4ed15d1498d6a2cda0026cc4c047a6f936002da890f564d843778c4327e23b261a3094416fec25795cb11187e8626612e70d2b4d4ef40fadb1bd8be15c24eb4bf6e0e545a89950a8915ba352c1ae4372f9e1c492219520cc4d784ca7a62df01c0adb7071ccb3452dcaca06929c05070d76435f9eaf5e731bb0edcbf3d4a07eb97b8f3a87b88665b502c7aa04401d1396d8a9bc0462101c20459f3887824f531406877fc70910e43faa1a8be9be19408571bbb7512e0bc6b62d53aab815036960247e0042056ad496089027de7b4b45c368fb47f2a0903127cba216c91e0b247dc5fc39d9d5a692e5d9ff11ba9cab2c831732b828ccfb57beda4cc2c6d6c2f3a5bbd54f1",
+          "ik_commit": "f44135ffb19e026b3c68ffb54f04e45b9ad8ef9a8a6f271b28ca2e12a7f0cb8a",
+          "rev": "4",
+          "row_sig": "17eee086e31b8e89dcccac4aa94189a1d63d49e86a6a0a4727fb3224f8a3ee1ee5973b302ca23a8623605fca9efaaf2b77b2d3ef4a58030eddb8232b5ed84e0d",
+          "tag": "77b4a3cd0200b1e6b4f32c9a66cdf6708b8451abb1da0c247e30c13e6ac6c1f2"
+        },
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect_error": "shared_row_invalid"
+    },
+    {
+      "id": "sharing_share/item_open/invalid/other_commit",
+      "title": "the row of the grant with the ik_commit of another row (signed)",
+      "op": "sharing.item.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "floor": null,
+        "grant": {
+          "grant_sig": "ead41ce313e0c0e60b19cd31c9a9730e349995c322d0ae97f9ae25df37cdf733334247cad39f25dd7ef88bde3570ba6a3ef28dd5beddb290ebc3919c6482e804",
+          "ik_seal": "f893919dde3fb177273c07b0702c80b4efd07c883d328ef349e025aeced6150e1b18fcc14fb97b85a4fcdeca420efd8ae1a124856cc059d3806e613c4706f11a8d47c874b92bb2c1d648aab962107dc4",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": "7a427ebb8ba3df607574f9ce64f0b45df91f0079feaf58c8642a0b8ca55d7ae700f25b607849c8e96b8f1b08f6b82779d08f05d7fb22b6d24659e05aec2d8002",
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect_error": "shared_row_invalid"
+    },
+    {
+      "id": "sharing_share/item_open/invalid/rev",
+      "title": "a signed revision that is not the body's",
+      "op": "sharing.item.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "floor": null,
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "4",
+          "row_sig": "10db73a198942424a61bef3fb324001fad47d39e9152a11f41a53c7094894fa76892ad9a1d1acde3323ca4f8e08d9b280b2060160287706ff02bbc4c2dbf9d08",
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/item_open/invalid/manifest",
+      "title": "the manifest, signed as a row",
+      "op": "sharing.item.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "floor": null,
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "row": {
+          "envelope": "01010255565758595a5b5c5d5e5f606162636465666768696a6b6c894188716b0de15b951f6fb2a9cfbde2868eb8937f5b17df30e3dbb7ead07fc71581abcd89a409c72abfc4d8388e4aa1d7edbd1d677f8fe01cbc71bdf4f83640977f60ecd2e8c0b400d81bfca0e16c7acb777d7fb1ba75222271079090b986a2b45ff2c5812d297c033d8d43b897ff37c7910c77cdac7ebc5c8ccfeed737491e1b1aa7fb8174d73b74c267919fa286e4ea85326837007c4fdc2f651bf48c31a541b0ac1280ec43802fd4f9cef023b408efc78fc729da32d775fb49a0d5c8e307543023d7a577d779b73e09a70fd2f211f19ad102c59f0e661ac9c92269552b1f7a3b3ee77373c0025abd229bc7460950d00953c58a406f42497b45a70809593191858703d20fd2180807d5432fcc93d7",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": "78de5ed5a0513c8108917b7ebf91d9115bb21015bae91a436f20cc2ccc0b8688ecc7566723c40a6d8b858caa58042a45b277551f75653e634c2804a0decf870e",
+          "tag": "f82574074d6bdb860669ab8f3c750afbde09ebeecad61ae064364e7bde0c72b6"
+        },
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/item_open/invalid/unverified",
+      "title": "the sharer is not in the book: nothing opens",
+      "op": "sharing.item.open",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "confirmed": null,
+        "floor": null,
+        "grant": {
+          "grant_sig": "4bd0057cea99d41b030a9c0cb3a06425feb1fad43c994622136f493c6d688fedf812e7d1cdcd69478cefad5f41a48f49e91f5dd958741f68ddfe1d6c9a79310a",
+          "ik_seal": "49e4874e25fe389ed3c9fa2fd09d077907ecc5809c8619e2127128b6a72c7c7a8b45bf4d6e40c6b8dec24ec59585407f8bf323b57583f5c84ba272305ea0b0143ff3516a69a77e14359f921fc99cafd6",
+          "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+          "key_generation": "2",
+          "recipient": "909192939495969798999a9b9c9d9e9f",
+          "share_id": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff",
+          "sharer": "101112131415161718191a1b1c1d1e1f",
+          "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+        },
+        "me": "909192939495969798999a9b9c9d9e9f",
+        "row": {
+          "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+          "ik_commit": "c6d99fb9f75637cb0994171a42421355c34e9d63e6dcdb07d0017ff47b33403b",
+          "rev": "3",
+          "row_sig": "7a427ebb8ba3df607574f9ce64f0b45df91f0079feaf58c8642a0b8ca55d7ae700f25b607849c8e96b8f1b08f6b82779d08f05d7fb22b6d24659e05aec2d8002",
+          "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d"
+        },
+        "seed_s": "d0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef",
+        "seed_x": "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff000102030405060708090a0b0c0d0e0f",
+        "sharer": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        }
+      },
+      "expect_error": "share_unverified"
+    },
+    {
+      "id": "sharing_share/rekey/valid/001",
+      "title": "a stop: the confirmed recipient is resealed, a changed and an unknown one end too",
+      "op": "sharing.rekey",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [
+        "8182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0",
+        "82838485868788898a8b8c8d8e8f90919293949596979899",
+        "838485868788898a8b8c8d8e8f909192939495969798999a",
+        "8485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3"
+      ],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": [
+          {
+            "account_id": "909192939495969798999a9b9c9d9e9f",
+            "key_generation": "2",
+            "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+            "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+            "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+          },
+          {
+            "account_id": "303132333435363738393a3b3c3d3e3f",
+            "key_generation": "1",
+            "seal_public": "9e1e855b21e05a429ba515e8a1eff218ac2444c9d9fc32fffc7a40f4e752eb44",
+            "self_sig": "c556c89e2eeb1da579cd52fc2beb0395f49270cbaaa056a841f95ecaef0cf7e28fcb2e020d5c13be40e8bcb87ed48f779bc767157445c1f1e5ebc73c034c2e02",
+            "sign_public": "1ce56a48c82ff99162a14bc544612674e5d61fb9317e65d4055780fdbcb4dc35"
+          }
+        ],
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "remaining": [
+          {
+            "recipient": {
+              "account_id": "303132333435363738393a3b3c3d3e3f",
+              "key_generation": "2",
+              "seal_public": "9131bb3e80e9c0bf6500f97213d86513ecbb48b07725d214e5828745c6ccdc1c",
+              "self_sig": "acd79542f250896c56263fa66cf85d1a7046c09acaaf3a4eedcc3dfeab038f715776743256b6a5f2ff6d900419982dd5d70ef2213234638e9af54e57a03e810f",
+              "sign_public": "67dd304ec7431917b953824feb33875749ad7495c5037426ea3f6ed3e019f68f"
+            },
+            "share_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+          },
+          {
+            "recipient": {
+              "account_id": "909192939495969798999a9b9c9d9e9f",
+              "key_generation": "2",
+              "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+              "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+              "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+            },
+            "share_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+          },
+          {
+            "recipient": {
+              "account_id": "404142434445464748494a4b4c4d4e4f",
+              "key_generation": "1",
+              "seal_public": "1045e1e902b78d7f74c668716b022bd513378d552a526d6533ef16e286749c3d",
+              "self_sig": "5baa3287793be750be0ff2b0a9b2058919dbdc1fe5c69ddf5048271defca664b8c346d62acf56247f56c97f13e7f3072e79bf69fb8ecf305108e46abc2f85603",
+              "sign_public": "cd14b37f956e953194ff7fb73b3d81dcc561d61a7538094b7c3e1a643ee5f3aa"
+            },
+            "share_id": "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3"
+          }
+        ],
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect": {
+        "ended": [
+          "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1",
+          "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3"
+        ],
+        "ik_commit": "0b00646cb5d2e28fa4c0da70d730561269557c48198af3496be661452723e113",
+        "item": {
+          "envelope": "01010182838485868788898a8b8c8d8e8f90919293949596979899ddeafd2ec5566b0f2e4a478d88685ac7d85c81702d485badf71a45d1efbfae0d2ac1e216593cd7e6b15bb41c10fb2e05838485868788898a8b8c8d8e8f909192939495969798999a38f305b93282d75beaa36a484f4fa6f6ab47c0c81bfedd723506f81ef58d1e9f43f5844558f91022f2aa0485dd48da57c271b73f08c18017b0ab4c9b36a2510fed1ac83e40df9e5789ea7192aeb55a72459de82e4c38c4ebd9860b1ab252ffc84dc74d3560c0b44e9a6c6c0dafd93dff9b5881dfc18aa3c3421d695911403c50af8ac4e7f74d56e0628c1e97d19dbf2903cc90bfd3de9a1b2db831489d7f1001472edae41f635820f767d11a48c96a6ff502cb4b85a9f35ba06da9fe293aa71ccbe4c3f24c6185d1f37a7bb2d93982c5874e474a4c326fb4b223874392ebf09b563da37ada95932af334189c450d4455396909b2efcae9e87ce66dde419748f245cbc536c9adf229771f487ddb0f2e30",
+          "rev": "4",
+          "tag": "affc966919b7141cb60f4463199ec4364334f1a70ab71469574dab5511b73fb6"
+        },
+        "reseal": [
+          {
+            "grant_sig": "535f9472ed8e4f4062046d1966d7c0aea0e9a37686622b0daa1a555e235bec83d57832ab45dab2ecfcbe563c25120afee2c4900717e9cae79882b14ea851500b",
+            "ik_seal": "f3d55f46623f00f8baf79db61e1f0c55d608165b84e572cb68123ba7f260522e2eff35142297242b9699759050a34c6af25a220fb143079b7769aa266234965ae7eac1934659c3f80fef8c5570a79689",
+            "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+            "key_generation": "2",
+            "recipient": "909192939495969798999a9b9c9d9e9f",
+            "share_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2",
+            "sharer": "101112131415161718191a1b1c1d1e1f",
+            "sharer_vault": "202122232425262728292a2b2c2d2e2f"
+          }
+        ],
+        "row_sig": "e222f86b360048e924cae3d59648081de511d1d644f3ead67491dc06f451e80c17ca9c57cac181951c61571beedf3acc93a36741ae3cd7e26f51966aef373904"
+      },
+      "expect_error": null
+    },
+    {
+      "id": "sharing_share/rekey/valid/002",
+      "title": "a re-key with no remaining share, of an item of a newer schema",
+      "op": "sharing.rekey",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [
+        "85868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4",
+        "868788898a8b8c8d8e8f909192939495969798999a9b9c9d",
+        "8788898a8b8c8d8e8f909192939495969798999a9b9c9d9e"
+      ],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": [
+          {
+            "account_id": "909192939495969798999a9b9c9d9e9f",
+            "key_generation": "2",
+            "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+            "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+            "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+          },
+          {
+            "account_id": "303132333435363738393a3b3c3d3e3f",
+            "key_generation": "1",
+            "seal_public": "9e1e855b21e05a429ba515e8a1eff218ac2444c9d9fc32fffc7a40f4e752eb44",
+            "self_sig": "c556c89e2eeb1da579cd52fc2beb0395f49270cbaaa056a841f95ecaef0cf7e28fcb2e020d5c13be40e8bcb87ed48f779bc767157445c1f1e5ebc73c034c2e02",
+            "sign_public": "1ce56a48c82ff99162a14bc544612674e5d61fb9317e65d4055780fdbcb4dc35"
+          }
+        ],
+        "envelope": "010101a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf402ee54bb8fa3e6c394964ecbda8360bcdea1d95f391ac87442e14067d1b06fd2800b60846e022f41ef5f16c93cb28d5b0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c76f1f8ccf1b83c76d52d73e65dba758290f1db01134d3abb88d2639f301f02f8a939e0764ecc3dec5dd88f3f4975ae5cc545931cce4b82022cc8c4f29c6847fbe3dc906a8bf0628841471c451da07dbbe428073e47beb402a7ccf933039e63b31d60fdbfbe05b1e0b40f57dccf9564805ef419e9ef890834f8868f3bb25b0280c0de970457411d31e5329a44821a866bf1c391b572ecb96f0c47fc0a214f2908fa4b507353e60d86dba79b292275d78ea990993369fdd4a1d48420c8256a8f3ae24969d140e8c294ebc7aa939d9f1d0c30948c934a667ad1bf9d6e9eaa9fa857ab1a0e53a24db5f405ddff2f636971cc7491e05e184ef50e597a32ff3308a8d2090465b1136cbfed7b3adc31093e072c0",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "remaining": [],
+        "rev": "4",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "60cbddda798fb96ada45df7b1ece2694467e68a8d9a71cdf86d5af0b10ccb292",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect": {
+        "ended": [],
+        "ik_commit": "9a47b05eac728cff2a5dce61a02e0e39d8e8eb73a6ea2a9ed2bf6819efe20117",
+        "item": {
+          "envelope": "010101868788898a8b8c8d8e8f909192939495969798999a9b9c9d3c72872474b87b06be0d477334beb9fd8c205c66bbe2acbd071c1a1d618385b4799a4d5597721215d970c3a99a20a2098788898a8b8c8d8e8f909192939495969798999a9b9c9d9ec4651d1b95f1e0430dbfda6c5aa1cc4de336d07e07c051ed725f220524286675bb216e941e423f2d4c3803a5dcf6a0118e33f6a48d4a9853ff0bb3bcf83435ef711ac0a01f1be727c63fac65527266d05349eef2eea1d19b6d259f43b44f9644307d030f3979f43c761e2a4bdc3e70a32c8decb5391f3c2a8886c1dff60a01275bcb866240b3c16c892e65e269c2d2ce01060604cb55d5cc078f9d8bea1f89ce5b8550c2c15d16017fd2975aa04aafee0861030e6e3bea8bc18ef2962722c62310f33442d9dc6c7d9d318db19b79d0b3efb447966d2ea220b89c21a98a74b72057d4d5edd362fdba7750ab35b4f64e63974cffe453b59837e1ee31b119052dcbfee7ac47c0578786c8015b68fcf7cce6",
+          "rev": "5",
+          "tag": "dc71fd8b4ad89b86dfbb1283920cbbf539e6d89dd97b493d01263bc73f10f75a"
+        },
+        "reseal": [],
+        "row_sig": "87c877b4055277d58a26eacdd897875a6ba9663e7650078ffba07f0e90b25197b3ad898db0a32ebee4138de1984e918984bb2826946d514bffb671a581796508"
+      },
+      "expect_error": null
+    },
+    {
+      "id": "sharing_share/rekey/invalid/tag",
+      "title": "a row whose tag does not verify is never re-keyed",
+      "op": "sharing.rekey",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": [
+          {
+            "account_id": "909192939495969798999a9b9c9d9e9f",
+            "key_generation": "2",
+            "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+            "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+            "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+          },
+          {
+            "account_id": "303132333435363738393a3b3c3d3e3f",
+            "key_generation": "1",
+            "seal_public": "9e1e855b21e05a429ba515e8a1eff218ac2444c9d9fc32fffc7a40f4e752eb44",
+            "self_sig": "c556c89e2eeb1da579cd52fc2beb0395f49270cbaaa056a841f95ecaef0cf7e28fcb2e020d5c13be40e8bcb87ed48f779bc767157445c1f1e5ebc73c034c2e02",
+            "sign_public": "1ce56a48c82ff99162a14bc544612674e5d61fb9317e65d4055780fdbcb4dc35"
+          }
+        ],
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "remaining": [
+          {
+            "recipient": {
+              "account_id": "909192939495969798999a9b9c9d9e9f",
+              "key_generation": "2",
+              "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+              "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+              "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+            },
+            "share_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+          }
+        ],
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1683c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/rekey/invalid/generation",
+      "title": "own keys at generation 0",
+      "op": "sharing.rekey",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": [
+          {
+            "account_id": "909192939495969798999a9b9c9d9e9f",
+            "key_generation": "2",
+            "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+            "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+            "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+          },
+          {
+            "account_id": "303132333435363738393a3b3c3d3e3f",
+            "key_generation": "1",
+            "seal_public": "9e1e855b21e05a429ba515e8a1eff218ac2444c9d9fc32fffc7a40f4e752eb44",
+            "self_sig": "c556c89e2eeb1da579cd52fc2beb0395f49270cbaaa056a841f95ecaef0cf7e28fcb2e020d5c13be40e8bcb87ed48f779bc767157445c1f1e5ebc73c034c2e02",
+            "sign_public": "1ce56a48c82ff99162a14bc544612674e5d61fb9317e65d4055780fdbcb4dc35"
+          }
+        ],
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "0",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "remaining": [
+          {
+            "recipient": {
+              "account_id": "909192939495969798999a9b9c9d9e9f",
+              "key_generation": "2",
+              "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+              "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+              "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+            },
+            "share_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+          }
+        ],
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "malformed_user_keys"
+    },
+    {
+      "id": "sharing_share/rekey/invalid/other_keys",
+      "title": "a public part the seeds do not make",
+      "op": "sharing.rekey",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": [
+          {
+            "account_id": "909192939495969798999a9b9c9d9e9f",
+            "key_generation": "2",
+            "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+            "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+            "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+          },
+          {
+            "account_id": "303132333435363738393a3b3c3d3e3f",
+            "key_generation": "1",
+            "seal_public": "9e1e855b21e05a429ba515e8a1eff218ac2444c9d9fc32fffc7a40f4e752eb44",
+            "self_sig": "c556c89e2eeb1da579cd52fc2beb0395f49270cbaaa056a841f95ecaef0cf7e28fcb2e020d5c13be40e8bcb87ed48f779bc767157445c1f1e5ebc73c034c2e02",
+            "sign_public": "1ce56a48c82ff99162a14bc544612674e5d61fb9317e65d4055780fdbcb4dc35"
+          }
+        ],
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "2",
+          "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+          "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+          "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+        },
+        "remaining": [
+          {
+            "recipient": {
+              "account_id": "909192939495969798999a9b9c9d9e9f",
+              "key_generation": "2",
+              "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+              "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+              "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+            },
+            "share_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+          }
+        ],
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "decrypt"
+    },
+    {
+      "id": "sharing_share/rekey/invalid/share_twice",
+      "title": "one share listed twice",
+      "op": "sharing.rekey",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": [
+          {
+            "account_id": "909192939495969798999a9b9c9d9e9f",
+            "key_generation": "2",
+            "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+            "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+            "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+          },
+          {
+            "account_id": "303132333435363738393a3b3c3d3e3f",
+            "key_generation": "1",
+            "seal_public": "9e1e855b21e05a429ba515e8a1eff218ac2444c9d9fc32fffc7a40f4e752eb44",
+            "self_sig": "c556c89e2eeb1da579cd52fc2beb0395f49270cbaaa056a841f95ecaef0cf7e28fcb2e020d5c13be40e8bcb87ed48f779bc767157445c1f1e5ebc73c034c2e02",
+            "sign_public": "1ce56a48c82ff99162a14bc544612674e5d61fb9317e65d4055780fdbcb4dc35"
+          }
+        ],
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "remaining": [
+          {
+            "recipient": {
+              "account_id": "909192939495969798999a9b9c9d9e9f",
+              "key_generation": "2",
+              "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+              "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+              "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+            },
+            "share_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+          },
+          {
+            "recipient": {
+              "account_id": "303132333435363738393a3b3c3d3e3f",
+              "key_generation": "2",
+              "seal_public": "9131bb3e80e9c0bf6500f97213d86513ecbb48b07725d214e5828745c6ccdc1c",
+              "self_sig": "acd79542f250896c56263fa66cf85d1a7046c09acaaf3a4eedcc3dfeab038f715776743256b6a5f2ff6d900419982dd5d70ef2213234638e9af54e57a03e810f",
+              "sign_public": "67dd304ec7431917b953824feb33875749ad7495c5037426ea3f6ed3e019f68f"
+            },
+            "share_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+          }
+        ],
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "malformed_entries"
+    },
+    {
+      "id": "sharing_share/rekey/invalid/recipient_twice",
+      "title": "one recipient under two shares",
+      "op": "sharing.rekey",
+      "status": "invalid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "confirmed": [
+          {
+            "account_id": "909192939495969798999a9b9c9d9e9f",
+            "key_generation": "2",
+            "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+            "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+            "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+          },
+          {
+            "account_id": "303132333435363738393a3b3c3d3e3f",
+            "key_generation": "1",
+            "seal_public": "9e1e855b21e05a429ba515e8a1eff218ac2444c9d9fc32fffc7a40f4e752eb44",
+            "self_sig": "c556c89e2eeb1da579cd52fc2beb0395f49270cbaaa056a841f95ecaef0cf7e28fcb2e020d5c13be40e8bcb87ed48f779bc767157445c1f1e5ebc73c034c2e02",
+            "sign_public": "1ce56a48c82ff99162a14bc544612674e5d61fb9317e65d4055780fdbcb4dc35"
+          }
+        ],
+        "envelope": "010101d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeef96383387fb8e91341574245201cfb2a4d0478c4c0d41d2fc1a39aec6fb18730f3b7486f14dbec54595b0ee32a974e8a4e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7b42939a8e6054b454922a3916577d9f87b0e39eb95d6a4d95c36000b7ee588515cc4943e49caf0f28a6f5078910c94b6035f48760be1898cbd4edc81bf9e8ba7cd0ab9b05fb68b51a471038b8fed41fb371c6d21487fa119bd97fe2113326649eab175bd31d4ce94b19e977c1691bfe92aa274ae6f58f3eef53d1457323bdb1a2a8810bddb7d10a5ed4740ca60eb25a593de5d57fa0b17f636e6e0ec12f86a744bb302fef4e8a0d021e7dee14a8085d9a076cd853ee7cf38fccf5662d552f85456943542792ba07b00a6230509c2a85ef73bc289e0b47af73d9475a7f548b9e33492fdb890ad64e993dc196684f0010cf53f4fdce561f1734cc475536b3b29248a3a132bd90eb4f1d7e4baa939b34f1f",
+        "item_id": "c0c1c2c3c4c5c6c7c8c9cacbcccdcecf",
+        "own": {
+          "account_id": "101112131415161718191a1b1c1d1e1f",
+          "key_generation": "1",
+          "seal_public": "1b826c89257be5222fc5eeeadf7afca7b4bcf0e3e2d0ef1e4f99d86ad196486e",
+          "self_sig": "976692badabcb6cf68994d1d5e72ef5efff9a0c8cd02d01775b0b1a9143b6eefc039e1dc9e3286b56beaec72b4e12009334e24103400a6c0d38f8d5c6b26df0f",
+          "sign_public": "3f7708d5f5cc2bc633b59d2b3a2ed92e7479220c6f08ade208bebcd8580ab93b"
+        },
+        "remaining": [
+          {
+            "recipient": {
+              "account_id": "909192939495969798999a9b9c9d9e9f",
+              "key_generation": "2",
+              "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+              "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+              "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+            },
+            "share_id": "a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1a1"
+          },
+          {
+            "recipient": {
+              "account_id": "909192939495969798999a9b9c9d9e9f",
+              "key_generation": "2",
+              "seal_public": "918529227164fc5aeb4ec162ea8387ad783aad41ddfbdceff31a11ca2f544e32",
+              "self_sig": "736e5420f60d71e540ed4557e7533b835264086b9205650baf05b49cf596202e8887b58f2a13a8ee9f3157a3fd31a218c67d218c87afe5c4113e1a4b2c63c808",
+              "sign_public": "6f0f0eeb3fbff925c66d03e19dce48d5edc9ffee51cd26ae71dd39e56f7fdda2"
+            },
+            "share_id": "a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2a2"
+          }
+        ],
+        "rev": "3",
+        "seed_s": "505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f",
+        "seed_x": "707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f",
+        "tag": "1783c18d739d40e3ebcddcda5c8ae7773743ecae962c0ceb9398b806b8ea806d",
+        "vault_id": "202122232425262728292a2b2c2d2e2f",
+        "vk": "303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f",
+        "vk_epoch": "1"
+      },
+      "expect_error": "malformed_entries"
+    }
+  ]
+}

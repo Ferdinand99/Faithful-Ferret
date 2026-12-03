@@ -33,7 +33,7 @@ import { isTopLevelExtensionPage } from "../../shared/origin.mjs";
  */
 export const REASONS = Object.freeze([
   "not_found", "not_editable", "shared_read_only", "item_changed", "name_required", "malformed_otpauth", "too_large",
-  "undo_offline", "not_in_trash", "vault_locked", "invalid_input", "internal", "throttled",
+  "undo_offline", "not_in_trash", "vault_locked", "invalid_input", "internal", "throttled", "sharing_keys",
 ]);
 
 /** @param {unknown} code @returns {string} */

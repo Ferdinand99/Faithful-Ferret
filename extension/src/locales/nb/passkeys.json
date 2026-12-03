@@ -125,5 +125,7 @@
   "passkeys.verify.prf": "Bruk Windows Hello, Touch ID eller en passkey",
   "passkeys.verify.recent": "Ferret ble nettopp låst opp: ett klikk er nok.",
   "passkeys.verify.signs_in": "Ferret sjekker hovedpassordet ved å logge inn på serveren din.",
-  "passkeys.verify.title": "Bekreft at det er deg"
+  "passkeys.verify.title": "Bekreft at det er deg",
+  "passkeys.shared_by": "Delt av {email}",
+  "passkeys.shared_with_you": "Delt med deg"
 }

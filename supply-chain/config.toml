@@ -293,6 +293,11 @@ version = "0.13.0"
 criteria = "safe-to-deploy"
 notes = "Exempted 2026-10-30; review by 2027-04-30. No audit from the imported sets (Mozilla, Google, Bytecode Alliance) covers this version."
 
+[[exemptions.hpke]]
+version = "0.15.1"
+criteria = "safe-to-deploy"
+notes = "Exempted 2026-11-29; review by 2027-05-29. HPKE (RFC 9180) for sharing, delivery 2; no audit from the imported sets (Mozilla, Google, Bytecode Alliance) covers this version."
+
 [[exemptions.hybrid-array]]
 version = "0.4.15"
 criteria = "safe-to-deploy"
@@ -672,6 +677,11 @@ notes = "Exempted 2026-10-30; review by 2027-04-30. No audit from the imported s
 version = "0.6.4"
 criteria = "safe-to-deploy"
 notes = "Exempted 2026-10-30; review by 2027-04-30. No audit from the imported sets (Mozilla, Google, Bytecode Alliance) covers this version."
+
+[[exemptions.x25519-dalek]]
+version = "3.0.0"
+criteria = "safe-to-deploy"
+notes = "Exempted 2026-11-29; review by 2027-05-29. X25519 inside HPKE (sharing, delivery 2), pulled in by hpke; no audit from the imported sets (Mozilla, Google, Bytecode Alliance) covers this version."
 
 [[exemptions.yoke]]
 version = "0.8.4"

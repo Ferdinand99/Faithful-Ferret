@@ -394,7 +394,7 @@ test("no_item_or_copy_reply_carries_a_hidden_field", () => {
   // The view of an item and the answer of a copy carry names and marks only (design document, section 10.1): no stored
   // password, code, card number or security code, and no note text either (that goes down only in the reply of
   // `item_edit_open`, after the click on Edit).
-  assert.deepEqual(keysOf(UI_TYPES.item.reply).sort(), ["copyable", "edit_reason", "editable", "favorite", "name", "ok", "reason", "type", "urls", "username"]);
+  assert.deepEqual(keysOf(UI_TYPES.item.reply).sort(), ["copyable", "edit_reason", "editable", "email", "favorite", "key_warnings", "name", "ok", "reason", "shareable", "shared_by", "shared_out", "type", "urls", "username", "why"]);
   assert.deepEqual(keysOf(UI_TYPES.copy.reply).sort(), ["ok", "reason"]);
   const view = { ok: true, name: "Netflix", username: "anna", type: "login", favorite: false, urls: ["https://netflix.com"], copyable: ["username", "password"], editable: true };
   assert.deepEqual(decode(ui("item", view), UI_TYPES, { reply: true }).body, view);
@@ -466,4 +466,87 @@ test("note_text_and_card_details_go_down_only_in_the_reply_of_item_edit_open", (
     push: { ...PUSH_TYPES, planted: { request: object({ card_brand: string({ max: 10 }) }) } },
   };
   assert.deepEqual(holdersIn(planted), ["push/planted/request", "ui/item/reply", "ui/item_edit_open/reply", "ui/item_save/request"]);
+});
+
+// ------------------------------------------------------------------------------------------------ sharing
+
+/** The types of sharing from the extension's pages (spec Fase 1 § 10.1). */
+const SHARING_TYPES = [
+  "sharing_codes", "sharing_lookup", "sharing_waiting", "sharing_compare", "sharing_confirm", "share_open", "share_create", "share_outgoing", "share_stop_preview",
+  "share_stop", "share_resume", "sharing_overview", "sharing_remove", "sharing_dismiss", "sharing_rotate", "sharing_accept_restore",
+];
+const REF32 = "ab".repeat(16);
+const CODE30 = "12345 67890 12345 67890 12345 67890";
+
+test("sharing_types_are_ui_only_and_refuse_unknown_keys", () => {
+  for (const type of SHARING_TYPES) {
+    assert.ok(Object.hasOwn(UI_TYPES, type), type);
+    // A content script and a push have none of them.
+    refuses(() => decode(ui(type, {}), CONTENT_TYPES), "unknown_type");
+    refuses(() => decode(ui(type, {}), PUSH_TYPES), "unknown_type");
+  }
+  const requests = {
+    sharing_lookup: { email: "kari@example.test" },
+    sharing_waiting: { automatic: true },
+    sharing_compare: { sender_ref: REF32 },
+    sharing_confirm: { candidate_id: REF32, verdict: "match" },
+    share_open: { ref: "h1" },
+    share_create: { dialog_id: REF32, contact_id: REF32 },
+    share_outgoing: {},
+    share_stop_preview: { share_refs: [REF32] },
+    share_stop: { stop_id: REF32 },
+    share_resume: { share_ref: REF32 },
+    sharing_overview: { automatic: true },
+    sharing_remove: { contact_id: REF32 },
+    sharing_dismiss: { ended_ref: REF32 },
+    sharing_rotate: {},
+    sharing_accept_restore: { epoch: 3 },
+  };
+  for (const [type, body] of Object.entries(requests)) {
+    assert.deepEqual(decode(ui(type, body), UI_TYPES).body, body, type);
+    // An unknown key is refused, and so is anything that could name an account, a share or an item.
+    for (const key of ["account_id", "share_id", "item_id", "sharer_id", "keys", "extra"]) refuses(() => decode(ui(type, { ...body, [key]: "x" }), UI_TYPES), "bad_shape");
+  }
+  // References are 16 bytes of hex, nothing else; a verdict is one of two words; a stop names 1 to 10 shares.
+  for (const id of ["AB".repeat(16), "ab".repeat(15), "ab".repeat(17), "zz".repeat(16)]) refuses(() => decode(ui("share_resume", { share_ref: id }), UI_TYPES), "bad_shape");
+  refuses(() => decode(ui("sharing_confirm", { candidate_id: REF32, verdict: "yes" }), UI_TYPES), "bad_shape");
+  refuses(() => decode(ui("share_stop_preview", { share_refs: [] }), UI_TYPES), "bad_shape");
+  refuses(() => decode(ui("share_stop_preview", { share_refs: Array(11).fill(REF32) }), UI_TYPES), "bad_shape");
+  refuses(() => decode(ui("sharing_lookup", { email: "x".repeat(255) }), UI_TYPES), "bad_shape");
+});
+
+test("the_new_forbidden_keys_are_in_no_schema", () => {
+  const NEW = ["ik_seal", "grant_sig", "keys_wrap", "seed_s", "seed_x"];
+  for (const key of NEW) assert.ok(FORBIDDEN_KEYS.includes(key), key);
+  /** @type {string[]} */
+  const holders = [];
+  for (const [channel, table] of Object.entries({ ui: UI_TYPES, content: CONTENT_TYPES, push: PUSH_TYPES })) {
+    for (const [type, def] of Object.entries(table)) {
+      for (const schema of [def.request, def.reply]) if (schema) for (const key of keysOf(schema)) if (NEW.includes(key)) holders.push(`${channel}/${type}/${key}`);
+    }
+  }
+  assert.deepEqual(holders, []);
+  // The same loop finds one where it is planted (positive control), and the codec refuses them in a message.
+  /** @param {Record<string, any>} table */
+  const holdersOf = (table) => Object.entries(table).flatMap(([type, def]) => [def.request, def.reply].filter(Boolean).flatMap((schema) => keysOf(schema).filter((key) => NEW.includes(key)).map((key) => `${type}/${key}`)));
+  assert.deepEqual(holdersOf(UI_TYPES), []);
+  const planted = { ...UI_TYPES, share_stop: { request: UI_TYPES.share_stop.request, reply: object({ ok: boolean(), ik_seal: string({ max: 8 }) }) } };
+  assert.deepEqual(holdersOf(planted), ["share_stop/ik_seal"]);
+  for (const key of NEW) {
+    refuses(() => decode(ui("share_stop", { ok: true, [key]: "AAAA" }), UI_TYPES, { reply: true }), "bad_shape");
+    refuses(() => decode(ui("sharing_lookup", { email: "a@example.test", [key]: "AAAA" }), UI_TYPES), "bad_shape");
+  }
+});
+
+test("the_sharing_code_shape_is_six_groups_of_five_digits", () => {
+  const reply = (/** @type {unknown} */ code) => ui("sharing_lookup", { ok: true, candidate_id: REF32, email: "kari@example.test", sharing_code: code, state: "unknown" });
+  assert.equal(decode(reply(CODE30), UI_TYPES, { reply: true }).body.sharing_code, CODE30);
+  for (const code of ["12345 67890 12345 67890 12345", "1234567890123456789012345678901234", "12345-67890-12345-67890-12345-67890", "abcde 67890 12345 67890 12345 67890", ` ${CODE30}`, `${CODE30} `, "12345  67890 12345 67890 12345 6789"]) {
+    refuses(() => decode(reply(code), UI_TYPES, { reply: true }), "bad_shape");
+  }
+  // The same shape in every answer that carries a code.
+  for (const [type, body] of [
+    ["sharing_compare", { ok: true, candidate_id: REF32, email: "a@example.test", sharing_code: "1", state: "unknown" }],
+    ["sharing_codes", { ok: true, own: "1", own_state: "open", contacts: [] }],
+  ]) refuses(() => decode(ui(/** @type {string} */ (type), body), UI_TYPES, { reply: true }), "bad_shape");
 });

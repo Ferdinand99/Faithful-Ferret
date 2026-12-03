@@ -252,6 +252,54 @@
       "expect_error": null
     },
     {
+      "id": "proofs/sign/user_keys_put_json",
+      "title": "proof for user-keys.put, json body",
+      "op": "proof.sign",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "body": "7b226d6574686f645f74797065223a332c226d6574686f645f6964223a223031227d",
+        "nonce": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+        "op": "user-keys.put",
+        "vault_id": "303132333435363738393a3b3c3d3e3f",
+        "vk": "606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f",
+        "vk_epoch": "1"
+      },
+      "intermediate": {
+        "message": "0100126665727265742f76312f6d75746174696f6e36000d757365722d6b6579732e707574100010101112131415161718191a1b1c1d1e1f330020a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf20000800000000000000013500206486732479427d6f2d96399946493bd3b06a021ddfd257bd372aee7c85df8109"
+      },
+      "expect": {
+        "pk_a": "14096862ec96e5ca655ec658a24a0e3c9bdc68dfa0616294f74f1f64a28489c6",
+        "proof": "4233108e314de52ace825366f7312a344d8423ad8bd8eb2cda6fd88fabcdc7f7e7d2aa42b3f65ee6f79462a175ffa93cc1435ccd73c56a2cee4b58c0c6e2490f"
+      },
+      "expect_error": null
+    },
+    {
+      "id": "proofs/verify/user_keys_put",
+      "title": "verifies: proof for user-keys.put",
+      "op": "proof.verify",
+      "status": "valid",
+      "tags": [],
+      "synthetic": true,
+      "rng": [],
+      "input": {
+        "account_id": "101112131415161718191a1b1c1d1e1f",
+        "body": "7b226d6574686f645f74797065223a332c226d6574686f645f6964223a223031227d",
+        "nonce": "a0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebf",
+        "op": "user-keys.put",
+        "pk": "14096862ec96e5ca655ec658a24a0e3c9bdc68dfa0616294f74f1f64a28489c6",
+        "proof": "4233108e314de52ace825366f7312a344d8423ad8bd8eb2cda6fd88fabcdc7f7e7d2aa42b3f65ee6f79462a175ffa93cc1435ccd73c56a2cee4b58c0c6e2490f",
+        "vk_epoch": "1"
+      },
+      "expect": {
+        "ok": true
+      },
+      "expect_error": null
+    },
+    {
       "id": "proofs/sign_invalid/recover_with_auth_key",
       "title": "sk_a does not sign a recover request",
       "op": "proof.sign",

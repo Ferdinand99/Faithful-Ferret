@@ -470,7 +470,8 @@ test("the_several_accounts_rules_are_in_the_spec", () => {
   for (const rule of [
     "who invited whom (an invitation's `created_by` and `used_by`)",
     "Anything in a vault: no item, name, URL, username, password, note or key of any account.",
-    "Delivery 2 (sharing) adds what the server learns about who shares with whom",
+    // Delivery 2 (sharing) wrote its rows into the table; emergency access still adds its own.
+    "Delivery 3 (emergency access) adds the emergency contacts; it is written into this table with its delivery.",
   ]) assert.ok(metadata.includes(rule), rule);
 
   // § 4.2: registration with an invitation, the check, the deviation and pre-login.
@@ -494,8 +495,8 @@ test("the_several_accounts_rules_are_in_the_spec", () => {
     "a token that is not 43 characters of base62 is refused as a body (`400 bad_request`)",
   ]) assert.ok(signIn.includes(rule), rule);
 
-  // § 4.5: no key pair per user yet.
-  assert.ok(section("### 4.5 Derivations from VK and signing keys").includes("Delivery 1 makes none and adds no construction."));
+  // § 4.5: delivery 1 made no key pair per user, and the registration format did not change for it.
+  assert.ok(section("### 4.5 Derivations from VK and signing keys").includes("Delivery 1 made none, and the registration format still does not change."));
 
   // § 6.3: every code is in the log, and what is and is not one transaction.
   const recovery = section("### 6.3 Recovery flow (new device, forgotten MP)");

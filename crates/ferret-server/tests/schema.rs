@@ -11,7 +11,8 @@ use ferret_server::product;
 use rusqlite::{Connection, params};
 use support::accounts::{add_account, id16};
 use support::upgrade::{
-    BUILD_AT_U3, CORE_AT_0_12, NOW, database_at_0_12, empty_database, files_up_to, put_live,
+    BUILD_AT_L1, BUILD_AT_U3, CORE_AT_0_12, CORE_AT_0_13, NOW, PENDING_INVITE, USED_INVITE,
+    database_at_0_12, database_at_0_13, empty_database, files_up_to, put_live,
 };
 use vole_kit::db::migrate::{
     CORE, INVITES, MigrationError, MigrationSet, SIGN_IN_CODES, all_migration_names,
@@ -54,7 +55,8 @@ fn migrations_apply_in_name_order_and_twice_without_change() {
             "0007_reauth.sql",
             "0008_devices.sql",
             "0009_unlock.sql",
-            "0010_accounts.sql"
+            "0010_accounts.sql",
+            "0011_sharing.sql"
         ]
     );
     let mut sorted = names.clone();
@@ -200,6 +202,7 @@ fn schema_matches_section_7() {
             "ferret_account_events",
             "ferret_accounts",
             "ferret_checkpoints",
+            "ferret_contact_books",
             "ferret_devices",
             "ferret_handoffs",
             "ferret_idem",
@@ -210,8 +213,11 @@ fn schema_matches_section_7() {
             "ferret_registrations",
             "ferret_restore_rows",
             "ferret_sessions",
+            "ferret_shared_rows",
+            "ferret_shares",
             "ferret_unlock_methods",
             "ferret_unlock_policy",
+            "ferret_user_keys",
             "ferret_vaults",
         ]
     );
@@ -1553,7 +1559,8 @@ fn an_m3_build_refuses_a_database_with_0008() {
             INVITES.0,
             "0008_devices.sql",
             "0009_unlock.sql",
-            "0010_accounts.sql"
+            "0010_accounts.sql",
+            "0011_sharing.sql"
         ]
     );
 }
@@ -1895,7 +1902,10 @@ fn migration_0010_keeps_every_0_12_row() {
     let before = dump_columns(&conn, &kept);
     let schema_before = dump_schema(&conn);
 
-    let applied = apply_migrations(&mut conn).expect("the upgrade applies over data");
+    // The upgrade of 0.13.x (the migrations of that release, so the step stays
+    // the one it was when later migrations come).
+    let applied =
+        apply_migrations_with(&mut conn, &BUILD_AT_L1).expect("the upgrade applies over data");
     assert_eq!(applied, [INVITES.0, "0010_accounts.sql"], "only the two");
 
     // Every row of every table that was there is as it was, in every column it
@@ -1935,7 +1945,7 @@ fn migration_0010_keeps_every_0_12_row() {
 
     // The schema of every table, index and trigger that was there is the same,
     // but for the one table that got the column; the result is the schema of a
-    // fresh database of this build, and nothing points nowhere.
+    // fresh database of 0.13.x, and nothing points nowhere.
     let schema_after = dump_schema(&conn);
     for entry in schema_before.split("\n\n") {
         if entry.starts_with("-- table ferret_registrations\n") {
@@ -1944,7 +1954,7 @@ fn migration_0010_keeps_every_0_12_row() {
         assert!(schema_after.contains(entry), "changed: {entry}");
     }
     let mut fresh = empty_database();
-    apply_migrations(&mut fresh).expect("a fresh database");
+    apply_migrations_with(&mut fresh, &BUILD_AT_L1).expect("a fresh database");
     assert_eq!(schema_after, dump_schema(&fresh));
     let dangling: i64 = conn
         .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
@@ -1980,7 +1990,7 @@ fn kit_invites_runs_before_0010_on_a_0_12_database() {
     let (mut conn, _) = database_at_0_12();
     let before = recorded(&conn);
     assert!(!before.iter().any(|n| n == INVITES.0));
-    apply_migrations(&mut conn).expect("the upgrade");
+    apply_migrations_with(&mut conn, &BUILD_AT_L1).expect("the upgrade");
     let after = recorded(&conn);
     assert_eq!(
         &after[..before.len()],
@@ -1993,9 +2003,10 @@ fn kit_invites_runs_before_0010_on_a_0_12_database() {
         "kit/0007_invites.sql, then 0010_accounts.sql"
     );
 
-    // A fresh database runs the whole core set, invitations last, before ours.
+    // A fresh database of 0.13.x runs the whole core set, invitations last,
+    // before ours.
     let mut fresh = empty_database();
-    apply_migrations(&mut fresh).expect("a fresh database");
+    apply_migrations_with(&mut fresh, &BUILD_AT_L1).expect("a fresh database");
     let order = recorded(&fresh);
     let position = |name: &str| order.iter().position(|n| n == name).expect(name);
     assert!(position(SIGN_IN_CODES.0) < position(INVITES.0));
@@ -2016,9 +2027,11 @@ fn kit_invites_runs_before_0010_on_a_0_12_database() {
 }
 
 #[test]
-fn schema_after_l1_matches_the_frozen_schema() {
+fn the_0_13_schema_still_matches_l1_sql() {
+    // What 0.13.x ran (0001 to 0010 and the kit's eight core migrations) still
+    // makes the schema of `l1.sql`: the frozen set did not move.
     let mut conn = empty_database();
-    apply_migrations(&mut conn).expect("migrations apply");
+    apply_migrations_with(&mut conn, &BUILD_AT_L1).expect("migrations apply");
     let actual = format!("{GOLDEN_HEADER}\n{}", dump_schema(&conn));
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/schema");
     let path = dir.join("l1.sql");
@@ -2109,7 +2122,7 @@ fn a_0_12_build_refuses_a_database_with_0010() {
     assert_eq!(recorded(&conn), recorded_before, "nothing was recorded");
 
     // A control: the same build goes on with a database that has only what it
-    // knows, and this build adds the two to it.
+    // knows, and 0.13.x adds the two to it.
     let (mut old, _) = database_at_0_12();
     assert!(
         apply_migrations_with(&mut old, &BUILD_AT_U3)
@@ -2117,7 +2130,7 @@ fn a_0_12_build_refuses_a_database_with_0010() {
             .is_empty()
     );
     assert_eq!(
-        apply_migrations(&mut old).expect("this build"),
+        apply_migrations_with(&mut old, &BUILD_AT_L1).expect("0.13.x"),
         [INVITES.0, "0010_accounts.sql"]
     );
     // Once it has them, 0.12.x says no to that database as well.
@@ -2325,4 +2338,757 @@ fn deleting_a_user_removes_its_events() {
         .map(|r| r.expect("row"))
         .collect();
     assert_eq!(rows, [(Some(admin), None), (None, None)]);
+}
+
+// ---------------------------------------------------------------- sharing
+
+/// The tables the upgrade to sharing adds.
+const L2_TABLES: [&str; 4] = [
+    "ferret_contact_books",
+    "ferret_shared_rows",
+    "ferret_shares",
+    "ferret_user_keys",
+];
+
+/// Their one index of their own (the others are SQLite's, for the keys).
+const L2_INDEXES: [&str; 1] = ["ferret_shares_recipient"];
+
+/// The id of the manifest: sixteen zero bytes.
+const MANIFEST_ID: [u8; 16] = [0; 16];
+
+/// The lengths of a valid row of user keys: `sign_public`, `seal_public`,
+/// `self_sig` and `keys_wrap`.
+const KEY_LENGTHS: (usize, usize, usize, usize) = (32, 32, 64, 104);
+
+/// Writes the user keys of `account` at `generation`, with the lengths given.
+fn insert_keys(
+    conn: &Connection,
+    account: &[u8],
+    generation: i64,
+    lengths: (usize, usize, usize, usize),
+) -> rusqlite::Result<usize> {
+    let (sign, seal, sig, wrap) = lengths;
+    conn.execute(
+        "INSERT INTO ferret_user_keys \
+         (account_id, key_generation, sign_public, seal_public, self_sig, keys_wrap, vk_epoch, \
+          created_at) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, 1, ?7)",
+        params![
+            account,
+            generation,
+            vec![0x5a_u8; sign],
+            vec![0x5b_u8; seal],
+            vec![0x5c_u8; sig],
+            vec![0x5d_u8; wrap],
+            NOW
+        ],
+    )
+}
+
+/// Writes the contact book of `account` at `rev` with a blob of `len` bytes.
+fn insert_book(conn: &Connection, account: &[u8], rev: i64, len: usize) -> rusqlite::Result<usize> {
+    conn.execute(
+        "INSERT INTO ferret_contact_books (account_id, rev, blob, updated_at) \
+         VALUES (?1, ?2, ?3, ?4)",
+        params![account, rev, vec![0x6b_u8; len], NOW],
+    )
+}
+
+/// Writes the signature of revision `rev` of `item` of `sharer`.
+fn insert_signed_row(
+    conn: &Connection,
+    sharer: &[u8],
+    item: &[u8],
+    rev: i64,
+    rekey_due: i64,
+) -> rusqlite::Result<usize> {
+    conn.execute(
+        "INSERT INTO ferret_shared_rows \
+         (sharer_id, item_id, rev, key_generation, ik_commit, row_sig, rekey_due) \
+         VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6)",
+        params![
+            sharer,
+            item,
+            rev,
+            [0x7c_u8; 32].as_slice(),
+            [0x7d_u8; 64].as_slice(),
+            rekey_due
+        ],
+    )
+}
+
+/// One row of `ferret_shares`, valid as made; a test changes a field to see
+/// it refused.
+#[derive(Clone)]
+struct ShareRow {
+    share_id: Vec<u8>,
+    sharer: Vec<u8>,
+    item: Vec<u8>,
+    recipient: Vec<u8>,
+    key_generation: i64,
+    ik_seal: Vec<u8>,
+    grant_sig: Vec<u8>,
+    paused_at: Option<i64>,
+}
+
+impl ShareRow {
+    /// Share `n` of item `item` from `sharer` to `recipient`.
+    fn new(n: u8, sharer: &[u8], item: u8, recipient: &[u8]) -> Self {
+        Self {
+            share_id: id16(0x5e, n).to_vec(),
+            sharer: sharer.to_vec(),
+            item: id16(0x10, item).to_vec(),
+            recipient: recipient.to_vec(),
+            key_generation: 1,
+            ik_seal: vec![0x8a; 80],
+            grant_sig: vec![0x8b; 64],
+            paused_at: None,
+        }
+    }
+
+    fn insert(&self, conn: &Connection) -> rusqlite::Result<usize> {
+        conn.execute(
+            "INSERT INTO ferret_shares \
+             (share_id, sharer_id, item_id, recipient_id, key_generation, ik_seal, grant_sig, \
+              created_at, paused_at) \
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+            params![
+                self.share_id,
+                self.sharer,
+                self.item,
+                self.recipient,
+                self.key_generation,
+                self.ik_seal,
+                self.grant_sig,
+                NOW,
+                self.paused_at
+            ],
+        )
+    }
+}
+
+#[test]
+fn migration_0011_keeps_every_0_13_row() {
+    let names: Vec<&str> = MIGRATION_FILES.iter().map(|(name, _)| *name).collect();
+    let at = |name: &str| names.iter().position(|n| *n == name).expect(name);
+    assert_eq!(at("0011_sharing.sql"), at("0010_accounts.sql") + 1);
+    assert_eq!(names.last(), Some(&"0011_sharing.sql"));
+    // This build adds no core migration of the kit: a database of 0.13.x gets
+    // our one file and nothing else.
+    assert_eq!(&CORE_MIGRATIONS[..], &CORE_AT_0_13[..]);
+
+    // Additive: four tables and one index, nothing else.
+    let made = statements("0011_sharing.sql");
+    assert_eq!(made.len(), 5, "{made:?}");
+    for (statement, table) in made.iter().zip([
+        "ferret_user_keys",
+        "ferret_contact_books",
+        "ferret_shared_rows",
+        "ferret_shares",
+    ]) {
+        assert!(
+            statement.starts_with(&format!("CREATE TABLE {table} (")),
+            "{statement}"
+        );
+        assert!(
+            statement.ends_with(") STRICT") || statement.ends_with(") STRICT, WITHOUT ROWID"),
+            "{statement}"
+        );
+    }
+    assert_eq!(
+        made[4],
+        "CREATE INDEX ferret_shares_recipient ON ferret_shares(recipient_id)"
+    );
+
+    let (mut conn, admin, member) = database_at_0_13();
+    let kept = tables(&conn);
+    for table in L2_TABLES {
+        assert!(!kept.iter().any(|t| t == table), "{table} was there");
+    }
+    // The database holds what 0.13.x can hold: two accounts with their data,
+    // and a row in every table but the frozen rows of a restore.
+    for (table, rows) in [
+        ("users", 2),
+        ("ferret_accounts", 2),
+        ("ferret_vaults", 2),
+        ("ferret_items", 7),
+        ("ferret_checkpoints", 2),
+        ("ferret_unlock_methods", 6),
+        ("ferret_devices", 2),
+        ("ferret_refresh", 3),
+        ("ferret_access", 2),
+        ("ferret_unlock_policy", 1),
+        ("ferret_sessions", 6),
+        ("ferret_registrations", 2),
+        ("ferret_account_events", 5),
+        ("invites", 2),
+        ("user_emails", 2),
+        ("sign_in_codes", 1),
+    ] {
+        assert_eq!(rows_in(&conn, table), rows, "{table}");
+    }
+    for table in &kept {
+        if table != "ferret_restore_rows" {
+            assert!(rows_in(&conn, table) > 0, "{table} has no row");
+        }
+    }
+    let before = dump_rows(&conn, &kept);
+    let schema_before = dump_schema(&conn);
+    let recorded_before = recorded(&conn);
+
+    let applied = apply_migrations(&mut conn).expect("the upgrade applies over data");
+    assert_eq!(applied, ["0011_sharing.sql"], "only 0011");
+    let after = recorded(&conn);
+    assert_eq!(&after[..recorded_before.len()], &recorded_before[..]);
+    assert_eq!(&after[recorded_before.len()..], ["0011_sharing.sql"]);
+
+    // Every row of every table that was there is as it was, in every column,
+    // and the new tables are empty.
+    assert_eq!(before, dump_rows(&conn, &kept), "every 0.13.x row kept");
+    for table in L2_TABLES {
+        assert_eq!(rows_in(&conn, table), 0, "{table}");
+    }
+    // The schema of every table and index that was there is the same; the
+    // result is the schema of a fresh database of this build; nothing points
+    // nowhere, and the file is whole.
+    let schema_after = dump_schema(&conn);
+    for entry in schema_before.split("\n\n") {
+        assert!(schema_after.contains(entry), "changed: {entry}");
+    }
+    let mut fresh = empty_database();
+    apply_migrations(&mut fresh).expect("a fresh database");
+    assert_eq!(schema_after, dump_schema(&fresh));
+    let dangling: i64 = conn
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
+        .expect("foreign keys");
+    assert_eq!(dangling, 0);
+    let integrity: String = conn
+        .query_row("PRAGMA integrity_check", [], |r| r.get(0))
+        .expect("integrity");
+    assert_eq!(integrity, "ok");
+
+    // Both accounts are as they were: the administrator and the PIN rule, the
+    // devices with their tokens, the pending invitation and the registration
+    // started from it.
+    let role: String = conn
+        .query_row(
+            "SELECT role FROM users WHERE id = ?1",
+            [admin.user_id],
+            |r| r.get(0),
+        )
+        .expect("the administrator");
+    assert_eq!(role, "admin");
+    let rule: (i64, i64, i64) = conn
+        .query_row(
+            "SELECT pin_allowed, pin_after_restart, pin_min_length FROM ferret_unlock_policy",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .expect("the rule");
+    assert_eq!(rule, (1, 0, 8));
+    let live_devices: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM ferret_devices WHERE revoked_at IS NULL",
+            [],
+            |r| r.get(0),
+        )
+        .expect("devices");
+    assert_eq!(live_devices, 2, "no device was signed out");
+    let pending: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM invites WHERE token_hash = ?1 AND used_at IS NULL \
+             AND revoked_at IS NULL",
+            [PENDING_INVITE.as_slice()],
+            |r| r.get(0),
+        )
+        .expect("the pending invitation");
+    assert_eq!(pending, 1);
+    let waiting: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM ferret_registrations WHERE invite_hash = ?1",
+            [PENDING_INVITE.as_slice()],
+            |r| r.get(0),
+        )
+        .expect("the registration");
+    assert_eq!(waiting, 1);
+    let used_by: Option<i64> = conn
+        .query_row(
+            "SELECT used_by FROM invites WHERE token_hash = ?1",
+            [USED_INVITE.as_slice()],
+            |r| r.get(0),
+        )
+        .expect("the used invitation");
+    assert_eq!(used_by, Some(member.user_id));
+
+    // The upgraded accounts take sharing at once: their keys, a book, a share
+    // from the administrator to the second account, and its signature.
+    let a = admin.account_id.as_bytes().as_slice();
+    let m = member.account_id.as_bytes().as_slice();
+    insert_keys(&conn, a, 1, KEY_LENGTHS).expect("the administrator's keys");
+    insert_keys(&conn, m, 1, KEY_LENGTHS).expect("the second account's keys");
+    insert_book(&conn, a, 1, 400).expect("a book");
+    ShareRow::new(1, a, 1, m)
+        .insert(&conn)
+        .expect("a share of the administrator's item");
+    insert_signed_row(&conn, a, &id16(0x10, 1), 1, 0).expect("its signature");
+}
+
+#[test]
+fn schema_after_l2_matches_the_frozen_schema() {
+    let mut conn = empty_database();
+    apply_migrations(&mut conn).expect("migrations apply");
+    let actual = format!("{GOLDEN_HEADER}\n{}", dump_schema(&conn));
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/schema");
+    let path = dir.join("l2.sql");
+    if std::env::var("FERRET_UPDATE_GOLDEN").is_ok_and(|v| v == "1") {
+        std::fs::create_dir_all(&dir).expect("mkdir");
+        std::fs::write(&path, &actual).expect("write the frozen schema");
+        return;
+    }
+    let frozen = std::fs::read_to_string(&path)
+        .expect("tests/fixtures/schema/l2.sql")
+        .replace('\r', "");
+    let first_difference = frozen
+        .lines()
+        .zip(actual.lines())
+        .position(|(a, b)| a != b)
+        .unwrap_or_else(|| frozen.lines().count().min(actual.lines().count()))
+        + 1;
+    assert!(
+        frozen == actual,
+        "the schema is not the frozen one. A change of the schema needs a migration and a new \
+         frozen file (FERRET_UPDATE_GOLDEN=1); the first difference is at line {first_difference}"
+    );
+
+    // Against the schema of 0.13.x: every entry is still there, the same, and
+    // only the four tables and their index are new.
+    let l1 = std::fs::read_to_string(dir.join("l1.sql"))
+        .expect("tests/fixtures/schema/l1.sql")
+        .replace('\r', "");
+    let old = golden_entries(&l1);
+    let new = golden_entries(&frozen);
+    assert!(old.len() > 20, "the entries of l1.sql were found");
+    for entry in &old {
+        assert!(new.contains(entry), "changed or gone: {entry}");
+    }
+    let mut added: Vec<String> = new
+        .iter()
+        .filter(|entry| !old.contains(entry))
+        .map(|entry| entry.lines().next().unwrap_or_default().to_string())
+        .collect();
+    added.sort();
+    let mut expected: Vec<String> = L2_TABLES
+        .iter()
+        .map(|t| format!("table {t}"))
+        .chain(L2_INDEXES.iter().map(|i| format!("index {i}")))
+        .collect();
+    expected.sort();
+    assert_eq!(added, expected);
+    for needle in [
+        "key_generation INTEGER NOT NULL CHECK(key_generation BETWEEN 1 AND 4294967295)",
+        "keys_wrap BLOB NOT NULL CHECK(length(keys_wrap) = 104)",
+        "blob BLOB NOT NULL CHECK(length(blob) BETWEEN 1 AND 65536)",
+        "ik_commit BLOB NOT NULL CHECK(length(ik_commit) = 32)",
+        "rekey_due INTEGER NOT NULL DEFAULT 0 CHECK(rekey_due IN (0, 1))",
+        "ik_seal BLOB NOT NULL CHECK(length(ik_seal) = 80)",
+        "item_id <> x'00000000000000000000000000000000'",
+        "CHECK(recipient_id <> sharer_id)",
+        "UNIQUE (sharer_id, item_id, recipient_id)",
+        "REFERENCES ferret_accounts ON DELETE CASCADE",
+        "CREATE INDEX ferret_shares_recipient ON ferret_shares(recipient_id)",
+    ] {
+        assert!(frozen.contains(needle), "{needle}");
+    }
+    // Every new table is STRICT, and SQLite keeps indexes of its own for the
+    // keys (the signed rows are their own key, WITHOUT ROWID).
+    for table in L2_TABLES {
+        let strict: i64 = conn
+            .query_row(
+                "SELECT strict FROM pragma_table_list WHERE name = ?1",
+                [table],
+                |r| r.get(0),
+            )
+            .expect("the table");
+        assert_eq!(strict, 1, "{table} is STRICT");
+    }
+    let auto = |table: &str| -> i64 {
+        conn.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' \
+             AND tbl_name = ?1 AND name LIKE 'sqlite_autoindex_%'",
+            [table],
+            |r| r.get(0),
+        )
+        .expect("count")
+    };
+    assert_eq!(auto("ferret_shares"), 2, "the primary key and the UNIQUE");
+    assert_eq!(auto("ferret_user_keys"), 1, "the primary key");
+    assert_eq!(auto("ferret_contact_books"), 1, "the primary key");
+    assert_eq!(auto("ferret_shared_rows"), 0, "WITHOUT ROWID");
+
+    // The reads of the sharing routes use an index: the inbox of a
+    // recipient, the shares of one item, and the count of one sharer's.
+    let plan = |sql: &str| -> String {
+        conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .expect("prepare")
+            .query_map([], |r| r.get::<_, String>(3))
+            .expect("query")
+            .map(|r| r.expect("row"))
+            .collect::<Vec<_>>()
+            .join("; ")
+    };
+    let one = "x'01010101010101010101010101010101'";
+    for (sql, index) in [
+        (
+            format!("SELECT share_id FROM ferret_shares WHERE recipient_id = {one}"),
+            "ferret_shares_recipient",
+        ),
+        (
+            format!(
+                "SELECT share_id FROM ferret_shares WHERE sharer_id = {one} AND item_id = {one}"
+            ),
+            "sqlite_autoindex_ferret_shares_2",
+        ),
+        (
+            format!("SELECT COUNT(*) FROM ferret_shares WHERE sharer_id = {one}"),
+            "sqlite_autoindex_ferret_shares_2",
+        ),
+    ] {
+        let steps = plan(&sql);
+        assert!(steps.contains(index), "{sql}: {steps}");
+    }
+}
+
+#[test]
+fn a_0_13_build_refuses_a_database_with_0011() {
+    // A database made by this build.
+    let mut conn = empty_database();
+    apply_migrations(&mut conn).expect("migrations apply");
+    let before = dump_schema(&conn);
+    let recorded_before = recorded(&conn);
+
+    // A build of 0.13.x does not know 0011, says no and changes nothing.
+    let refused = apply_migrations_with(&mut conn, &BUILD_AT_L1).expect_err("a newer schema");
+    assert!(
+        matches!(refused, MigrationError::NewerSchema { .. }),
+        "{refused}"
+    );
+    assert_eq!(dump_schema(&conn), before, "nothing was changed");
+    assert_eq!(recorded(&conn), recorded_before, "nothing was recorded");
+    // Nor does 0.12.x.
+    let refused = apply_migrations_with(&mut conn, &BUILD_AT_U3).expect_err("a newer schema");
+    assert!(
+        matches!(refused, MigrationError::NewerSchema { .. }),
+        "{refused}"
+    );
+
+    // A control: the same build goes on with a database that has only what it
+    // knows, and this build adds 0011 to it.
+    let (mut old, _, _) = database_at_0_13();
+    assert!(
+        apply_migrations_with(&mut old, &BUILD_AT_L1)
+            .expect("the same build")
+            .is_empty()
+    );
+    let kept = tables(&old);
+    let rows_before = dump_rows(&old, &kept);
+    assert_eq!(
+        apply_migrations(&mut old).expect("this build"),
+        ["0011_sharing.sql"]
+    );
+    // Once it has it, 0.13.x says no to that database as well, even with the
+    // sharing tables empty, and leaves the data as it is.
+    let schema_before = dump_schema(&old);
+    let refused = apply_migrations_with(&mut old, &BUILD_AT_L1).expect_err("a newer schema");
+    assert!(
+        matches!(refused, MigrationError::NewerSchema { .. }),
+        "{refused}"
+    );
+    assert_eq!(dump_rows(&old, &kept), rows_before);
+    assert_eq!(dump_schema(&old), schema_before);
+}
+
+#[test]
+fn shares_refuse_self_sharing_the_manifest_id_and_a_duplicate() {
+    let mut conn = migrated();
+    let a = add_account(&mut conn, 1, NOW);
+    let b = add_account(&mut conn, 2, NOW);
+    let c = add_account(&mut conn, 3, NOW);
+    let (a, b, c) = (
+        a.account_id.as_bytes().to_vec(),
+        b.account_id.as_bytes().to_vec(),
+        c.account_id.as_bytes().to_vec(),
+    );
+    ShareRow::new(1, &a, 1, &b).insert(&conn).expect("a share");
+    // The same item to another recipient, another item to the same one, and
+    // the other way round: all fine.
+    ShareRow::new(2, &a, 1, &c).insert(&conn).expect("to c");
+    ShareRow::new(3, &a, 2, &b).insert(&conn).expect("item 2");
+    ShareRow::new(4, &b, 1, &a).insert(&conn).expect("b to a");
+
+    let refused = |row: &ShareRow, why: &str| {
+        assert!(row.insert(&conn).is_err(), "{why}");
+    };
+    // Self-sharing.
+    refused(&ShareRow::new(10, &a, 3, &a), "a share to the sharer");
+    // The manifest, never an item that can be shared.
+    let mut manifest = ShareRow::new(11, &a, 0, &b);
+    manifest.item = MANIFEST_ID.to_vec();
+    refused(&manifest, "the manifest's zero id");
+    // A second share of the same item to the same recipient, under a new id.
+    refused(&ShareRow::new(12, &a, 1, &b), "a duplicate share");
+    // The same share id again.
+    refused(&ShareRow::new(1, &a, 5, &c), "a share id that is taken");
+    // Accounts that do not exist.
+    refused(
+        &ShareRow::new(13, &a, 6, &id16(0xa0, 99)),
+        "an unknown recipient",
+    );
+    refused(
+        &ShareRow::new(14, &id16(0xa0, 99), 6, &a),
+        "an unknown sharer",
+    );
+
+    // Lengths and numbers.
+    let with = |change: &dyn Fn(&mut ShareRow)| {
+        let mut row = ShareRow::new(20, &a, 7, &c);
+        change(&mut row);
+        row
+    };
+    refused(
+        &with(&|r| r.ik_seal = vec![0x8a; 79]),
+        "ik_seal of 79 bytes",
+    );
+    refused(
+        &with(&|r| r.ik_seal = vec![0x8a; 81]),
+        "ik_seal of 81 bytes",
+    );
+    refused(&with(&|r| r.grant_sig = vec![0x8b; 63]), "grant_sig of 63");
+    refused(&with(&|r| r.grant_sig = vec![0x8b; 65]), "grant_sig of 65");
+    refused(&with(&|r| r.share_id = vec![1; 15]), "share_id of 15");
+    refused(&with(&|r| r.item = vec![1; 17]), "item_id of 17");
+    refused(&with(&|r| r.key_generation = 0), "key_generation 0");
+    refused(
+        &with(&|r| r.key_generation = 4_294_967_296),
+        "key_generation 2^32",
+    );
+    refused(&with(&|r| r.paused_at = Some(-1)), "a negative pause");
+    with(&|r| r.key_generation = 4_294_967_295)
+        .insert(&conn)
+        .expect("key_generation 2^32 - 1");
+    let mut paused = ShareRow::new(21, &a, 8, &c);
+    paused.paused_at = Some(NOW);
+    paused.insert(&conn).expect("a paused share");
+    assert!(
+        conn.execute(
+            "INSERT INTO ferret_shares \
+             (share_id, sharer_id, item_id, recipient_id, key_generation, ik_seal, grant_sig, \
+              created_at) \
+             VALUES (?1, ?2, ?3, ?4, 'one', ?5, ?6, ?7)",
+            params![
+                id16(0x5e, 30).as_slice(),
+                a,
+                id16(0x10, 30).as_slice(),
+                c,
+                vec![0x8a_u8; 80],
+                vec![0x8b_u8; 64],
+                NOW
+            ],
+        )
+        .is_err(),
+        "a generation as text (STRICT)"
+    );
+    assert_eq!(rows_in(&conn, "ferret_shares"), 6);
+}
+
+#[test]
+fn user_keys_books_and_signed_rows_check_their_values() {
+    let mut conn = migrated();
+    let a = add_account(&mut conn, 1, NOW);
+    let b = add_account(&mut conn, 2, NOW);
+    let a = a.account_id.as_bytes().to_vec();
+    let b = b.account_id.as_bytes().to_vec();
+
+    // User keys: one row per account, every length exact, a generation of 1
+    // to 2^32 - 1.
+    for (lengths, why) in [
+        ((31, 32, 64, 104), "sign_public of 31"),
+        ((32, 33, 64, 104), "seal_public of 33"),
+        ((32, 32, 63, 104), "self_sig of 63"),
+        ((32, 32, 64, 103), "keys_wrap of 103"),
+        ((32, 32, 64, 105), "keys_wrap of 105"),
+    ] {
+        assert!(insert_keys(&conn, &a, 1, lengths).is_err(), "{why}");
+    }
+    assert!(
+        insert_keys(&conn, &a, 0, KEY_LENGTHS).is_err(),
+        "generation 0"
+    );
+    assert!(
+        insert_keys(&conn, &a, 4_294_967_296, KEY_LENGTHS).is_err(),
+        "generation 2^32"
+    );
+    assert!(
+        insert_keys(&conn, &id16(0xa0, 99), 1, KEY_LENGTHS).is_err(),
+        "no such account"
+    );
+    insert_keys(&conn, &a, 4_294_967_295, KEY_LENGTHS).expect("generation 2^32 - 1");
+    assert!(
+        insert_keys(&conn, &a, 1, KEY_LENGTHS).is_err(),
+        "one row per account"
+    );
+    insert_keys(&conn, &b, 1, KEY_LENGTHS).expect("the other account's");
+    assert!(
+        conn.execute(
+            "UPDATE ferret_user_keys SET vk_epoch = 0 WHERE account_id = ?1",
+            [&b],
+        )
+        .is_err(),
+        "vk_epoch 0"
+    );
+
+    // The contact book: a revision of at least 1, a blob of 1 to 65 536 bytes.
+    assert!(insert_book(&conn, &a, 0, 100).is_err(), "rev 0");
+    assert!(insert_book(&conn, &a, 1, 0).is_err(), "an empty blob");
+    assert!(insert_book(&conn, &a, 1, 65_537).is_err(), "65 537 bytes");
+    insert_book(&conn, &a, 1, 65_536).expect("65 536 bytes");
+    assert!(
+        insert_book(&conn, &a, 2, 10).is_err(),
+        "one book per account"
+    );
+    assert!(
+        insert_book(&conn, &id16(0xa0, 99), 1, 10).is_err(),
+        "no such account"
+    );
+
+    // The signature of a shared row: one per sharer and item, never the
+    // manifest, a revision of at least 1, `rekey_due` a flag.
+    let item = id16(0x10, 1);
+    assert!(
+        insert_signed_row(&conn, &a, &MANIFEST_ID, 1, 0).is_err(),
+        "the manifest"
+    );
+    assert!(insert_signed_row(&conn, &a, &item, 0, 0).is_err(), "rev 0");
+    assert!(
+        insert_signed_row(&conn, &a, &item, 1, 2).is_err(),
+        "rekey_due 2"
+    );
+    assert!(
+        insert_signed_row(&conn, &id16(0xa0, 99), &item, 1, 0).is_err(),
+        "no such account"
+    );
+    insert_signed_row(&conn, &a, &item, 3, 1).expect("a signature");
+    assert!(
+        insert_signed_row(&conn, &a, &item, 4, 0).is_err(),
+        "one per sharer and item"
+    );
+    conn.execute(
+        "INSERT INTO ferret_shared_rows \
+         (sharer_id, item_id, rev, key_generation, ik_commit, row_sig) \
+         VALUES (?1, ?2, 1, 1, ?3, ?4)",
+        params![
+            b,
+            item.as_slice(),
+            [0x7c_u8; 32].as_slice(),
+            [0x7d_u8; 64].as_slice()
+        ],
+    )
+    .expect("the same item id in another vault, rekey_due left out");
+    for (set, why) in [
+        ("ik_commit = x'00'", "ik_commit of 1 byte"),
+        ("row_sig = zeroblob(63)", "row_sig of 63 bytes"),
+        ("key_generation = 0", "key_generation 0"),
+    ] {
+        assert!(
+            conn.execute(
+                &format!("UPDATE ferret_shared_rows SET {set} WHERE sharer_id = ?1"),
+                [&a]
+            )
+            .is_err(),
+            "{why}"
+        );
+    }
+    let due: i64 = conn
+        .query_row(
+            "SELECT rekey_due FROM ferret_shared_rows WHERE sharer_id = ?1",
+            [&b],
+            |r| r.get(0),
+        )
+        .expect("the row");
+    assert_eq!(due, 0, "rekey_due starts at 0");
+}
+
+#[test]
+fn deleting_either_account_removes_its_shares_keys_and_book() {
+    let mut conn = migrated();
+    let a = add_account(&mut conn, 1, NOW);
+    let b = add_account(&mut conn, 2, NOW);
+    let c = add_account(&mut conn, 3, NOW);
+    let (ai, bi, ci) = (
+        a.account_id.as_bytes().to_vec(),
+        b.account_id.as_bytes().to_vec(),
+        c.account_id.as_bytes().to_vec(),
+    );
+    for account in [&ai, &bi, &ci] {
+        insert_keys(&conn, account, 1, KEY_LENGTHS).expect("keys");
+        insert_book(&conn, account, 1, 300).expect("a book");
+    }
+    // a shares item 1 with b and c; b shares item 2 with a and c; c shares
+    // item 3 with a.
+    for (n, sharer, item, recipient) in [
+        (1_u8, &ai, 1_u8, &bi),
+        (2, &ai, 1, &ci),
+        (3, &bi, 2, &ai),
+        (4, &bi, 2, &ci),
+        (5, &ci, 3, &ai),
+    ] {
+        ShareRow::new(n, sharer, item, recipient)
+            .insert(&conn)
+            .expect("a share");
+    }
+    insert_signed_row(&conn, &ai, &id16(0x10, 1), 1, 0).expect("a's row");
+    insert_signed_row(&conn, &bi, &id16(0x10, 2), 1, 0).expect("b's row");
+    insert_signed_row(&conn, &ci, &id16(0x10, 3), 1, 0).expect("c's row");
+
+    // b received a share and made two; it goes, by the kit's way to delete a
+    // user.
+    let result = vole_kit::db::users::delete_user(&mut conn, b.user_id).expect("delete");
+    assert!(result.is_ok(), "b could not be deleted");
+    for (table, column) in [
+        ("ferret_user_keys", "account_id"),
+        ("ferret_contact_books", "account_id"),
+        ("ferret_shared_rows", "sharer_id"),
+        ("ferret_shares", "sharer_id"),
+        ("ferret_shares", "recipient_id"),
+    ] {
+        assert_eq!(count(&conn, table, column, &bi), 0, "{table} {column}");
+    }
+    // What a and c hold of their own stays: their keys, books and signatures,
+    // and the shares between them.
+    for account in [&ai, &ci] {
+        assert_eq!(count(&conn, "ferret_user_keys", "account_id", account), 1);
+        assert_eq!(
+            count(&conn, "ferret_contact_books", "account_id", account),
+            1
+        );
+        assert_eq!(count(&conn, "ferret_shared_rows", "sharer_id", account), 1);
+    }
+    assert_eq!(rows_in(&conn, "ferret_shares"), 2, "a to c and c to a");
+
+    // Now a, the sharer of one of them and the recipient of the other: both go
+    // with it.
+    let result = vole_kit::db::users::delete_user(&mut conn, a.user_id).expect("delete");
+    assert!(result.is_ok(), "a could not be deleted");
+    assert_eq!(rows_in(&conn, "ferret_shares"), 0);
+    assert_eq!(rows_in(&conn, "ferret_user_keys"), 1);
+    assert_eq!(rows_in(&conn, "ferret_contact_books"), 1);
+    assert_eq!(rows_in(&conn, "ferret_shared_rows"), 1);
+    assert_eq!(count(&conn, "ferret_user_keys", "account_id", &ci), 1);
+    let dangling: i64 = conn
+        .query_row("SELECT COUNT(*) FROM pragma_foreign_key_check", [], |r| {
+            r.get(0)
+        })
+        .expect("foreign keys");
+    assert_eq!(dangling, 0);
 }

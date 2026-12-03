@@ -48,5 +48,6 @@
   "offer.error.sync_not_running": "The sync has not started, so the vault is not ready. Lock and unlock to try again.",
   "offer.error.worker_failed": "Ferret's vault stopped while it worked. Unlock it again.",
   "offer.error.read_only": "That saved login was made by a newer Ferret and cannot be changed here.",
-  "offer.error.unknown": "That did not work. Nothing was saved."
+  "offer.error.unknown": "That did not work. Nothing was saved.",
+  "offer.error.shared_read_only": "That login is shared with you, so only the person who shares it can change its password. Save it as a new login instead."
 }

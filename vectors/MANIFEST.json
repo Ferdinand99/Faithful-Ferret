@@ -1,15 +1,16 @@
 {
   "files": {
-    "ERRORS.md": "50c1b9ac9260f0aeb432d7d0f396bb855890f2a6e744732da59de5a7e8e1961e",
-    "OPS.md": "a27f9fe92a5cc94affc26ecd1e77d71c130e8382c5cfdb7284b1be1d4a1f7ec2",
-    "VERSION": "b58a3da5fde2680191877ec88a1aa7d06927cc3b30cdf0d0db8c39b488891576",
-    "external/SOURCE.md": "afe26b63233f4360c3c04c47d5e508fc1324e0313394f015bde26bc0ee91ee6d",
+    "ERRORS.md": "b4c1d68ef7fefda5bb83d7e6a1c1282858ebf26315b97e4685d7971838fe06a5",
+    "OPS.md": "4be56ebd8015191ce8a9656fb1677a22276ccd24293d8a234c54030273c0ba6f",
+    "VERSION": "eedb85ab90d324a555a45560d75c88cecf23721990c3b6353697d707e6465c74",
+    "external/SOURCE.md": "9d8f90041fec325733dce1517642f41b49e37996139ff1b1a839cd145549332e",
     "external/publicsuffix-test_psl.txt": "8f50ad958916d6a8f79fba2363501475571acce752757f9126fe9d2f17dd920d",
     "external/rfc4226-hotp.json": "11e6b75510b0eb55164447cb5db1c59f2ab6ccd8f135c2b35399ad054fde3198",
     "external/rfc5869-hkdf.json": "4b631df5e9a80dd3c72dcd0cca75cb8a9f85120bbc4ee3c486b890c8c2544250",
     "external/rfc6238-totp.json": "315bf51a41feecc1febb6be3245f16d8f84529f141a73d5290b6733afd691499",
     "external/rfc8032-ed25519.json": "35ce42facfcf313e9c7ec3e29463249c657d7d31a8be9f3ad68154ec2e3d6476",
     "external/rfc9106-argon2id.json": "e2d6d0b9641c99593b92193be462d0444d23db70d0568a3d1a15a84e28210268",
+    "external/rfc9180-hpke.json": "553f5f6a20acddb579af3ff83ffe7873feebe42b66a765088f8fc506bd0f5d71",
     "external/rfc9497-oprf-ristretto255.json": "2dd137ce56560149b25b547b7cc8070aa918f843026310f01700b1e7c009211b",
     "external/rfc9807-opaque-ristretto255.json": "0e711c486e101c05ed5c3a685a24eb61e46224d4d4febf1df9534145aac6c2ec",
     "external/wycheproof/SOURCE.md": "fe6c41ace52bd6e937fba2c6cb68f4268ee28b357252648de976b10ec8e9dd70",
@@ -35,14 +36,16 @@
     "internal/passkey.json": "e207eba97a0027370f36c5b2315b37e0ed675849ddc0dd546cac9a709fe67b3f",
     "internal/passkey_import.json": "faeaa94d98af49c9b4470b86188298b3e7db48cab67887e760f6ea3701c2582c",
     "internal/pin.json": "7e4dd91e5cd02bafcf3aa82ab81d87813d7f20d36fbad7e8086f1bed635644c8",
-    "internal/proofs.json": "4c3ed8fa1529090da97203ae9db440ccf64473e9ee34b9e4fdc7ae34134276ea",
+    "internal/proofs.json": "9f1a6a201a68403e3ab08724949a819a72da491e612cb9db79e05fde0843134a",
     "internal/recovery_renew.json": "fca02ad704a52b499ff0764127dde4f36e2303ec10a00c22f14cd550684cd8da",
     "internal/rekey.json": "956026a04ea9f7f7662f2210966ef229b5897555b0b23d94538edf9aa28bce3e",
     "internal/server-opaque.json": "4455ebb09f7234bb0dfcb26c6e913a3f984736d3bc15b7fd9dfc67e070874918",
     "internal/server-secrets.json": "006bc72ddb3f66b24b9bbc5a917f42a30bcabb17e0101095d8dcabe1bd8e65a2",
+    "internal/sharing_keys.json": "a278cc1cb5c5157067d1b32e66d4de217f2a9875fbee478153dff17c4cad2d65",
+    "internal/sharing_share.json": "af5defd41e5dd9f8d1e447285516ea95c8412b1f3edac7bd180e4329fc9f52fa",
     "internal/sheet.json": "a04a0ea3a36665eeadd3210853a3483129b114b45728b3b08025c1e6dd309888",
     "internal/sync.json": "b4deaed58823c3d6ab6af1c31509c45ea2b7d21c8c12fd41a78e97dc07fe5744",
-    "internal/tlv.json": "9ad5038c7013130ddddfe5c40b47892b9db79b6a2802e33deecf9216b5bc3769",
+    "internal/tlv.json": "c2baa3ada222977b5cb76897704c637fe361714d92b55b6216829855d2169f73",
     "internal/tomb-tag.json": "aef81862d54146bb8a018ceae728a0ced8c5900df446e2ae55fc7ff8b0c82f1a",
     "internal/totp.json": "0ba383fb99cfc91eee446c29de24146ad7cdc17a52848e3acef0b3f8bbda4c7d",
     "internal/unicode.json": "46b9dca7efaaedb4b2ff710924ec43be5907c04b20814c8b7996c2773211411d",
@@ -52,5 +55,5 @@
     "schema/vector-file.schema.json": "c0f16538f50209f13f730f7609ba40a1617b20decf468a35bd92c1ccd5807560"
   },
   "format": "ferret-vectors-manifest/1",
-  "version": 37
+  "version": 39
 }

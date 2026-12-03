@@ -179,7 +179,7 @@ test("no_ui_or_content_type_can_carry_a_secret_field", () => {
     item_delete: ["has_passkey"],
   });
   assert.deepEqual([...seenMarks].sort(), ["item_delete.has_passkey", "item_edit_open.has_card_code", "item_edit_open.has_card_number", "item_edit_open.has_password", "item_edit_open.passkey_site"]);
-  assert.deepEqual(FORBIDDEN_KEYS, ["password", "current_password", "value", "secret", "totp_secret", "code", "vk", "pin", "prf_output", "card_number", "card_code"]);
+  assert.deepEqual(FORBIDDEN_KEYS, ["password", "current_password", "value", "secret", "totp_secret", "code", "vk", "pin", "prf_output", "card_number", "card_code", "ik_seal", "grant_sig", "keys_wrap", "seed_s", "seed_x"]);
 
   // And the decoder refuses them where they are not in the schema.
   const raw = (/** @type {string} */ type, /** @type {unknown} */ body) =>
@@ -363,11 +363,45 @@ test("every UI request and reply round-trips with a sample body", () => {
     fill: [{ ref: "h1", tab_id: 1, frame_id: 0, only: "totp" }, { ok: true }],
     item_code: [{ ref: "h1", automatic: true }, { ok: true, code: "081804", seconds_left: 21 }],
     copy: [{ ref: "h1", field: "totp" }, { ok: true }],
-    item: [{ ref: "h1" }, { ok: true, name: "Example", username: "me", type: "login", favorite: false, urls: ["https://example.com/login"], copyable: ["username", "password", "totp"], editable: false, edit_reason: "conflict" }],
+    item: [{ ref: "h1" }, { ok: true, name: "Example", username: "me", type: "login", favorite: false, urls: ["https://example.com/login"], copyable: ["username", "password", "totp"], editable: false, edit_reason: "conflict", shareable: true, shared_out: 2 }],
     open_site: [{ ref: "h1" }, { ok: false, reason: "no_site" }],
     settings: [{ lock_seconds: 900 }, { lock_seconds: 900 }],
     sync_state: [{}, { running: true, status: "idle", live: "live", halted: "server_restored", warnings: ["rev_lower_than_local"], pending: 2, blocked: 1, conflicts: 1 }],
     sync_retry: [{}, { ok: false, reason: "sync_still_halted" }],
+    sharing_codes: [{}, { ok: true, own: "11111 22222 33333 44444 55555 66666", own_state: "open", contacts: [{ email: "ada@example.test", sharing_code: "12345 67890 12345 67890 12345 67890", state: "here" }] }],
+    sharing_lookup: [{ email: "kari@example.test" }, { ok: true, candidate_id: "ab".repeat(16), email: "kari@example.test", sharing_code: "12345 67890 12345 67890 12345 67890", state: "changed", here: false }],
+    sharing_waiting: [{ automatic: true }, { ok: true, senders: [{ sender_ref: "ab".repeat(16), email: "per@example.test", state: "unknown", items: 2 }] }],
+    sharing_compare: [{ sender_ref: "ab".repeat(16) }, { ok: true, candidate_id: "cd".repeat(16), email: "per@example.test", sharing_code: "12345 67890 12345 67890 12345 67890", state: "unknown", here: false }],
+    sharing_confirm: [{ candidate_id: "ab".repeat(16), verdict: "no_match" }, { ok: true, added: false }],
+    share_open: [
+      { ref: "h1" },
+      {
+        ok: true, dialog_id: "ab".repeat(16), name: "Netflix",
+        recipients: [{ share_ref: "ab".repeat(16), email: "kari@example.test", state: "here", paused: false }],
+        contacts: [{ contact_id: "ab".repeat(16), email: "per@example.test", state: "elsewhere" }],
+      },
+    ],
+    share_create: [{ dialog_id: "ab".repeat(16), contact_id: "ab".repeat(16) }, { ok: false, reason: "contact_key_changed" }],
+    share_outgoing: [{}, { ok: true, shares: [{ share_ref: "ab".repeat(16), item_name: "Netflix", email: "kari@example.test", state: "changed", paused: true }] }],
+    share_stop_preview: [
+      { share_refs: ["ab".repeat(16)] },
+      { ok: true, stop_id: "ab".repeat(16), name: "Netflix", stopping: ["kari@example.test"], also_ends: [{ email: "per@example.test", why: "key_changed" }] },
+    ],
+    share_stop: [{ stop_id: "ab".repeat(16) }, { ok: true, ended: ["kari@example.test", "per@example.test"], offer_change: true, edit_ref: "h9" }],
+    share_resume: [{ share_ref: "ab".repeat(16) }, { ok: false, reason: "sync_pending" }],
+    sharing_overview: [
+      { automatic: true },
+      {
+        ok: true,
+        contacts: [{ contact_id: "ab".repeat(16), email: "kari@example.test", sharing_code: "12345 67890 12345 67890 12345 67890", state: "refused" }],
+        held: ["Netflix", ""],
+        ended: [{ ended_ref: "cd".repeat(16), item_name: "Netflix", email: "per@example.test" }],
+      },
+    ],
+    sharing_remove: [{ contact_id: "ab".repeat(16) }, { ok: false, reason: "contacts_changed" }],
+    sharing_dismiss: [{ ended_ref: "ab".repeat(16) }, { ok: true }],
+    sharing_rotate: [{}, { ok: true, ended: ["per@example.test"] }],
+    sharing_accept_restore: [{ epoch: Number.MAX_SAFE_INTEGER }, { ok: false, reason: "offer_changed" }],
     sync_older_preview: [{}, { ok: true, reupload: 3, conflicts: 1, manifest_older: false }],
     sync_accept_older: [{ confirmed: true }, { ok: true, reuploaded: 3, conflicts: 1, manifest_older: true, unreadable: 0 }],
     forget_preview: [{ server: "https://vault.example" }, { ok: true, pending: 2, shared: false }],

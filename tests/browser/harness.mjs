@@ -612,6 +612,8 @@ async function leakRun() {
       tombstones: [],
       password_method_id: IDS.password_method_id,
       recovery_method_id: fill(16, 0x74),
+      user_keys: null,
+      sharing_record: null,
     },
     created.pinned,
     wasm.sync_memory_new(),

@@ -66,13 +66,16 @@ const icon = (name) => el("span", { class: `ff-ico ff-ico-${name}`, "aria-hidden
  *   onDeleted: (result: { undoId: string, pending: boolean, hasPasskey: boolean, name: string }) => void,
  *   onReopen?: (() => void) | null,
  *   serverHost?: string,
+ *   generate?: boolean,
  *   timers?: { setTimeout(fn: () => void, ms: number): unknown, clearTimeout(id: any): void },
  * }} deps `start`: the answer of `item_edit_open` (edit) or of `item_new_prefill` (new); `options`: the generator's
  *   options (generatorView.mjs `createOptionsStore`); `onReopen`: "Open again" after the item changed elsewhere;
- *   `serverHost`: the host of the signed-in server, for the warning about a code of the Ferret account itself
+ *   `serverHost`: the host of the signed-in server, for the warning about a code of the Ferret account itself;
+ *   `generate`: an edited login gets a new generated password in its (empty) password field as the form opens ("Change
+ *   password now" after a share was stopped); the stored password is never sent here
  * @returns {{ root: HTMLElement, wipe(): void, dirty(): boolean, focus(): void }}
  */
-export function createItemForm({ texts, ui, mode, start, options, onSaved, onCancel, onDeleted, onReopen = null, serverHost = "", timers = globalThis }) {
+export function createItemForm({ texts, ui, mode, start, options, onSaved, onCancel, onDeleted, onReopen = null, serverHost = "", generate: generateAtOpen = false, timers = globalThis }) {
   if (!FEATURES.edit) throw new TypeError("itemForm: the edit feature is off");
   const t = texts.t;
   forms += 1;
@@ -176,13 +179,19 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
     return masked;
   }
 
+  // After a stop of a share ("Change password now"): what the new password is for. It stands at the top of the form, where
+  // it is seen without scrolling, and the password field names it too.
+  const afterStop = generateAtOpen && !isNew;
+  const afterStopNote = afterStop
+    ? el("p", { class: "ff-notice", role: "note", id: idOf("after-stop"), "data-role": "edit-generated-note" }, t("edit.password.after_stop"))
+    : null;
   // The password: empty, whatever is stored (UK134).
   const passwordField = maskedField({
     key: "password",
     max: EDIT_LIMITS.password,
     show: t("edit.password.show"),
     placeholder: has.hasPassword ? t("edit.password.unchanged") : null,
-    hints: has.hasPassword ? [idOf("password-unchanged"), idOf("password-history")] : [],
+    hints: [...(afterStop ? [idOf("after-stop")] : []), ...(has.hasPassword ? [...(afterStop ? [] : [idOf("password-unchanged")]), idOf("password-history")] : [])],
   });
   const password = passwordField.input;
   const generateLabel = t(has.hasPassword ? "edit.password.generate_new" : "edit.password.generate");
@@ -192,7 +201,7 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
     { class: "ff-field ff-edit-field", "data-role": "edit-field-password" },
     el("label", { for: idOf("password"), class: "ff-label" }, t("edit.password")),
     el("div", { class: "ff-edit-line" }, password, passwordField.button, generate, passwordField.state),
-    has.hasPassword ? el("p", { class: "ff-hint", id: idOf("password-unchanged"), "data-role": "edit-password-unchanged" }, t("edit.password.unchanged_hint")) : null,
+    has.hasPassword && !afterStop ? el("p", { class: "ff-hint", id: idOf("password-unchanged"), "data-role": "edit-password-unchanged" }, t("edit.password.unchanged_hint")) : null,
     has.hasPassword ? el("p", { class: "ff-hint", id: idOf("password-history"), "data-role": "edit-password-history" }, t("edit.password.history")) : null,
   );
 
@@ -297,7 +306,7 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
   if (isNew) fields = [prefillNote, name.row, loginPart, notePart, cardPart];
   else if (type === "note") fields = [name.row, notes?.row ?? null];
   else if (type === "card") fields = [name.row, ...cardRows];
-  else fields = [passkeyNote, name.row, email.row, username.row, passwordRow, totpRow, url.row, notes?.row ?? null];
+  else fields = [afterStopNote, passkeyNote, name.row, email.row, username.row, passwordRow, totpRow, url.row, notes?.row ?? null];
   const form = el(
     "form",
     { class: "ff-edit", "data-role": "edit-form", "aria-labelledby": idOf("title"), autocomplete: "off" },
@@ -653,8 +662,9 @@ export function createItemForm({ texts, ui, mode, start, options, onSaved, onCan
     showError(errorKey(reply?.reason));
   });
 
-  // A new login gets its password at once, as the sketch shows it (UK138).
-  if (isNew && type === "login") void generatePassword();
+  // A new login gets its password at once, as the sketch shows it (UK138); so does an edited login whose share was just
+  // stopped ("Change password now", FE8): a new password, never the stored one.
+  if (type === "login" && (isNew || generateAtOpen)) void generatePassword();
 
   return {
     root,

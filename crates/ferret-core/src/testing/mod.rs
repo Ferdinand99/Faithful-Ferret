@@ -24,6 +24,7 @@ pub mod passkey;
 pub mod pinning;
 pub mod prim;
 mod replay_rng;
+pub mod sharing;
 pub mod text;
 pub mod totp;
 pub mod vector;

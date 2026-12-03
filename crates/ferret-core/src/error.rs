@@ -32,6 +32,9 @@ pub enum InputError {
     /// A request would remove the last `password` or the last `recovery`
     /// method of the vault (Fase 1 § 4.3: at least one of each must stay).
     LastMethod,
+    /// Two values that must name the same account name different ones (for
+    /// example the device's pin of a contact and the keys shown for them).
+    OtherAccount,
 }
 
 /// Why a list of folder names was refused (Fase 1 § 5.2 and Appendix B, the
@@ -134,6 +137,15 @@ pub enum MalformedKind {
     /// The setup QR payload of the emergency sheet, or a field that goes into
     /// it.
     SetupQr,
+    /// The public part of a user's keys (delivery 2): a `key_generation`
+    /// outside 1 to 2^32 - 1.
+    UserKeys,
+    /// The CBOR of a contact book (delivery 2, Fase 1 Appendix B) that does
+    /// not have its shape or breaks its limits.
+    ContactBook,
+    /// The CBOR of a device's sharing record (delivery 2, Fase 1 § 4.5) that
+    /// does not have its shape.
+    SharingRecord,
 }
 
 /// Why a checkpoint did not verify.
@@ -264,6 +276,48 @@ pub enum Error {
     PinNotAllowed,
     /// The name of a passkey method breaks a rule.
     MethodName(MethodNameError),
+    /// The contact book is full: a 101st contact, a 1 001st floor, or a book
+    /// whose CBOR would not fit the padded body any more (Fase 1 § 4.5,
+    /// Appendix B).
+    ContactsFull,
+    /// The server shows a contact's keys at a lower `key_generation` than
+    /// this device pinned (in the contact book or the sharing record), or
+    /// other keys at the pinned generation: an attack, never a change. Only a
+    /// removal and a new comparison of all 30 digits confirm them again
+    /// (Fase 1 § 4.5).
+    ContactKeyOlder,
+    /// The server shows the user's own keys at a lower `key_generation` than
+    /// this device pinned, other keys at the pinned generation, or none at
+    /// all, inside the restore epoch of the pin: an attack or a denial, never
+    /// a reason to make or rotate keys (Fase 1 § 4.5).
+    UserKeysOlder,
+    /// The server shows a contact book at a lower `rev` than this device has
+    /// opened, inside the restore epoch of that floor (Fase 1 § 4.5).
+    ContactsOlder,
+    /// An item key would be sealed to an account that is not in the contact
+    /// book: the user has not compared its sharing code (Fase 1 § 4.4).
+    ContactUnverified,
+    /// An item key would be sealed to a contact whose keys have changed since
+    /// they were confirmed (Fase 1 § 4.4, § 4.5).
+    ContactKeyChanged,
+    /// A share comes from an account that is not in the contact book: it
+    /// waits under Sharing until the sharer is confirmed (Fase 1 § 4.4,
+    /// § 8.9).
+    ShareUnverified,
+    /// A share comes from a contact whose keys have changed since they were
+    /// confirmed: sharing stops both ways until they are confirmed again
+    /// (Fase 1 § 4.5).
+    ShareKeyChanged,
+    /// A row of a shared item carries no signature of the sharer (Fase 1
+    /// § 4.4, "The sharer signs every shared row").
+    SharedRowUnsigned,
+    /// A row of a shared item whose signature does not verify under the
+    /// sharer's pinned key, or that is under another item key than the
+    /// grant's (`ik_commit`) (Fase 1 § 4.4).
+    SharedRowInvalid,
+    /// A row of a shared item below the recipient's floor for it (Fase 1
+    /// § 8.9, "The floor").
+    SharedRevLower,
 }
 
 impl Error {
@@ -283,6 +337,7 @@ impl Error {
         Error::InvalidInput(InputError::SecretKeyMismatch),
         Error::InvalidInput(InputError::AllZero),
         Error::InvalidInput(InputError::LastMethod),
+        Error::InvalidInput(InputError::OtherAccount),
         Error::Malformed(MalformedKind::Envelope),
         Error::Malformed(MalformedKind::Cbor),
         Error::Malformed(MalformedKind::CborDuplicateKey),
@@ -308,6 +363,9 @@ impl Error {
         Error::Malformed(MalformedKind::RpId),
         Error::Malformed(MalformedKind::WebauthnOptions),
         Error::Malformed(MalformedKind::SetupQr),
+        Error::Malformed(MalformedKind::UserKeys),
+        Error::Malformed(MalformedKind::ContactBook),
+        Error::Malformed(MalformedKind::SharingRecord),
         Error::TooLarge,
         Error::ReadOnlySchema,
         Error::TombstoneInvalid,
@@ -350,6 +408,17 @@ impl Error {
         Error::MethodName(MethodNameError::Empty),
         Error::MethodName(MethodNameError::TooLong),
         Error::MethodName(MethodNameError::BadCharacter),
+        Error::ContactsFull,
+        Error::ContactKeyOlder,
+        Error::UserKeysOlder,
+        Error::ContactsOlder,
+        Error::ContactUnverified,
+        Error::ContactKeyChanged,
+        Error::ShareUnverified,
+        Error::ShareKeyChanged,
+        Error::SharedRowUnsigned,
+        Error::SharedRowInvalid,
+        Error::SharedRevLower,
     ];
 
     /// The stable, data-free code that test vectors and bindings use.
@@ -369,6 +438,7 @@ impl Error {
                 InputError::SecretKeyMismatch => "input_secret_key_mismatch",
                 InputError::AllZero => "input_all_zero",
                 InputError::LastMethod => "input_last_method",
+                InputError::OtherAccount => "input_other_account",
             },
             Error::Malformed(kind) => match kind {
                 MalformedKind::Envelope => "malformed_envelope",
@@ -396,6 +466,9 @@ impl Error {
                 MalformedKind::RpId => "malformed_rp_id",
                 MalformedKind::WebauthnOptions => "malformed_webauthn_options",
                 MalformedKind::SetupQr => "malformed_setup_qr",
+                MalformedKind::UserKeys => "malformed_user_keys",
+                MalformedKind::ContactBook => "malformed_contact_book",
+                MalformedKind::SharingRecord => "malformed_sharing_record",
             },
             Error::TooLarge => "too_large",
             Error::ReadOnlySchema => "read_only_schema",
@@ -449,6 +522,17 @@ impl Error {
                 MethodNameError::TooLong => "method_name_too_long",
                 MethodNameError::BadCharacter => "method_name_bad_character",
             },
+            Error::ContactsFull => "contacts_full",
+            Error::ContactKeyOlder => "contact_key_older",
+            Error::UserKeysOlder => "user_keys_older",
+            Error::ContactsOlder => "contacts_older",
+            Error::ContactUnverified => "contact_unverified",
+            Error::ContactKeyChanged => "contact_key_changed",
+            Error::ShareUnverified => "share_unverified",
+            Error::ShareKeyChanged => "share_key_changed",
+            Error::SharedRowUnsigned => "shared_row_unsigned",
+            Error::SharedRowInvalid => "shared_row_invalid",
+            Error::SharedRevLower => "shared_rev_lower",
         }
     }
 }

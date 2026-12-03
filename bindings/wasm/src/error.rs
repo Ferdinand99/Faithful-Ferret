@@ -3,9 +3,10 @@
 //! An error is a JavaScript `Error` whose `message` and `code` are the same
 //! stable code and nothing else: no value, no length and no position from the
 //! input ever goes into it. The codes of the core are those of
-//! `vectors/ERRORS.md` (`Error::code`). The glue adds seven of its own: three for
+//! `vectors/ERRORS.md` (`Error::code`). The glue adds nine of its own: three for
 //! mistakes in how the binding is called, one for a missing permission, one
-//! for a sheet that would be wrong and two for the local PIN:
+//! for a sheet that would be wrong, two for the local PIN and two for
+//! sharing:
 //!
 //! * `invalid_input`: an argument has the wrong type, a wrong length or a
 //!   value out of range (a time that is not finite, a number above 2^53, an
@@ -22,7 +23,14 @@
 //!   the pinned record states; it is refused before any Argon2id runs and the
 //!   caller deletes it. The answer depends on public data only;
 //! * `pin_too_slow`: setting a PIN took more than ten seconds on this device;
-//!   nothing is returned and no PIN is stored.
+//!   nothing is returned and no PIN is stored;
+//! * `shared_read_only`: a write (`encrypt_item`, `copy_item`,
+//!   `make_tombstone`, `rekey_item`, `passkey_create`, `share_seal`,
+//!   `row_sign`) of an item another account shared with this one. The
+//!   recipient never writes the sharer's item (Fase 1 § 8.9);
+//! * `user_keys_missing`: a sharing call that needs the account's own user
+//!   keys before they were opened (`user_keys_open`) or made and taken by the
+//!   server (`user_keys_new`, `user_keys_commit`).
 //!
 //! Nothing in this crate formats data into text.
 
@@ -48,6 +56,10 @@ pub(crate) enum Fail {
     PinStale,
     /// Setting a PIN took longer than the budget of this device.
     PinTooSlow,
+    /// A write of an item that another account shared with this one.
+    SharedReadOnly,
+    /// The own user keys are not open.
+    UserKeysMissing,
 }
 
 impl Fail {
@@ -62,6 +74,8 @@ impl Fail {
             Fail::SecretKeyNotHeld => "secret_key_not_held",
             Fail::PinStale => "pin_stale",
             Fail::PinTooSlow => "pin_too_slow",
+            Fail::SharedReadOnly => "shared_read_only",
+            Fail::UserKeysMissing => "user_keys_missing",
         }
     }
 }

@@ -23,10 +23,11 @@
 //!    and ends every session, hand-over, sign-in state, pending registration,
 //!    sign-in code and invitation, deletes every device token and revokes
 //!    every device that had tokens (they sign in again), raises every user's
-//!    session version and writes `server_restored` to the log of every
-//!    account (`reconcile::bump_in` does both). The report and the command's
-//!    output say how many sessions, devices and invitations were ended and how
-//!    many accounts got the event.
+//!    session version, writes `server_restored` to the log of every account
+//!    and pauses every share (`reconcile::bump_in` does both). The report and
+//!    the command's output say how many sessions, devices and invitations
+//!    were ended, how many shares were paused and how many accounts got the
+//!    event.
 //! 4. The database of the data directory with its `-wal`, `-shm` and
 //!    `-journal`, and the three secret files, are moved with `rename` into
 //!    `<data>/pre-restore-<time>/`. The command never deletes them.
@@ -188,6 +189,8 @@ pub struct RestoreReport {
     pub invites_revoked: u64,
     /// How many accounts got `server_restored` in their log.
     pub accounts_logged: u64,
+    /// How many shares were paused (the sharers resume or stop each one).
+    pub shares_paused: u64,
     /// Where the files that were in the data directory before went.
     pub moved_aside: PathBuf,
     /// Whether the restore epoch of the data that was in the data directory
@@ -377,6 +380,9 @@ struct Done {
     invites_revoked: u64,
     #[serde(default)]
     accounts_logged: u64,
+    // A marker written by a build before sharing lacks this one.
+    #[serde(default)]
+    shares_paused: u64,
 }
 
 impl Marker {
@@ -703,6 +709,7 @@ impl Run<'_> {
             devices_revoked = done.devices_revoked,
             invites_revoked = done.invites_revoked,
             accounts_logged = done.accounts_logged,
+            shares_paused = done.shares_paused,
             "restore finished"
         );
         Ok(RestoreReport {
@@ -712,6 +719,7 @@ impl Run<'_> {
             devices_revoked: done.devices_revoked,
             invites_revoked: done.invites_revoked,
             accounts_logged: done.accounts_logged,
+            shares_paused: done.shares_paused,
             moved_aside: self.aside(),
             seen_epoch_unknown: self.marker.seen_epoch_unknown,
         })
@@ -965,6 +973,7 @@ fn bump(db: &Path, at_least: Option<u64>, now: i64) -> Result<Done, BackupError>
         devices_revoked: u64::try_from(bumped.swept.devices).unwrap_or(u64::MAX),
         invites_revoked: u64::try_from(bumped.swept.invites).unwrap_or(u64::MAX),
         accounts_logged: u64::try_from(bumped.swept.logged).unwrap_or(u64::MAX),
+        shares_paused: u64::try_from(bumped.swept.shares_paused).unwrap_or(u64::MAX),
     })
 }
 

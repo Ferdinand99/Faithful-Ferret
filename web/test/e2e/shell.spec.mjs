@@ -189,11 +189,11 @@ test.describe("the side menu on a desktop", () => {
     await mountShell(page);
     await page.locator("#shell-test").evaluate((node) => node.scrollIntoView());
     const seen = [];
-    for (let i = 0; i < 11; i += 1) {
+    for (let i = 0; i < 12; i += 1) {
       await page.keyboard.press("Tab");
       seen.push(await page.evaluate(() => document.activeElement?.getAttribute("data-role") ?? document.activeElement?.tagName));
     }
-    expect(seen.slice(0, 10)).toEqual(["skip", "brand", "collapse", "nav-items", "nav-favorites", "nav-generator", "nav-transfer", "nav-folders", "nav-trash", "account-menu-button"]);
+    expect(seen.slice(0, 11)).toEqual(["skip", "brand", "collapse", "nav-items", "nav-favorites", "nav-shared", "nav-generator", "nav-transfer", "nav-folders", "nav-trash", "account-menu-button"]);
     // The skip link puts the focus on the screen.
     await page.locator('[data-role="skip"]').focus();
     await expect(page.locator('[data-role="skip"]')).toBeVisible();

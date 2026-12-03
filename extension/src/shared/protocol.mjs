@@ -105,6 +105,13 @@ export const FORBIDDEN_KEYS = Object.freeze([
   "prf_output",
   "card_number",
   "card_code",
+  // Sharing (spec Fase 1 § 10.1, added 2026-11-29): the item key sealed to a recipient, the grant's signature, the user keys
+  // sealed under VK and the two seeds of the user keys never travel in a message of the extension, in either direction.
+  "ik_seal",
+  "grant_sig",
+  "keys_wrap",
+  "seed_s",
+  "seed_x",
 ]);
 
 /**
@@ -234,12 +241,53 @@ const handle = object(
     // A candidate of a page: the first frame it was matched in, and every frame it may be filled in (the top first).
     frame_id: frameId,
     frame_ids: array(frameId, { max: 4 }),
+    // An item another account shares with the user: the e-mail of who shares it (from the contact book). Read only.
+    shared_by: email,
   },
-  { optional: ["username", "insecure", "favorite", "type", "site", "has_totp", "next", "frame_id", "frame_ids"] },
+  { optional: ["username", "insecure", "favorite", "type", "site", "has_totp", "next", "frame_id", "frame_ids", "shared_by"] },
 );
+// A passkey the chooser or the popup lists for a sign-in: the item, its name, the passkey's user name and when it was made;
+// `shared_by` for a passkey in an item another account shares with the user (the e-mail of who shares it, or "" when the
+// contact book does not name them).
+const pkCandidate = object(
+  {
+    item_id: string({ min: 32, max: 32, pattern: /^[0-9a-f]{32}$/ }),
+    name: string({ max: 1024 }),
+    user_name: string({ max: 1024 }),
+    created: nullable(integer({ min: 0, max: 8_640_000_000_000_000 })),
+    shared_by: string({ max: 254 }),
+  },
+  { optional: ["shared_by"] },
+);
+// A sharing code as the core makes it: six groups of five digits, single spaces between them.
+const sharingCode = string({ min: 35, max: 35, pattern: /^[0-9]{5}( [0-9]{5}){5}$/ });
+// ---------------------------------------------------------------- sharing (spec Fase 1 § 8.9 "The browser extension", § 10.1)
+
+/**
+ * A reference the background gives a page of the extension for sharing: a candidate of a comparison, a contact, a share
+ * dialog, a share or a stop. 16 random bytes in lower-case hex, bound to the page session that got it, good for 15 minutes
+ * (a stop's for 5), and void after a lock or when the session ends. A page never holds an account id, a share id or an item
+ * id of sharing it could send back.
+ */
+export const SHARING_REF = /^[0-9a-f]{32}$/;
+const sharingRef = string({ min: 32, max: 32, pattern: SHARING_REF });
+/**
+ * How a contact stands on this device: confirmed here (`here`), confirmed on another device (`elsewhere`: compare again here
+ * to make it trusted), its key changed since it was confirmed (`changed`: compare all 30 digits again), the device's pin
+ * refuses the book's keys (`refused`), or not a contact (`unknown`).
+ */
+export const CONTACT_STATES = Object.freeze(["here", "elsewhere", "changed", "refused", "unknown"]);
+const contactState = string({ max: 16, oneOf: CONTACT_STATES });
+/** What a look-up found: the same keys as the book (`verified`), other or newer keys (`changed`), or no contact yet (`unknown`). */
+const lookupState = string({ max: 16, oneOf: ["unknown", "changed", "verified"] });
+/** The name of an item as the share dialog and the list of shares show it. */
+const sharedName = string({ max: 256 });
+
 // A generation: a random name for a value that the background keeps for a while.
 const generationId = string({ min: 1, max: 64, pattern: ID });
 const count = integer({ min: 0, max: 1_000_000 });
+// A restore epoch, as the sync protocol reads it (web/src/wire.mjs): any whole number up to 2^53 - 1.
+const restoreEpoch = integer({ min: 0, max: Number.MAX_SAFE_INTEGER });
 // One version of an item in conflict, as a page may see it.
 const conflictSide = object(
   {
@@ -569,10 +617,7 @@ export const UI_TYPES = defineTypes({
       {
         ok: boolean(),
         reason,
-        candidates: array(
-          object({ item_id: pkRequestRef, name: string({ max: 1024 }), user_name: string({ max: 1024 }), created: nullable(integer({ min: 0, max: 8_640_000_000_000_000 })) }),
-          { max: 200 },
-        ),
+        candidates: array(pkCandidate, { max: 200 }),
         recent: boolean(),
         methods: pkWays,
         online: boolean(),
@@ -635,10 +680,7 @@ export const UI_TYPES = defineTypes({
         request_id: pkRequestRef,
         origin: string({ min: 1, max: 300 }),
         host: string({ max: 300 }),
-        candidates: array(
-          object({ item_id: pkRequestRef, name: string({ max: 1024 }), user_name: string({ max: 1024 }), created: nullable(integer({ min: 0, max: 8_640_000_000_000_000 })) }),
-          { max: 200 },
-        ),
+        candidates: array(pkCandidate, { max: 200 }),
         recent: boolean(),
         methods: pkWays,
         online: boolean(),
@@ -714,8 +756,19 @@ export const UI_TYPES = defineTypes({
         copyable: array(field, { max: 3 }),
         editable: boolean(),
         edit_reason: editReason,
+        // An item another account shares with the user: who shares it (the e-mail of the contact book).
+        shared_by: email,
+        // Sharing: the popup may offer "Share" (an own item the gate of the edit form lets through, with sharing running), and
+        // how many people the user shares it with now ("Shared with N", from the outgoing list; never a `shared` mark).
+        shareable: boolean(),
+        shared_out: integer({ min: 0, max: 10 }),
+        // A key that changed, both ways (spec Fase 1 § 8.9 "on the item"): on an own item, the people it is shared with whose key
+        // changed, whose keys this device refuses, or who are no longer contacts (`unverified`); on an item shared with the
+        // user, the person who shares it, and `kept` when the item shows its last good copy (what the server shows now did not
+        // check out).
+        key_warnings: array(object({ email, why: string({ max: 10, oneOf: ["changed", "refused", "unverified", "kept"] }) }), { max: 10 }),
       },
-      { optional: ["reason", "name", "username", "type", "favorite", "urls", "copyable", "editable", "edit_reason"] },
+      { optional: ["reason", "name", "username", "type", "favorite", "urls", "copyable", "editable", "edit_reason", "shared_by", "shareable", "shared_out", "key_warnings"] },
     ),
   },
   // Editing in the popup (the `edit` feature; design document, section 10.11), from a top-level extension page only.
@@ -865,6 +918,195 @@ export const UI_TYPES = defineTypes({
   },
   // "Try again" after a stop of the sync.
   sync_retry: { request: empty, reply: okReply },
+  // The Sharing page of the settings (read only): the own sharing code, null while the user keys are not open
+  // (`own_state` says why: `waiting` for them, `no_sharing_keys` when the account has none this device may open yet,
+  // `user_keys_older` when the device's pin refuses what the server shows, `none` without sharing), and each contact's
+  // e-mail, code and how it stands on this device (`here`: confirmed on this device; `elsewhere`: confirmed on another
+  // device; `changed`: the key of a person who shares with the user changed, compare again; `refused`: the pin refuses the
+  // book's keys). Codes and e-mails only, made by this extension's core: never a key.
+  sharing_codes: {
+    request: empty,
+    reply: object(
+      {
+        ok: boolean(),
+        reason,
+        own: nullable(sharingCode),
+        own_state: string({ max: 16, oneOf: ["open", "waiting", "no_sharing_keys", "user_keys_older", "none"] }),
+        contacts: array(object({ email, sharing_code: sharingCode, state: string({ max: 16, oneOf: ["here", "elsewhere", "changed", "refused"] }) }), { max: 100 }),
+      },
+      { optional: ["reason", "own", "own_state", "contacts"] },
+    ),
+  },
+  // ---------------------------------------------------------------- sharing (spec Fase 1 § 8.9 "The browser extension")
+  // From a top-level page of the extension only, with the vault open. Up go an e-mail the user typed, a verdict and
+  // references; down go finished codes, e-mails, states, counts, item names and references. Never a key, a seal, a
+  // signature, an account id, a share id or an item id.
+  //
+  // "Add contact": the account of exactly this e-mail, and the code of the keys the server shows for it, as this
+  // extension's core computes it. `candidate_id` names it for `sharing_confirm`; `here` says the book's keys were
+  // confirmed on this device (a contact confirmed elsewhere is compared again here to be trusted here).
+  sharing_lookup: {
+    request: object({ email }),
+    reply: object(
+      { ok: boolean(), reason, candidate_id: sharingRef, email, sharing_code: sharingCode, state: lookupState, here: boolean(), contact_id: sharingRef },
+      { optional: ["reason", "candidate_id", "email", "sharing_code", "state", "here", "contact_id"] },
+    ),
+  },
+  // "Waiting for you": the people whose shares wait because they are not confirmed (or their key changed), and how many items
+  // wait. No code yet: listing them makes nothing in the core. `sender_ref` names a person for `sharing_compare`.
+  sharing_waiting: {
+    request: object({ automatic: boolean() }, { optional: ["automatic"] }),
+    reply: object(
+      {
+        ok: boolean(),
+        reason,
+        senders: array(object({ sender_ref: sharingRef, email, state: string({ max: 16, oneOf: ["unknown", "changed"] }), items: count }), { max: 100 }),
+      },
+      { optional: ["reason", "senders"] },
+    ),
+  },
+  // "Confirm" on a waiting person: the comparison opens, with the code of the keys their shares are signed with (as
+  // `sharing_lookup` answers for an e-mail).
+  sharing_compare: {
+    request: object({ sender_ref: sharingRef }),
+    reply: object(
+      { ok: boolean(), reason, candidate_id: sharingRef, email, sharing_code: sharingCode, state: lookupState, here: boolean() },
+      { optional: ["reason", "candidate_id", "email", "sharing_code", "state", "here"] },
+    ),
+  },
+  // The comparison's answer: "All 30 digits match" (`match`: confirmed and uploaded) or "They don't match" (`no_match`:
+  // nothing is stored, and the candidate is gone). `added`: the contact is in the book now.
+  sharing_confirm: {
+    request: object({ candidate_id: sharingRef, verdict: string({ max: 8, oneOf: ["match", "no_match"] }) }),
+    reply: object({ ok: boolean(), reason, added: boolean() }, { optional: ["reason", "added"] }),
+  },
+  // "Share" on an own item the page holds a reference of (`ref` of `item`, `fill` or a search): a dialog for it, with the
+  // people it is shared with now (at most 10) and the contacts it can be shared with (at most 100).
+  share_open: {
+    request: object({ ref }),
+    reply: object(
+      {
+        ok: boolean(),
+        reason,
+        edit_reason: editReason,
+        dialog_id: sharingRef,
+        name: sharedName,
+        recipients: array(object({ share_ref: sharingRef, email, state: contactState, paused: boolean() }), { max: 10 }),
+        contacts: array(object({ contact_id: sharingRef, email, state: contactState }), { max: 100 }),
+      },
+      { optional: ["reason", "edit_reason", "dialog_id", "name", "recipients", "contacts"] },
+    ),
+  },
+  // "Share" in the dialog, with one confirmed contact. The answer lists the people the item is shared with now.
+  share_create: {
+    request: object({ dialog_id: sharingRef, contact_id: sharingRef }),
+    reply: object(
+      { ok: boolean(), reason, recipients: array(object({ share_ref: sharingRef, email, state: contactState, paused: boolean() }), { max: 10 }) },
+      { optional: ["reason", "recipients"] },
+    ),
+  },
+  // "You share": per item and person (at most 1 000), with "Stop sharing" and, for a paused share, "Continue sharing".
+  share_outgoing: {
+    request: object({ automatic: boolean() }, { optional: ["automatic"] }),
+    reply: object(
+      {
+        ok: boolean(),
+        reason,
+        shares: array(object({ share_ref: sharingRef, item_name: sharedName, email, state: contactState, paused: boolean() }), { max: 1000 }),
+      },
+      { optional: ["reason", "shares"] },
+    ),
+  },
+  // What "Stop sharing" would do, before the user says yes: the people it stops for, and the others whose share ends too
+  // because their key changed or they are not confirmed (a stop never waits for them). `stop_id` names the stop.
+  share_stop_preview: {
+    request: object({ share_refs: array(sharingRef, { min: 1, max: 10 }) }),
+    reply: object(
+      {
+        ok: boolean(),
+        reason,
+        stop_id: sharingRef,
+        name: sharedName,
+        stopping: array(email, { max: 10 }),
+        also_ends: array(object({ email, why: string({ max: 16, oneOf: ["key_changed", "unverified"] }) }), { max: 10 }),
+      },
+      { optional: ["reason", "stop_id", "name", "stopping", "also_ends"] },
+    ),
+  },
+  // "Stop sharing", once: `ended` names everyone whose share ended. `offer_change`: offer "Change password now" (the item
+  // holds a password the people have seen); `edit_ref` then names the item for the edit form of this page session (absent
+  // in a build without editing in the popup: the page links to the web vault instead).
+  share_stop: {
+    request: object({ stop_id: sharingRef }),
+    reply: object(
+      { ok: boolean(), reason, ended: array(email, { max: 10 }), offer_change: boolean(), edit_ref: ref },
+      { optional: ["reason", "ended", "offer_change", "edit_ref"] },
+    ),
+  },
+  // "Continue sharing" a share a restore paused (the item is re-keyed in the same request).
+  share_resume: {
+    request: object({ share_ref: sharingRef }),
+    reply: okReply,
+  },
+  // What the Sharing page shows besides the codes: the contacts of the book with a reference each (for
+  // "Remove"), their codes and states; the items whose "Keep mine" or restore waits for the sharing keys (by name; an item
+  // no longer in the vault has none); and the shares a re-key of the sharer's side ended (a rotation, an accepted restore),
+  // named until the user dismisses them. It reads what this device holds, and sends nothing.
+  sharing_overview: {
+    request: object({ automatic: boolean() }, { optional: ["automatic"] }),
+    reply: object(
+      {
+        ok: boolean(),
+        reason,
+        contacts: array(object({ contact_id: sharingRef, email, sharing_code: sharingCode, state: contactState }), { max: 100 }),
+        held: array(sharedName, { max: 100 }),
+        ended: array(object({ ended_ref: sharingRef, item_name: sharedName, email, unknown: boolean() }, { optional: ["unknown"] }), { max: 100 }),
+        // Which unlock this was read in: a page that drew from another one draws again (its references are void).
+        unlock: count,
+        // The server showed an older contact book than this device has seen: it was refused (an attack warning), and the newer
+        // one stays in use.
+        book_older: boolean(),
+        // The book the server holds does not open on this device (never taken as an empty one).
+        book_unreadable: boolean(),
+        // An item the server lists with more than 10 shares was left as it is.
+        overfull: boolean(),
+        // The sync took a restore of the server by itself: the page asks the user to accept this epoch for sharing.
+        restore_offer: restoreEpoch,
+        // The device's record of sharing is full: the people who use the most room on it (each with "Remove").
+        record_full: boolean(),
+        room_most: array(object({ contact_id: sharingRef, email }), { max: 3 }),
+        // The contacts whose room on this device is spent on shares that are all still shared: their new shares wait.
+        crowded: array(object({ contact_id: sharingRef, email }), { max: 100 }),
+      },
+      { optional: ["reason", "contacts", "held", "ended", "unlock", "book_older", "book_unreadable", "overfull", "restore_offer", "record_full", "room_most", "crowded"] },
+    ),
+  },
+  // "Remove" on a contact: the book without the person, uploaded (no share ends by it; their shares wait for a new
+  // comparison). After a removal, keys of the person older than the ones the book held are compared like any others.
+  sharing_remove: {
+    // `free_room`: the user's removal to make room (the notes of a contact out of room and of a full record), which also lets
+    // the floors of the person's shares go; an ordinary removal keeps them.
+    request: object({ contact_id: sharingRef, free_room: boolean() }, { optional: ["free_room"] }),
+    reply: okReply,
+  },
+  // "Dismiss" on the note of a share a re-key ended.
+  sharing_dismiss: {
+    request: object({ ended_ref: sharingRef }),
+    reply: okReply,
+  },
+  // "Accept the restored state" on the Sharing page: the user accepts, for sharing, a restore of the server the sync took by
+  // itself (nothing of the user's own vault was older), for the epoch the page showed; `offer_changed` when that is not the one
+  // offered now (none, or a newer one: the page reads the overview again).
+  sharing_accept_restore: {
+    request: object({ epoch: restoreEpoch }),
+    reply: okReply,
+  },
+  // "Replace my sharing keys" (asked first on the page): new keys, and every shared item re-keyed under them; `ended` names the
+  // e-mails of the shares that could not be sealed to again.
+  sharing_rotate: {
+    request: empty,
+    reply: object({ ok: boolean(), reason, ended: array(email, { max: 100 }) }, { optional: ["reason", "ended"] }),
+  },
   // What accepting the older state of a restored server would do: how many of this device's newer changes would be sent,
   // how many items would become conflicts, and whether the server's unlock methods are older. Nothing is done.
   sync_older_preview: {

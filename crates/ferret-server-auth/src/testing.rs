@@ -1132,6 +1132,20 @@ pub fn put_nonce<S: crate::ChallengeStore>(
         .unwrap();
 }
 
+/// Takes the nonce `nonce` of `session` out of `store` at `now` and says what
+/// it was, so a test can show that a refusal left a nonce unspent
+/// (`Consumed`) or spent it (`Unknown`).
+pub fn take_nonce<S: crate::ChallengeStore>(
+    store: &S,
+    session: &SessionBinding,
+    nonce: &[u8; 32],
+    now: u64,
+) -> crate::ConsumeOutcome {
+    store
+        .consume(&crate::ChallengeKey::new(session, nonce), now)
+        .unwrap()
+}
+
 /// `register_start` for a new account, with a throttle that
 /// admits everything, for tests that are about something else than the
 /// throttle or the scope.

@@ -423,11 +423,11 @@ test("the_settings_view_groups_its_rows_and_a_group_goes_with_its_flag", async (
   const env = makeRoot();
   try {
     const cases = /** @type {const} */ ([
-      ["all", undefined, ["capture", "never", "pin", "passkeys", "provider", "provider-never", "lock", "credits"], ["Filling and saving", "Unlocking", "Passkeys on websites", "Security", "About"]],
-      ["only-provider", ["passkeys"], ["provider", "provider-never", "lock", "credits"], ["Passkeys on websites", "Security", "About"]],
-      ["no-unlock", ["save"], ["capture", "never", "lock", "credits"], ["Filling and saving", "Security", "About"]],
-      ["no-save", ["unlock"], ["pin", "passkeys", "lock", "credits"], ["Unlocking", "Security", "About"]],
-      ["none", [], ["lock", "credits"], ["Security", "About"]],
+      ["all", undefined, ["capture", "never", "pin", "passkeys", "provider", "provider-never", "sharing", "lock", "credits"], ["Filling and saving", "Unlocking", "Passkeys on websites", "Sharing", "Security", "About"]],
+      ["only-provider", ["passkeys"], ["provider", "provider-never", "sharing", "lock", "credits"], ["Passkeys on websites", "Sharing", "Security", "About"]],
+      ["no-unlock", ["save"], ["capture", "never", "sharing", "lock", "credits"], ["Filling and saving", "Sharing", "Security", "About"]],
+      ["no-save", ["unlock"], ["pin", "passkeys", "sharing", "lock", "credits"], ["Unlocking", "Sharing", "Security", "About"]],
+      ["none", [], ["sharing", "lock", "credits"], ["Sharing", "Security", "About"]],
     ]);
     for (const [name, features, rows, groups] of cases) {
       const result = await build({ root: env.root, webRoot: env.webRoot, wasmTar: env.tarPath, out: joinPath(env.out, `groups-${name}`), manifest: "mv2", variant: "test", ...(features ? { features } : {}) });
@@ -572,7 +572,7 @@ test("the_settings_view_speaks_norwegian_with_the_new_words", async () => {
   try {
     const result = await build({ root: env.root, webRoot: env.webRoot, wasmTar: env.tarPath, out: joinPath(env.out, "nb"), manifest: "mv2", variant: "test" });
     const { root } = await viewOf(result.dir, { lang: "nb" });
-    assert.deepEqual(outline(root).groups, ["Fylling og lagring", "Opplåsing", "Passkeys på nettsteder", "Sikkerhet", "Om"]);
+    assert.deepEqual(outline(root).groups, ["Fylling og lagring", "Opplåsing", "Passkeys på nettsteder", "Deling", "Sikkerhet", "Om"]);
     assert.equal(one(root, "settings-title")?.textContent, "Innstillinger");
     assert.equal(one(root, "capture-state")?.textContent, "Av");
     assert.equal(one(byRole(root, "settings-page")[0], "settings-back")?.getAttribute("aria-label"), "Tilbake til innstillinger");

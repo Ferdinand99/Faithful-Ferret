@@ -184,10 +184,19 @@ export function createPasskeyGet({ requests, verify, items, create = null }) {
     return { ok: false, reason: /** @type {Record<string, string>} */ (REFUSED_REASONS)[name] ?? "not_allowed" };
   };
 
+  /**
+   * Who shares the item `id` with the user, from the summaries of one read of the list (the contact book's e-mail), or "" when
+   * they do not say (the core's view said the item is shared; the window still marks it).
+   * @param {Map<string, Summary>} byId @param {string} id
+   */
+  const sharedBy = (byId, id) => {
+    const by = /** @type {any} */ (byId.get(id))?.shared?.by;
+    return typeof by === "string" && by.length <= 254 ? by : "";
+  };
+
   /** The ids of the items that hold a passkey (the engine's summary says so; the core decides which may answer). */
-  const passkeyItems = (/** @type {ItemSource} */ source) =>
-    source
-      .list()
+  const passkeyItems = (/** @type {Summary[]} */ list) =>
+    list
       .filter((s) => (s?.hasPasskey === true || typeof s?.passkeySite === "string") && s.damaged !== true && s.quarantined !== true && typeof s.id === "string" && ITEM_ID.test(s.id))
       .map((s) => s.id);
 
@@ -245,16 +254,23 @@ export function createPasskeyGet({ requests, verify, items, create = null }) {
    * @param {any} client @param {ItemSource} source @param {any} caller @param {any} request
    */
   async function listFor(client, source, caller, request) {
-    /** @type {Array<{ item_id: string, name: string, user_name: string, created: number | null }>} */
+    /** @type {Array<{ item_id: string, name: string, user_name: string, created: number | null, shared_by?: string }>} */
     const list = [];
-    await eachCandidate(client, source, passkeyItems(source), caller, request, async (id, handle) => {
+    // One read of the list for the whole listing (the opens find each item by its id).
+    const summaries = source.list();
+    const byId = new Map(summaries.map((s) => [s.id, s]));
+    await eachCandidate(client, source, passkeyItems(summaries), caller, request, async (id, handle) => {
       const view = await client.vault.item_view(handle);
       const created = view?.passkey?.created;
+      // A passkey in an item another account shares with the user (the core says so in the view): named by who shares it,
+      // from the contact book (the feed's summary). It signs in like an own one; a sign-in writes nothing.
+      const by = view?.shared === true ? sharedBy(byId, id) : null;
       list.push({
         item_id: id,
         name: typeof view?.name === "string" ? view.name.slice(0, 1024) : "",
         user_name: typeof view?.passkey?.user_name === "string" ? view.passkey.user_name.slice(0, 1024) : "",
         created: Number.isSafeInteger(created) && created > 0 ? created : null,
+        ...(by !== null ? { shared_by: by } : {}),
       });
       return false;
     });
@@ -314,7 +330,7 @@ export function createPasskeyGet({ requests, verify, items, create = null }) {
     /** @type {{ ok: false, reason: string } | null} */
     let refused = null;
     try {
-      await eachCandidate(client, source, passkeyItems(source).filter((id) => id === itemId), got.caller, request, async (_id, handle) => {
+      await eachCandidate(client, source, passkeyItems(source.list()).filter((id) => id === itemId), got.caller, request, async (_id, handle) => {
         // The item is a candidate of this request (the core said so just now). Then UV, and only then the signature.
         const decided = await verify.decide(ref, wanted);
         if (!decided.ok) {

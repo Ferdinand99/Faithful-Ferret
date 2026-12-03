@@ -22,8 +22,9 @@
 //! [`end_device_sessions`] ends the sessions of one browser, and
 //! [`end_everything_after_restore`] ends every session, every pending sign-in
 //! step, every pending invitation and every device token of every user after
-//! the database was restored from a backup, and writes `server_restored` to the
-//! log of every account. All run in the caller's transaction.
+//! the database was restored from a backup, writes `server_restored` to the
+//! log of every account and pauses every share. All run in the caller's
+//! transaction.
 
 use axum_extra::extract::cookie::{Cookie, SameSite, SignedCookieJar};
 use ferret_core::SecureRng;
@@ -37,6 +38,7 @@ use crate::accounts::log;
 use crate::auth::{devices, tokens};
 use crate::ids::{DeviceId, SessionSecret, SidHash};
 use crate::product;
+use crate::sharing::lifecycle;
 
 /// Seconds without a request after which a vault session ends: 12 hours.
 pub const VAULT_IDLE_SECS: i64 = 12 * 60 * 60;
@@ -569,6 +571,9 @@ pub struct RestoreSweep {
     pub devices: usize,
     /// Token rows (access and refresh) that were deleted.
     pub tokens: usize,
+    /// Shares that were paused (a share paused by an earlier restore is not
+    /// counted again).
+    pub shares_paused: usize,
 }
 
 /// After the database was restored from a backup, in the caller's
@@ -579,13 +584,17 @@ pub struct RestoreSweep {
 /// user's `session_version`, so a cookie of the kit's (a session or a re-auth
 /// grant) made before the restore is no good either. Every device token is
 /// deleted and every device with tokens revoked
-/// (`tokens::invalidate_all_after_restore`), and every account gets the event
-/// `server_restored` (actor `server`) in its log, in the same transaction.
+/// (`tokens::invalidate_all_after_restore`), every account gets the event
+/// `server_restored` (actor `server`) in its log, and every share is paused
+/// (`sharing::lifecycle::pause_all`), in the same transaction.
 ///
 /// A backup holds the sessions, codes, invitations and token hashes that were
 /// live when it was taken. Without this, a session that was ended, a code
 /// that was used, an invitation that was revoked or a token that was renewed
-/// or revoked since would come back to life with the restore.
+/// or revoked since would come back to life with the restore. A share that
+/// was stopped after the backup comes back too, under an item key from before
+/// the stop: the pause holds it, and every other share, until the sharer
+/// resumes or stops it, and both re-key the item.
 ///
 /// Spec: Fase 1 § 11 (backups, "Several accounts": backup and restore) and
 /// § 7.6.
@@ -613,6 +622,7 @@ pub fn end_everything_after_restore(
     let users = tx.execute("UPDATE users SET session_version = session_version + 1", [])?;
     let (devices, tokens) = tokens::invalidate_all_after_restore(tx, now)?;
     let logged = log::record_restored_for_all(tx, now)?;
+    let shares_paused = lifecycle::pause_all(tx, now)?;
     Ok(RestoreSweep {
         sessions,
         handoffs,
@@ -624,6 +634,7 @@ pub fn end_everything_after_restore(
         logged,
         devices,
         tokens,
+        shares_paused,
     })
 }
 

@@ -90,11 +90,19 @@
 #                                          (pinned by digest, and refused unless it is cosign 3 or newer); an older cosign
 #                                          here with no such image is refused, and so is no cosign at all unless
 #                                          FERRET_UPGRADE_NO_COSIGN=1 says openly that the signature is not checked. In Chromium: the first half of the scenarios
-#                                          (web/test/e2e-stack/phase-upgrade-before.spec.mjs: an account with everything in
-#                                          it), a backup set made by the release, the app's image swapped for a release build
+#                                          (web/test/e2e-stack/phase-upgrade-before.spec.mjs: two accounts with everything in
+#                                          them), a backup set made by the release, the app's image swapped for a release build
 #                                          of this checkout (the cargo features of a release, no test feature, the locked
-#                                          WebAssembly package) on the same data while the browser and the device stay
-#                                          open, then phase-upgrade-after.spec.mjs in a fresh browser. The stack is left
+#                                          WebAssembly package; with FERRET_UPGRADE_WASM_TREE=1, said openly, the package
+#                                          of this commit from scripts/lanbox-wasm.sh --tree and no revision, for a branch
+#                                          whose web vault needs calls the locked package does not have yet, and the tests'
+#                                          device client runs that package too; such a run is never the result of a gate:
+#                                          the gate runs the drill without the flag, on the lock, and the last line of a
+#                                          run says which package it had) on the same data while the browsers and the devices stay
+#                                          open, the first share and the release's clients on it, then
+#                                          phase-upgrade-after.spec.mjs in a fresh browser. The tests get the client sources
+#                                          of the tag (web/src, `git archive`, in .upgrade-release-<suffix>/ while the drill
+#                                          runs) to run the release's own transport and event channel. The stack is left
 #                                          running: FERRET_E2E_SUFFIX=upg scripts/lanbox-ferret-test.sh e2e-down removes it
 #                                          with the candidate image; the release image is removed by the drill when it
 #                                          pulled it and no container uses it any more
@@ -975,6 +983,7 @@ e2e_run() {
     PW_VAULT_URL="$e2e_vault_url" PW_ADMIN_URL="$e2e_admin_url" PW_EVIL_URL="http://$e2e_evil_service:9000" \
     PW_TOKEN="$token" PW_CA_PEM="$pem" PW_HOSTS="" \
     PW_MONITOR_URL="http://$e2e_monitor_service:9100" PW_PUSH_TOKEN="$(e2e_push_token)" \
+    PW_RELEASE_SRC="${e2e_release_src:-}" \
     playwright_run "$@"
 }
 
@@ -1129,6 +1138,13 @@ exit $status'
     node_env=(-e "FERRET_E2E_WASM_NODE_TAR=/work/$node_tar")
     node_pack=("$node_tar")
   fi
+  # The upgrade drill hands its tests the client sources of the release it starts from (web/src of the tag, which the
+  # extension shares), so that they can run the release's own transport and event channel against the candidate.
+  local release_env=() release_pack=()
+  if [ -n "${PW_RELEASE_SRC:-}" ]; then
+    release_env=(-e "FERRET_E2E_RELEASE_SRC=/work/$PW_RELEASE_SRC/web/src")
+    release_pack=("$PW_RELEASE_SRC")
+  fi
   tar -c --exclude='web/node_modules' --exclude='web/test-results' --exclude='web/dist' web ${node_pack[@]+"${node_pack[@]}"} \
     | dk run --rm -i --init \
         --name "$PW_NAME-install" \
@@ -1141,7 +1157,7 @@ exit $status'
         -w /work \
         "$runner_image" \
         sh -c 'tar -x -C /work && cd /work/web && npm ci --no-audit --no-fund --ignore-scripts >&2 && node -e '"'"'import("./test/e2e-stack/deviceClient.mjs").then((m) => m.prepareWasmNode())'"'"' >&2 && tar -c -C /work web/node_modules web/.wasm-node' > "$deps"
-  { tar -c --exclude='web/node_modules' --exclude='web/test-results' --exclude='web/dist' web; cat "$deps"; } \
+  { tar -c --exclude='web/node_modules' --exclude='web/test-results' --exclude='web/dist' web ${release_pack[@]+"${release_pack[@]}"}; cat "$deps"; } \
     | {
       dk create --rm -i --init \
         --name "$PW_NAME" \
@@ -1159,6 +1175,7 @@ exit $status'
         -e FERRET_E2E_PUSH_TOKEN="${PW_PUSH_TOKEN:-}" \
         -e FERRET_E2E_STATE="${FERRET_E2E_STATE:-}" \
         -e FERRET_E2E_PHASE="${FERRET_E2E_PHASE:-}" \
+        ${release_env[@]+"${release_env[@]}"} \
         --tmpfs /work:exec,size=2g \
         --tmpfs /root/.npm:size=512m \
         --tmpfs /tmp:exec,size=2g \
@@ -1268,21 +1285,37 @@ upgrade_release_image() { # tag, commit of the tag
 }
 
 # The candidate: a release build of this checkout (the release's cargo features, the locked WebAssembly package, a
-# revision), labelled as the stack's, so e2e-down removes it.
+# revision), labelled as the stack's, so e2e-down removes it. With FERRET_UPGRADE_WASM_TREE=1 its web vault carries the
+# package built from this commit instead, and the image has no revision (a release image never carries a package from
+# the tree): the cargo features are still a release's.
+upgrade_wasm=lock
 upgrade_build_candidate() {
-  local info revision
+  local info revision wasm_args want_wasm sum
   revision="$(git rev-parse HEAD)"
   [ -z "$(git status --porcelain --untracked-files=no)" ] || echo "upgrade-drill: the checkout has changes that are not committed; the candidate holds them" >&2
+  if [ "$upgrade_wasm" = tree ]; then
+    sum="$(sed -n 's/.*"sha256":"\([0-9a-f]\{64\}\)".*/\1/p' wasm-package/wasm-tree.json)"
+    [ -n "$sum" ] || upgrade_refuse "wasm-package/wasm-tree.json names no SHA-256"
+    wasm_args=(--build-arg WASM_SOURCE=tree --build-arg WASM_COMMIT="$FERRET_WASM_COMMIT")
+    want_wasm="wasm: tree $sum"
+  else
+    wasm_args=(--build-arg WASM_SOURCE=lock --build-arg REVISION="$revision")
+    want_wasm=""
+  fi
   dk build --label "$e2e_label" -t "$upgrade_candidate" \
-    --build-arg FEATURES=passkey-import,quick-unlock --build-arg VERSION=candidate --build-arg REVISION="$revision" \
-    --build-arg WASM_SOURCE=lock --build-arg CARGO_JOBS="$FERRET_E2E_CARGO_JOBS" \
+    --build-arg FEATURES=passkey-import,quick-unlock --build-arg VERSION=candidate "${wasm_args[@]}" \
+    --build-arg CARGO_JOBS="$FERRET_E2E_CARGO_JOBS" \
     -f docker/server.Dockerfile . >&2
   info="$(dk run --rm --name "$e2e_project-info" --label "$e2e_label" "${e2e_dev_labels[@]}" --network none --read-only --cap-drop ALL \
     --security-opt no-new-privileges:true --entrypoint /usr/local/bin/ferret "$upgrade_candidate" --build-info)"
   printf '%s\n' "$info" | grep -qx 'features: passkey-import, quick-unlock' \
     || upgrade_refuse "the candidate has other cargo features than a release: $(printf '%s' "$info" | sed -n 's/^features: //p')"
-  printf '%s\n' "$info" | grep -Eqx 'wasm: lock [0-9a-f]{64}' || upgrade_refuse "the candidate's web vault was not built from the locked WebAssembly package"
-  echo "candidate: $upgrade_candidate (revision $revision)"
+  if [ "$upgrade_wasm" = tree ]; then
+    printf '%s\n' "$info" | grep -qx "$want_wasm" || upgrade_refuse "the candidate's web vault was not built from the WebAssembly package of this commit (wasm-package/)"
+  else
+    printf '%s\n' "$info" | grep -Eqx 'wasm: lock [0-9a-f]{64}' || upgrade_refuse "the candidate's web vault was not built from the locked WebAssembly package"
+  fi
+  echo "candidate: $upgrade_candidate (revision $revision, WebAssembly package: $upgrade_wasm)"
   printf '%s\n' "$info" | sed 's/^/  /'
 }
 
@@ -1368,6 +1401,7 @@ upgrade_before() { # state left by the phase goes to upgrade_before_out
 }
 
 upgrade_cleanup() {
+  [ -z "${e2e_release_src:-}" ] || rm -rf "$e2e_release_src"
   [ "$upgrade_pulled" = 1 ] && [ -n "$upgrade_release" ] || return 0
   dk image rm "$upgrade_repo:${upgrade_tag#v}" > /dev/null 2>&1 || true
   if ! dk image inspect "$upgrade_release" > /dev/null 2>&1; then
@@ -1386,10 +1420,30 @@ upgrade_drill() { # release tag
     lock) export FERRET_WASM_SOURCE=lock FERRET_WASM_COMMIT="" ;;
     *) upgrade_refuse "the candidate is a release build, with the locked WebAssembly package (FERRET_WASM_SOURCE=lock)" ;;
   esac
+  case "${FERRET_UPGRADE_WASM_TREE:-}" in
+    "") upgrade_wasm=lock ;;
+    1) upgrade_wasm=tree ;;
+    *) upgrade_refuse "FERRET_UPGRADE_WASM_TREE is 1 or not set" ;;
+  esac
   upgrade_require_cosign
+  if [ "$upgrade_wasm" = tree ]; then
+    # Before a release of the WebAssembly package that a branch changed, its web vault can only run with the package of
+    # its own commit (a web vault on the locked package has none of the branch's new calls). Said openly, as a choice.
+    echo "upgrade-drill: WARNING: FERRET_UPGRADE_WASM_TREE=1: the candidate's web vault and the tests' device client run the" >&2
+    echo "upgrade-drill: WebAssembly package built from this commit, not the locked one. This run is not a gate result: the gate runs the drill on the lock, once it is released." >&2
+    export FERRET_WASM_SOURCE=tree
+    e2e_wasm_prepare
+  fi
   local commit state rc=0 after
   commit="$(git rev-parse --verify -q "refs/tags/${upgrade_tag}^{commit}")" || upgrade_refuse "$upgrade_tag is not a tag of this checkout (fetch the tags)"
   trap upgrade_cleanup EXIT
+  # The client sources of the release (web/src of the tag): the tests run its transport and event channel, as its
+  # browser extension does, against the candidate. Not in git; removed when the drill ends.
+  e2e_release_src=".upgrade-release-$e2e_suffix"
+  rm -rf "$e2e_release_src"
+  mkdir -p "$e2e_release_src"
+  git archive "$commit" web/src | tar -x -C "$e2e_release_src"
+  [ -f "$e2e_release_src/web/src/sync/events.mjs" ] || upgrade_refuse "the client sources of $upgrade_tag have no web/src/sync/events.mjs"
 
   echo "== the release image of $upgrade_tag" >&2
   upgrade_release_image "$upgrade_tag" "$commit"
@@ -1422,7 +1476,13 @@ upgrade_drill() { # release tag
   if [ "$rc" != 0 ] || [ -z "$(upgrade_left "$after" upgrade-after)" ]; then
     upgrade_refuse "the second half failed or did not run (exit $rc); the stack is left as it is for a look"
   fi
-  echo "upgrade-drill: $upgrade_tag -> $(git rev-parse --short HEAD): passed. Remove the stack with: FERRET_E2E_SUFFIX=$e2e_suffix $0 e2e-down"
+  local package
+  if [ "$upgrade_wasm" = tree ]; then
+    package="WebAssembly package: tree of $FERRET_WASM_COMMIT (FERRET_UPGRADE_WASM_TREE=1), NOT a gate result"
+  else
+    package="WebAssembly package: lock"
+  fi
+  echo "upgrade-drill: $upgrade_tag -> $(git rev-parse --short HEAD): passed ($package). Remove the stack with: FERRET_E2E_SUFFIX=$e2e_suffix $0 e2e-down"
 }
 
 # --- Snapshot and restore of the stack behind Pangolin ---------------------------

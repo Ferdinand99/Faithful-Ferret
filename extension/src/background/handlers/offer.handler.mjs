@@ -45,6 +45,7 @@ export const REASONS = Object.freeze([
   "sync_not_running",
   "worker_failed",
   "read_only",
+  "shared_read_only",
   "unknown",
 ]);
 

@@ -567,6 +567,7 @@ const fn capability_of(op: MutationOp) -> Option<Capability> {
         MutationOp::UnlockMethodPasswordPut => Some(Capability::PasswordPut),
         MutationOp::Recover => Some(Capability::Recover),
         MutationOp::Rekey => Some(Capability::Rekey),
+        MutationOp::UserKeysPut => Some(Capability::UserKeysWrite),
         _ => None,
     }
 }
@@ -704,7 +705,8 @@ impl fmt::Debug for SignedPermit {
 }
 
 /// Checks the proof of a request that adds or removes an unlock method,
-/// replaces the recovery wrap, or commits a rekey, and gives the permit to
+/// replaces the recovery wrap, commits a rekey or publishes the user keys
+/// (`user-keys.put`, which needs `UserKeysWrite`), and gives the permit to
 /// carry it out.
 ///
 /// The order is the one of [`authorize_replacement`] without the record:

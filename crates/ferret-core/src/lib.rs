@@ -55,6 +55,7 @@ pub mod pinning;
 pub mod prim;
 pub mod rng;
 pub mod secret;
+pub mod sharing;
 pub mod sheet;
 pub mod sync_memory;
 #[cfg(feature = "test-support")]
@@ -87,7 +88,7 @@ pub use export::{
 pub use generator::{
     Generated, PassphraseOptions, PasswordOptions, generate_passphrase, generate_password,
 };
-pub use ids::{AccountId, ItemId, MethodId, VaultId};
+pub use ids::{AccountId, ItemId, MethodId, ShareId, VaultId};
 pub use integrity::{
     AuthOp, AuthPublicKey, Checkpoint, CheckpointEntry, MutationOp, RecoveryPublicKey, RekeyBundle,
     RekeyInput, RekeyItem, RekeyTombstone, RowState, ServerRow, Tombstone, auth_sign,
@@ -123,8 +124,8 @@ pub use pinning::{MethodFloor, MethodKey, MethodManifestView, Pinned, ServerView
 pub use prim::{KDF_CEIL, KDF_FLOOR, KdfParams, check_kdf_params};
 pub use rng::{OsRng, SecureRng};
 pub use secret::{
-    AuthSeed, ExportContentKey, ExportKey, ExportWrapKey, ItemKey, KDel, KHead, KMeta, Kek,
-    KekDevPin, PrfOutput, PrfSeed, RecoveryKey, SecretKey, VaultKey,
+    AuthSeed, ExportContentKey, ExportKey, ExportWrapKey, ItemKey, KContacts, KDel, KHead, KMeta,
+    KRecord, Kek, KekDevPin, PrfOutput, PrfSeed, RecoveryKey, SecretKey, VaultKey,
 };
 pub use sheet::{
     AccessPage, EmergencySheet, RecoveryPage, SETUP_QR_PREFIX, ServerAddress, SetupQr,

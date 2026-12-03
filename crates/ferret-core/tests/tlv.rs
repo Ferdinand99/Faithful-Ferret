@@ -41,9 +41,9 @@ fn tlv_matches_spec_examples() {
 }
 
 #[test]
-fn tlv_tag_table_matches_the_spec() {
-    // Fase 1 § 3.1, table of tags.
-    let table: [(u8, u8); 22] = [
+fn tlv_tags_are_unique_and_all_lists_27() {
+    // Fase 1 § 3.1, table of tags (22 until delivery 2, which adds five).
+    let table: [(u8, u8); 27] = [
         (tag::LABEL, 0x01),
         (tag::VERSION, 0x02),
         (tag::SUITE, 0x03),
@@ -53,10 +53,13 @@ fn tlv_tag_table_matches_the_spec() {
         (tag::ITEM_ID, 0x12),
         (tag::METHOD_ID, 0x13),
         (tag::METHOD_TYPE, 0x14),
+        (tag::RECIPIENT_ID, 0x15),
+        (tag::SHARE_ID, 0x16),
         (tag::VK_EPOCH, 0x20),
         (tag::KEK_GENERATION, 0x21),
         (tag::REV, 0x22),
         (tag::SEQ, 0x23),
+        (tag::KEY_GENERATION, 0x24),
         (tag::KDF, 0x30),
         (tag::CREDENTIAL_ID, 0x31),
         (tag::PRF_SALT, 0x32),
@@ -66,7 +69,10 @@ fn tlv_tag_table_matches_the_spec() {
         (tag::DEVICE_SALT, 0x37),
         (tag::SALT_A, 0x38),
         (tag::HEADER, 0x39),
+        (tag::S_PUBLIC, 0x3a),
+        (tag::X_PUBLIC, 0x3b),
     ];
+    assert_eq!(tag::ALL.len(), 27);
     for (constant, number) in table {
         assert_eq!(constant, number);
     }

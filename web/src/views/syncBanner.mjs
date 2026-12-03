@@ -4,6 +4,11 @@
 // (`WARNING_TABLE`), so a code the engine can raise has a text here and the
 // action the design names for it.
 //
+// Beside them stands the banner of sharing that a restore of the server paused (spec Fase 1 § 8.9 "Pause and
+// resume"): "The server was restored. 3 shares wait: review them", whose link leads to the Sharing page. It sits in a
+// live region that is on the page from the start, so a screen reader hears it when it comes, and it goes once no
+// share waits any more.
+//
 // Nothing on a banner names an item or shows a value: the events carry ids and
 // counts, and this file reads neither. Text goes in as text nodes, from the
 // catalog; a banner for a code that is not in the table is never made.
@@ -66,11 +71,42 @@ const specOf = (code) => (isBannerCode(code) ? BANNERS[code] : GENERIC_STOP);
 const SCREENS = Object.freeze({ see_what_happened: "/restored", forget: "/forget" });
 
 /**
- * @param {{ engine: WarningsEngine, router: { go(path: string): void }, t: Translate }} options
+ * The banner of the shares a restore paused, in a live region of its own that follows `sharing`.
+ * @param {{ t: Translate, sharing: { paused(): number, on(fn: () => void): () => void } }} options
+ * @returns {HTMLElement}
+ */
+export function pausedBanner({ t, sharing }) {
+  const region = el("div", { class: "sharing-paused-region", role: "status", "aria-live": "polite", "data-role": "sharing-paused-region" });
+  let shownCount = -1;
+  const draw = () => {
+    const count = sharing.paused();
+    if (count === shownCount) return;
+    shownCount = count;
+    if (count <= 0) {
+      mount(region);
+      return;
+    }
+    const one = count === 1;
+    mount(region, el("div", { class: "sync-banner sync-banner-warning sharing-paused", "data-role": "sharing-paused", "data-count": String(count) },
+      el("p", { class: "sync-banner-text" },
+        t(one ? "sharing.paused.text_one" : "sharing.paused.text_many", { count }), " ",
+        el("a", { href: "#/sharing", "data-role": "sharing-paused-link" }, t(one ? "sharing.paused.link_one" : "sharing.paused.link_many")))));
+  };
+  draw();
+  listenWhileShown(region, { on: (/** @type {string} */ _event, /** @type {(payload: any) => void} */ fn) => sharing.on(() => fn(undefined)) }, "sharing", draw);
+  return region;
+}
+
+/**
+ * @param {{
+ *   engine: WarningsEngine, router: { go(path: string): void }, t: Translate,
+ *   sharing?: { paused(): number, on(fn: () => void): () => void } | null,
+ * }} options `sharing`: the user's shares, for the banner of the shares a restore paused (none without it)
  * @returns {HTMLElement} a container with one banner for each warning or stop that stands
  */
-export function syncBanner({ engine, router, t }) {
+export function syncBanner({ engine, router, t, sharing = null }) {
   const root = el("div", { class: "sync-banners", "data-role": "sync-banners" });
+  const paused = sharing === null ? null : pausedBanner({ t, sharing });
   /** What stands now. @type {Set<string>} */
   const active = new Set();
   /** The codes whose own action is running: their banner stays, with its note and its focus, until the action is over. @type {Set<string>} */
@@ -231,6 +267,7 @@ export function syncBanner({ engine, router, t }) {
 
   read();
   settle();
+  if (paused !== null) root.appendChild(paused);
   listenWhileShown(root, engine, "state", onState);
   listenWhileShown(root, engine, "error", onError);
   return root;

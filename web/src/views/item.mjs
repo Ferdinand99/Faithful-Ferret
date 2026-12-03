@@ -20,13 +20,34 @@
 // and again each time it runs out (totpTicker.mjs); the seconds left count down on the page between. The code element is the only
 // live region: a screen reader hears a new code when there is one, and the countdown is plain text that is read on request, so
 // nothing is announced every second. "Copy" asks for a fresh code and hands it to the clipboard helper (cleared after 30 seconds).
+//
+// Sharing (spec Fase 1 § 8.9): an item another account shares with the user says "Shared by <e-mail>" (the e-mail from the user's
+// contact book) and offers only what reads it: no Edit, Delete, Move or Favourite, no folders and no earlier passwords. An
+// own item has "Share" (sharingCode.mjs, shareDialog.mjs) and, once it is shared, a card of the people it is shared with,
+// each with "Stop sharing".
 import { el, mount } from "../dom.mjs";
 import { secretClipboardFor } from "../secretClipboard.mjs";
-import { askConfirm, canChange, describeError, formatMoment, listenWhileShown, markBadges } from "./common.mjs";
+import { askConfirm, canChange, describeError, formatMoment, isShared, listenWhileShown, markBadges } from "./common.mjs";
+import { shareDialog, shareErrorText, stopDialog } from "./shareDialog.mjs";
 import { MAX_FOLDER_CHIPS, favouriteDraft, folderLabels, groupFields, historyEntries, passkeyOf, tileLetter, tileType } from "./itemModel.mjs";
 import { focusNode, popMenu, within } from "./popMenu.mjs";
 import { groupCode } from "../items/totpModel.mjs";
 import { codeTicker, realClock } from "./totpTicker.mjs";
+
+/**
+ * What the view of an own item needs for sharing (sharedSource.mjs `itemSharing`).
+ * @typedef {object} ItemSharing
+ * @property {() => boolean} available whether sharing runs in this vault now (the feed runs and the user keys are open)
+ * @property {() => boolean} online
+ * @property {() => string | null} own the user's own sharing code
+ * @property {(itemId: string) => import("../flows/share.mjs").OutgoingShare[]} recipients the shares of the item
+ * @property {(itemId: string, entry: any) => Promise<import("../flows/contacts.mjs").KeyWarning[]>} [warnings] the key warnings of
+ *   the item, both ways: on an item shared with the user, its sharer; on an own item, the people it is shared with
+ * @property {(email: string) => Promise<any>} lookup
+ * @property {(pending: any) => Promise<unknown>} confirm
+ * @property {(itemId: string, recipient: { accountId: string, keys: Record<string, any> }) => Promise<unknown>} share
+ * @property {(itemId: string, shareIds: string[]) => Promise<{ ended: string[] }>} stop answers the e-mails whose share ended too
+ */
 
 /** What a hidden value looks like. */
 const DOTS = "••••••••";
@@ -63,14 +84,16 @@ const isNotFound = (error) => /** @type {any} */ (error)?.code === "not_found";
  *   folderChip?: (label: string) => Node,
  *   locale?: string,
  *   clock?: import("./totpTicker.mjs").Clock,
- * }} options `clock` is the page's clock (the one-time code is made for the time it tells; tests give their own);
+ *   sharing?: ItemSharing | null,
+ * }} options `sharing` is the way to share an own item and to stop its shares (none: the page offers neither);
+ *   `clock` is the page's clock (the one-time code is made for the time it tells; tests give their own);
  *   `moveToFolder` and `folderChip` are the folder task's way in: with `moveToFolder` the ⋮ menu has "Move to folder",
  *   without it the entry is not there; `folderChip` makes the chip of one folder label (a plain label by default)
  * @returns {Promise<HTMLElement>}
  */
 export async function itemView({
   engine, sync, client, id, t, go = () => {}, touch = () => true, scope,
-  clipboard = globalThis.navigator?.clipboard ?? null, moveToFolder, folderChip, locale, clock = realClock,
+  clipboard = globalThis.navigator?.clipboard ?? null, moveToFolder, folderChip, locale, clock = realClock, sharing = null,
 }) {
   const root = el("section", { class: "item-view", "data-role": "item" });
   const message = el("p", { class: "message", role: "status", "data-role": "message" });
@@ -382,12 +405,20 @@ export async function itemView({
       return;
     }
     const entry = engine.list().find((/** @type {any} */ i) => i.id === id) ?? {};
+    const received = isShared(entry);
     const marks = markBadges(t, entry);
+    // A key that changed or is refused, on the item both ways: the person who shares it, or the people it is shared with.
+    /** @type {import("../flows/contacts.mjs").KeyWarning[]} */
+    const warnings = typeof sharing?.warnings === "function" ? await sharing.warnings(id, entry).catch(() => []) : [];
     /** @type {Node[]} */
     const notices = [];
+    if (received) notices.push(notice("shared", t("sharing.notice.shared_by", { email: String(entry.shared.by) })));
+    if (received) {
+      for (const w of warnings) notices.push(notice(`key-${w.why}`, t(`sharing.item.key_${w.why}_in`, { email: w.email }), sharingLink()));
+    }
     if (entry.damaged) notices.push(notice("damaged", t("vault.notice.damaged"), keepMineButton("damaged")));
     if (entry.quarantined) notices.push(notice("quarantined", t("vault.notice.quarantined"), keepMineButton("quarantined")));
-    if (entry.readOnly) notices.push(notice("read_only", t("vault.notice.read_only")));
+    if (entry.readOnly && !received) notices.push(notice("read_only", t("vault.notice.read_only")));
     if (entry.missingOnServer) {
       const discard = el("button", { type: "button", class: "btn btn-danger btn-sm", "data-role": "discard-missing" }, t("vault.notice.discard_missing"));
       discard.addEventListener("click", async () => {
@@ -441,8 +472,8 @@ export async function itemView({
     if (groups.login.length > 0) cards.push(card(t("vault.item.card_login"), "login", groups.login.map(fieldRow)));
     if (view.has_totp === true) cards.push(totpCard());
     if (passkey !== null) cards.push(passkeyCard(passkey, canChange(entry)));
-    // The passwords the item had before, newest first; a card is drawn only for an item that has some.
-    const earlier = historyEntries(view);
+    // The passwords the item had before, newest first; a card is drawn only for an item that has some. A shared item shows none.
+    const earlier = received ? [] : historyEntries(view);
     if (earlier.length > 0) {
       cards.push(card(t("vault.item.history_heading", { count: earlier.length }), "history", earlier.map(({ index, until }) => {
         const when = until === null ? null : formatMoment(until, locale);
@@ -485,7 +516,7 @@ export async function itemView({
 
     // The header: the tile, the name with its star, the type and marks, the folder labels, and the actions.
     const editable = canChange(entry);
-    const labels = folderLabels(view, locale);
+    const labels = received ? [] : folderLabels(view, locale);
     // Hidden until the item is in a folder. The first labels are chips (links to the folder when the page gives `folderChip`);
     // the rest are one "+N" chip that names them in its title.
     const shownLabels = labels.slice(0, MAX_FOLDER_CHIPS);
@@ -557,8 +588,11 @@ export async function itemView({
           say(describeError(t, error));
         }
       });
-      mount(actions, edit, del, el("span", { class: "item-more" }, more, menu));
+      const share = shareButton(name);
+      mount(actions, edit, ...(share === null ? [] : [share]), del, el("span", { class: "item-more" }, more, menu));
     }
+    const recipients = received ? null : recipientsCard(name, warnings);
+    if (recipients !== null) cards.unshift(recipients);
 
     const header = el("header", { class: "item-head", "data-role": "item-head" },
       el("span", { class: "tile item-tile", "data-type": tileType(view.item_type), "aria-hidden": "true" }, tileLetter(view.name)),
@@ -609,6 +643,76 @@ export async function itemView({
       }
     });
     return button;
+  }
+
+  /**
+   * "Share", on an own item, while sharing runs in this vault.
+   * @param {string} name
+   * @returns {HTMLElement | null}
+   */
+  function shareButton(name) {
+    if (sharing === null || !sharing.available()) return null;
+    const share = /** @type {ItemSharing} */ (sharing);
+    const button = el("button", { type: "button", class: "btn btn-secondary", "aria-haspopup": "dialog", "data-role": "share" }, t("sharing.item.share"));
+    button.addEventListener("click", () => {
+      if (!touch()) return;
+      shareDialog({
+        t, host, name, opener: button,
+        own: () => share.own(),
+        online: () => share.online(),
+        lookup: (email) => share.lookup(email),
+        confirm: (pending) => share.confirm(pending),
+        share: (recipient) => share.share(id, recipient),
+      });
+    });
+    return button;
+  }
+
+  /**
+   * The people an own item is shared with, each with "Stop sharing" (and "Paused" for a share a restore paused); null when
+   * it is shared with nobody.
+   * Each one whose key changed, whose keys this device refuses, or who is no longer a contact is marked, with what it means.
+   * @param {string} name @param {import("../flows/contacts.mjs").KeyWarning[]} warnings
+   * @returns {HTMLElement | null}
+   */
+  function recipientsCard(name, warnings) {
+    if (sharing === null) return null;
+    const share = /** @type {ItemSharing} */ (sharing);
+    const shares = share.recipients(id);
+    if (shares.length === 0) return null;
+    return el("section", { class: "card item-section sharing-recipients", "data-role": "item-card", "data-card": "recipients" },
+      el("h2", null, t("sharing.item.recipients")),
+      el("ul", { class: "sharing-list" }, ...shares.map((one) => {
+        const email = one.recipient.email;
+        const warned = warnings.find((w) => w.email === email && w.why !== "kept") ?? null;
+        const stop = el("button", { type: "button", class: "btn btn-secondary btn-sm", "aria-label": t("sharing.out.stop_label", { name, email }), "data-role": "stop-share" }, t("sharing.out.stop"));
+        stop.addEventListener("click", async () => {
+          if (!touch()) return;
+          if (!share.online()) {
+            say(shareErrorText(t, { code: "offline" }));
+            return;
+          }
+          await stopDialog({
+            t, host, name, email, opener: stop,
+            // The card is drawn again after the stop: the focus goes to the Share button, or the page's heading.
+            fallback: () => root.querySelector?.('[data-role="share"]') ?? root.querySelector?.("h1") ?? null,
+            stop: () => share.stop(id, [one.shareId]),
+            changePassword: () => go(`/items/${id}/edit?gen=1`),
+          });
+        });
+        return el("li", { class: "field-row sharing-recipient", "data-role": "recipient", ...(warned === null ? {} : { "data-key": warned.why }) },
+          el("span", { class: "value sharing-email" }, email),
+          one.paused ? el("span", { class: "mark mark-pending", "data-role": "recipient-paused" }, t("sharing.out.paused"))
+            : warned !== null ? el("span", { class: "mark mark-blocked", "data-role": "recipient-key" }, t(`sharing.item.mark_${warned.why}`)) : el("span"),
+          el("span", { class: "actions" }, stop),
+          warned === null ? null
+            : el("p", { class: "sharing-warn", role: "note", "data-role": "recipient-key-warning", "data-why": warned.why }, t(`sharing.item.key_${warned.why}_out`, { email }), " ", sharingLink()));
+      })));
+  }
+
+  /** The way to the Sharing page, where the codes are compared again. */
+  function sharingLink() {
+    return el("a", { href: "#/sharing", "data-role": "to-sharing" }, t("sharing.item.to_sharing"));
   }
 
   /** @param {string} kind @param {string} text @param {Node | null} [action] */

@@ -22,7 +22,7 @@ use SessionScope::{AccountReset, Full, Pending2fa, Unverified};
 
 const SCOPES: [SessionScope; 4] = [Full, Pending2fa, AccountReset, Unverified];
 
-/// `(scope, capability, allowed)` for all 64 pairs.
+/// `(scope, capability, allowed)` for all 68 pairs.
 const MATRIX: &[(SessionScope, Capability, bool)] = &[
     // Full: everything except the second factor.
     (Full, Challenge, true),
@@ -41,6 +41,7 @@ const MATRIX: &[(SessionScope, Capability, bool)] = &[
     (Full, SyncWrite, true),
     (Full, DeviceManage, true),
     (Full, AccountSettings, true),
+    (Full, UserKeysWrite, true),
     // Pending2fa: the second factor and logout.
     (Pending2fa, Challenge, false),
     (Pending2fa, Logout, true),
@@ -58,6 +59,7 @@ const MATRIX: &[(SessionScope, Capability, bool)] = &[
     (Pending2fa, SyncWrite, false),
     (Pending2fa, DeviceManage, false),
     (Pending2fa, AccountSettings, false),
+    (Pending2fa, UserKeysWrite, false),
     // AccountReset: the recovery and what it needs, and logout.
     (AccountReset, Challenge, true),
     (AccountReset, Logout, true),
@@ -75,6 +77,7 @@ const MATRIX: &[(SessionScope, Capability, bool)] = &[
     (AccountReset, SyncWrite, false),
     (AccountReset, DeviceManage, false),
     (AccountReset, AccountSettings, false),
+    (AccountReset, UserKeysWrite, false),
     // Unverified: logout only.
     (Unverified, Challenge, false),
     (Unverified, Logout, true),
@@ -92,6 +95,7 @@ const MATRIX: &[(SessionScope, Capability, bool)] = &[
     (Unverified, SyncWrite, false),
     (Unverified, DeviceManage, false),
     (Unverified, AccountSettings, false),
+    (Unverified, UserKeysWrite, false),
 ];
 
 fn allowed_by(scope: SessionScope) -> Vec<Capability> {
@@ -198,6 +202,7 @@ fn account_reset_never_reaches_items_wraps_sync_devices_or_password_put() {
         Rekey,
         ReauthLogin,
         SecondFactor,
+        UserKeysWrite,
     ] {
         assert!(!AccountReset.allows(cap), "{cap:?}");
         assert_eq!(

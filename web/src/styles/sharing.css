@@ -1,0 +1,255 @@
+/* Sharing: the Sharing page, the 30-digit codes, the comparison step, the share dialog and the marks of shared
+   items. Colours and components come from base.css; nothing is said by colour alone (every mark has its words). */
+
+/* Each part of the page is a section of its own: a rule above it, room around it, and its heading close to what it heads. */
+.sharing-section {
+  margin-top: var(--sp-6);
+  padding-top: var(--sp-5);
+  border-top: 1px solid var(--line);
+}
+
+.sharing-section:empty,
+.sharing-section[hidden] {
+  display: none;
+}
+
+.sharing-section > h2 {
+  margin: 0 0 var(--sp-3);
+  font-size: 1.0625rem;
+}
+
+.sharing-section > p {
+  margin: 0 0 var(--sp-3);
+}
+
+.sharing-section > .actions {
+  margin-top: var(--sp-3);
+}
+
+.sharing-add-form > label {
+  font-weight: 500;
+}
+
+.sharing-row > .actions {
+  margin-top: var(--sp-2);
+}
+
+.sharing-notes .notice > .actions {
+  margin-top: var(--sp-2);
+}
+
+.sharing-notes > * + * {
+  margin-top: var(--sp-2);
+}
+
+.sharing-notes:not(:empty) {
+  margin-block: var(--sp-4);
+}
+
+/* A code: six groups of five digits, in the mono face, wrapping by group and never inside one. */
+.sharing-code {
+  margin: var(--sp-2) 0;
+}
+
+.sharing-code-groups {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  font-family: var(--mono);
+  font-size: 1.0625rem;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.02em;
+}
+
+.sharing-code-group {
+  white-space: nowrap;
+}
+
+.sharing-code-none {
+  color: var(--muted);
+}
+
+/* The comparison: the two codes side by side where there is room, and two buttons of equal weight. */
+.sharing-compare {
+  margin-top: var(--sp-3);
+  padding: var(--sp-4);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--card-raised);
+}
+
+.sharing-compare > h3 {
+  margin: 0 0 var(--sp-2);
+  font-size: 1rem;
+}
+
+.sharing-compare-codes {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: var(--sp-3);
+  margin-top: var(--sp-3);
+}
+
+.sharing-compare-code > .label {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+
+.sharing-compare-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: var(--sp-4);
+}
+
+.sharing-compare-actions > .btn {
+  flex: 1 1 12rem;
+}
+
+.sharing-warn {
+  color: var(--warn-text);
+  overflow-wrap: anywhere;
+}
+
+/* The lists of the page: contacts, waiting shares, held choices, the shares made. */
+.sharing-list,
+.sharing-items {
+  list-style: none;
+  margin: var(--sp-3) 0;
+  padding: 0;
+}
+
+.sharing-row {
+  display: grid;
+  gap: var(--sp-1);
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.sharing-row:last-child {
+  border-bottom: 0;
+}
+
+.sharing-row > p {
+  margin: 0;
+}
+
+.sharing-row-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--sp-2);
+}
+
+.sharing-email {
+  overflow-wrap: anywhere;
+}
+
+.sharing-item {
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.sharing-item:last-child {
+  border-bottom: 0;
+}
+
+.sharing-item > .sharing-list {
+  margin: var(--sp-1) 0 0;
+  padding-inline-start: var(--sp-4);
+}
+
+.sharing-item-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.sharing-add-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.sharing-add-row > input {
+  flex: 1 1 16rem;
+  min-width: 0;
+}
+
+/* The dialogs of sharing: a raised card in the page, like the confirmations. */
+.sharing-dialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+}
+
+.sharing-dialog-head > h2 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.sharing-dialog-body > * + * {
+  margin-top: var(--sp-3);
+}
+
+.vault-ui .sharing-dialog .sharing-summary {
+  color: var(--text);
+}
+
+/* The people an item is shared with, on the item's page. */
+.sharing-recipient {
+  align-items: center;
+}
+
+/* What a key warning on a person means: under the row, across it. */
+.sharing-recipient > .sharing-warn {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+
+/* The marks of sharing: "Shared by <e-mail>" on a received item, "Shared with N" on an own one. */
+.mark-shared,
+.mark-shared_out {
+  --status: var(--brand);
+  --status-text: var(--brand-text);
+  --status-fill: var(--brand-fill);
+}
+
+/* A received item that shows its last good copy: what the server shows now did not check out. */
+.mark-shared_kept {
+  --status: var(--warn);
+  --status-text: var(--warn-text);
+  --status-fill: var(--warn-fill);
+}
+
+/* On an item's page a long e-mail in the mark wraps instead of widening the page. */
+.vault-ui .item-sub .marks {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.vault-ui .item-sub .mark-shared {
+  max-width: 100%;
+  padding-block: 4px;
+  line-height: 1.3;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.mark-verified {
+  --status: var(--ok);
+  --status-text: var(--ok-text);
+  --status-fill: var(--ok-fill);
+}
+
+.notice-shared {
+  --status: var(--brand);
+  --status-text: var(--brand-text);
+  --status-fill: var(--brand-fill);
+}
+
+/* The banner of the shares a restore paused sits with the other banners of sync. */
+.sharing-paused-region:empty {
+  display: none;
+}

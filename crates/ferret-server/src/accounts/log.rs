@@ -61,6 +61,9 @@ pub enum EventKind {
     SignedOutEverywhere,
     /// The server was restored from a backup (or its restore epoch raised).
     ServerRestored,
+    /// An account this one shared with, or received from, was deleted, and
+    /// the shares between them ended (written once per deletion).
+    SharesEnded,
 }
 
 impl EventKind {
@@ -74,6 +77,7 @@ impl EventKind {
             EventKind::AccountEnabled => "account_enabled",
             EventKind::SignedOutEverywhere => "signed_out_everywhere",
             EventKind::ServerRestored => "server_restored",
+            EventKind::SharesEnded => "shares_ended",
         }
     }
 }
@@ -303,6 +307,7 @@ mod tests {
             (EventKind::AccountEnabled, "account_enabled"),
             (EventKind::SignedOutEverywhere, "signed_out_everywhere"),
             (EventKind::ServerRestored, "server_restored"),
+            (EventKind::SharesEnded, "shares_ended"),
         ];
         for (kind, name) in all {
             assert_eq!(kind.as_str(), name);

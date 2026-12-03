@@ -292,14 +292,24 @@ test("two_parallel_401s_refresh_once", async () => {
   assert.equal(late.server.to(REFRESH_PATH).length, 1);
 });
 
-test("a_signed_call_with_device_auth_is_refused", async () => {
+test("a_signed_call_with_device_auth_is_refused_but_the_upload_of_the_user_keys", async () => {
   const { server, api } = await signedInDevice();
-  const nonce = new Uint8Array(32);
-  const proof = new Uint8Array(64);
-  for (const method of ["PUT", "POST"]) {
-    await assert.rejects(api.sendSigned(/** @type {"PUT"} */ (method), "/api/vault/manifest", new Uint8Array([1]), { nonce, proof }), TypeError);
+  const nonce = new Uint8Array(32).fill(3);
+  const proof = new Uint8Array(64).fill(5);
+  for (const [method, path] of [["PUT", "/api/vault/manifest"], ["POST", "/api/vault/manifest"], ["POST", "/api/sharing/keys/self"], ["PUT", "/api/sharing/keys/self/"], ["PUT", "/api/sharing/keys/self?x=1"]]) {
+    await assert.rejects(api.sendSigned(/** @type {"PUT"} */ (method), path, new Uint8Array([1]), { nonce, proof }), TypeError, `${method} ${path}`);
   }
   assert.equal(server.calls.length, 0, "nothing was sent");
+  // The one signed write of a device (spec Fase 1 § 8.9): the user keys, with the token, the proof headers and the exact bytes.
+  server.handle = async () => new Response(null, { status: 201 });
+  const bytes = new Uint8Array([123, 125]);
+  assert.equal(await api.sendSigned("PUT", "/api/sharing/keys/self", bytes, { nonce, proof }, { empty: true }), null);
+  const [call] = server.to("/api/sharing/keys/self");
+  assert.equal(call.init.method, "PUT");
+  assert.match(call.headers.Authorization ?? "", /^DPoP /);
+  assert.equal(call.headers["Ferret-Nonce"], Buffer.from(nonce).toString("base64url"));
+  assert.equal(call.headers["Ferret-Proof"], Buffer.from(proof).toString("base64url"));
+  assert.equal(call.init.credentials, "omit", "no cookie");
 });
 
 test("an_auth_that_is_not_one_is_refused", () => {

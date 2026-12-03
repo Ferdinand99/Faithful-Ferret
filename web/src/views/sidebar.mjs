@@ -28,7 +28,7 @@ let folderMenus = 0;
  * @typedef {object} SidebarOptions
  * @property {(key: string, vars?: Record<string, string | number>) => string} t
  * @property {readonly any[]} routes the routes of the page; those with `sidebar` are listed
- * @property {{ all: number, favorites: number }} counts
+ * @property {{ all: number, favorites: number, shared?: number }} counts
  * @property {readonly { id: string, name: string, parentId?: string | null }[]} [folders] the folders the vault has (`id` is the token of the folder's address)
  * @property {ReturnType<typeof import("../uiPrefs.mjs").createUiPrefs>} prefs
  * @property {{ current(): string, set(theme: string): void }} [theme] the theme choice, shown in the account menu (without it the menu has none)
@@ -328,14 +328,14 @@ export function sidebarView({
     side,
     backdrop,
     setBehind,
-    /** @param {{ all: number, favorites: number }} next */
+    /** @param {{ all: number, favorites: number, shared?: number }} next */
     setCounts(next) {
-      if (next.all === currentCounts.all && next.favorites === currentCounts.favorites) return;
+      if (next.all === currentCounts.all && next.favorites === currentCounts.favorites && next.shared === currentCounts.shared) return;
       currentCounts = next;
       // Only the numbers change, in place: the menu is not built again, so the focus stays where it is and a screen
       // reader is not told about new entries.
       for (const { node, key } of countNodes.values()) {
-        const value = String(/** @type {Record<string, number>} */ (next)[key]);
+        const value = String(/** @type {Record<string, number>} */ (next)[key] ?? 0);
         const text = /** @type {any} */ (node.firstChild);
         if (text === null) node.appendChild(document.createTextNode(value));
         else if (text.data !== value) text.data = value;

@@ -19,7 +19,7 @@ import { FEATURES } from "../shared/features.mjs";
 export const UNDO_SHOW_MS = 10_000;
 
 /** The refusals of an Undo that say what became of the item; for any other the line cannot know. */
-const KNOWN_REFUSALS = Object.freeze(["undo_offline", "not_in_trash"]);
+const KNOWN_REFUSALS = Object.freeze(["undo_offline", "not_in_trash", "sharing_keys"]);
 
 /** The text of a refused Undo. @param {unknown} reason */
 const refusalKey = (reason) => (typeof reason === "string" && KNOWN_REFUSALS.includes(reason) ? `edit.error.${reason}` : "edit.undo_failed");

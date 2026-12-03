@@ -76,5 +76,6 @@
   "popup.bar.label": "Navigasjon",
   "popup.bar.vault": "Hvelv",
   "popup.bar.health": "Helse",
-  "popup.bar.soon": "Kommer snart"
+  "popup.bar.soon": "Kommer snart",
+  "popup.item.shared_by": "Delt av {email}"
 }

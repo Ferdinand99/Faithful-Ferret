@@ -88,6 +88,9 @@
       {%- if a.actionable && !a.active %}
       <div class="stack-sm" data-step="delete">
         <p class="help">{{ tr("accounts.delete_kept") }}</p>
+        {%- if let Some(shares) = a.share_counts %}
+        <p class="help" data-col="shares">{{ shares }}</p>
+        {%- endif %}
         {%- if !a.delete_ready %}
         <p class="help">{{ tr("accounts.delete_needs_backup") }} <a href="{{ backup_path }}">{{ tr("accounts.go_to_backup") }}</a></p>
         {%- else if fresh %}

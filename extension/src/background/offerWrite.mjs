@@ -30,7 +30,11 @@
 //            user picks it from that list. Items that are read only, damaged, in
 //            quarantine, blocked, in conflict or missing on the server are never
 //            targets. Items of another host that hold the same password are named
-//            (at most three, with their hosts) as a warning.
+//            (at most three, with their hosts) as a warning. An item another
+//            account shares with the user (`shared`, read only here) is looked
+//            at too, but is never a target: a password it already holds for this
+//            page with this user name is `none`, and any other password is `save`
+//            as a new login of the user's own.
 // save       A new login: the web vault's field ids, labels and kinds, the
 //            frame's origin as its address with host matching, and the folder
 //            the user chose (none by default).
@@ -209,7 +213,14 @@ export function checkCapture(capture) {
  * @param {Summary} s
  */
 export const writable = (s) =>
-  s.readOnly !== true && s.damaged !== true && s.quarantined !== true && s.blocked !== true && s.conflict !== true && s.missingOnServer !== true;
+  s.readOnly !== true && !isSharedSummary(s) && s.damaged !== true && s.quarantined !== true && s.blocked !== true && s.conflict !== true &&
+  s.missingOnServer !== true;
+
+/**
+ * Whether a summary is of an item another account shares with the user (the shared feed sets `shared` and `source`).
+ * @param {Summary} s
+ */
+export const isSharedSummary = (s) => /** @type {any} */ (s).source === "shared" || (/** @type {any} */ (s).shared ?? false) !== false;
 
 /**
  * Whether an item is a login: only a login takes a password from a form (a note, card or identity with the page's
@@ -265,11 +276,13 @@ function nameOf(view) {
  *   fillContext?: FillContextReader | null,
  *   now?: () => number,
  *   language?: string,
+ *   shared?: { list(): Summary[], open(id: string): Promise<{ handle: number, view: any, close(): Promise<void> }> } | null,
  * }} options `liveClient`: the core client of the vault that is open (every call of it is refused after a lock);
+ *   `shared`: the items other accounts share with the user, read only (their list and views; null: none);
  *   `fillContext`: what Ferret filled where (fillContext.mjs); `now`: the clock (the fill context keeps its own, so
  *   nothing here reads it yet); `language`: the language of the labels of a new item's fields (the web vault's)
  */
-export function createOfferWriter({ engine, liveClient, fillContext = null, now = Date.now, language = "en" }) {
+export function createOfferWriter({ engine, liveClient, fillContext = null, now = Date.now, language = "en", shared = null }) {
   const labels = language === "nb" ? FIELD_LABELS.nb : FIELD_LABELS.en;
   const vault = liveClient.vault;
 
@@ -310,7 +323,16 @@ export function createOfferWriter({ engine, liveClient, fillContext = null, now 
    * @returns {Promise<{ hits: Hit[], reused: Summary[] }>}
    */
   async function scan(c) {
-    const items = engine.list().filter((s) => typeof s?.id === "string" && ITEM_ID.test(s.id) && s.damaged !== true && s.quarantined !== true);
+    const usable = (/** @type {any} */ s) => typeof s?.id === "string" && ITEM_ID.test(s.id) && s.damaged !== true && s.quarantined !== true;
+    const own = engine.list().filter(usable);
+    const ownIds = new Set(own.map((s) => s.id));
+    // The shared items, each marked as shared (so `writable` is false for it, whatever its summary says), opened from the feed.
+    /** @type {Summary[]} */
+    const sharedItems = (shared?.list() ?? []).filter((s) => usable(s) && !ownIds.has(s.id)).map((s) => ({ ...s, readOnly: true, source: "shared" }));
+    const fromFeed = new Set(sharedItems.map((s) => s.id));
+    const items = [...own, ...sharedItems];
+    /** @param {Summary} s */
+    const openOf = (s) => (fromFeed.has(s.id) && shared !== null ? shared.open(s.id) : engine.open(s.id));
     /** @type {Hit[]} */
     const hits = [];
     /** @type {Summary[]} */
@@ -320,7 +342,7 @@ export function createOfferWriter({ engine, liveClient, fillContext = null, now 
       /** @type {Array<{ handle: number, view: any, close(): Promise<void>, summary: Summary }>} */
       const opened = [];
       try {
-        const results = await Promise.allSettled(batch.map((s) => engine.open(s.id)));
+        const results = await Promise.allSettled(batch.map((s) => openOf(s)));
         results.forEach((result, i) => {
           if (result.status === "fulfilled") opened.push({ ...result.value, close: result.value.close, summary: batch[i] });
         });
@@ -485,7 +507,11 @@ export function createOfferWriter({ engine, liveClient, fillContext = null, now 
     }
     await originOf(c);
     const summary = engine.list().find((s) => s.id === t.id);
-    if (summary === undefined) throw new OfferWriteError("not_found");
+    if (summary === undefined) {
+      // An item someone else shares with the user is never written from an offer.
+      if ((shared?.list() ?? []).some((s) => s.id === t.id || /** @type {any} */ (s).itemId === t.id)) throw new OfferWriteError("shared_read_only");
+      throw new OfferWriteError("not_found");
+    }
     if (!writable(summary) || !isLogin(summary)) throw new OfferWriteError("not_a_target");
     // Made from the revision the classification saw, or not at all.
     if (summary.rev !== t.rev) throw new OfferWriteError("item_changed");

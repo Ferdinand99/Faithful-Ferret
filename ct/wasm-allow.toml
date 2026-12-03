@@ -583,6 +583,18 @@ max = 4
 reason = "ACCEPTED RESIDUAL RISK (TRIAGE.md R6). The `argon2` crate, inlined into our wrapper `prim::argon2::argon2id`; third-party code that this project does not re-verify. Argon2id addresses memory by data by design."
 
 [[allow]]
+function = "^ferret_core::prim::ed25519::ed25519_verify$"
+instruction = "br_table"
+max = 2
+reason = "APPROVED: Verifying an Ed25519 signature (a self-signature of user keys, a grant, a shared row, the sharer's signature on a book entry). curve25519-dalek's variable-time double-base scalar multiplication is inlined here: it reads the non-adjacent-form digits of the two scalars at base plus index and jumps on their sign. The scalars come from the signature and from the hash of the signed message and the public key, all public. Signing, which uses the secret key, is not in this function."
+
+[[allow]]
+function = "^ferret_core::prim::ed25519::ed25519_verify$"
+instruction = "i32\\.load\\(indexed\\)"
+max = 4
+reason = "APPROVED: Verifying an Ed25519 signature (a self-signature of user keys, a grant, a shared row, the sharer's signature on a book entry). curve25519-dalek's variable-time double-base scalar multiplication is inlined here: it reads the non-adjacent-form digits of the two scalars at base plus index and jumps on their sign. The scalars come from the signature and from the hash of the signed message and the public key, all public. Signing, which uses the secret key, is not in this function."
+
+[[allow]]
 function = "^ferret_core::secret::check_not_all_zero$"
 instruction = "i32\\.load\\(indexed\\)"
 max = 1
@@ -593,6 +605,42 @@ function = "^ferret_core::secret::PrfOutput>::from_slice$"
 instruction = "br_table"
 max = 1
 reason = "A match on how the length of the bytes handed in compares with 32 (too short, too long, right): a public length. The bytes are copied into the key, not used as an address."
+
+[[allow]]
+function = "^ferret_core::sharing::code::sharing_code$"
+instruction = "i64\\.load\\(indexed\\)"
+max = 1
+reason = "APPROVED: The sharing code of a user's public keys. The fingerprint, SHA-256 of the account id and the two public keys, is read five bytes per group at base plus the loop counter, and each group is taken modulo 100 000 for five digits. Everything that goes in is public, and the code is shown on both people's screens to be compared."
+
+[[allow]]
+function = "^ferret_core::sharing::code::sharing_code$"
+instruction = "i64\\.rem_u"
+max = 1
+reason = "APPROVED: The sharing code of a user's public keys. The fingerprint, SHA-256 of the account id and the two public keys, is read five bytes per group at base plus the loop counter, and each group is taken modulo 100 000 for five digits. Everything that goes in is public, and the code is shown on both people's screens to be compared."
+
+[[allow]]
+function = "^ferret_core::sharing::contacts::ContactBook>::to_value$"
+instruction = "i32\\.div_u"
+max = 12
+reason = "APPROVED: Writing the contact book as CBOR before it is sealed under K_contacts. All twelve hits are a pointer difference divided by an element size (120, 40 and 24 bytes): the number of contacts, floors and own shares. The server does not learn these counts from the sealed book, which is padded (it sees a size bucket); the counts are not key material, and a division by a constant element size does not branch on them. The book holds e-mail addresses, public keys, generations, revision floors and item-key commitments, no secret key; its bytes are copied, never used as an address or a divisor."
+
+[[allow]]
+function = "^ferret_core::sharing::record::open_sharing_record$"
+instruction = "i32\\.div_u"
+max = 2
+reason = "APPROVED: Opening the device's sharing record after the AEAD under K_record has accepted it. The two divisions are element sizes (96 and 88 bytes) of the list of contact pins while the CBOR is read into it: a count of pins. The record holds pins of contacts (account ids, public keys, generations), no secret key."
+
+[[allow]]
+function = "^ferret_core::sharing::record::seal_sharing_record$"
+instruction = "i32\\.div_u"
+max = 7
+reason = "APPROVED: Sealing the device's sharing record under K_record, now a function of its own (sharing_record_seal and sharing_record_seal_floor both call it), so the divisions the shim of sharing_record_seal held are counted here: element sizes of the lists of the record as its CBOR is written, the contact pins (96 and 88 bytes) and the recipient's floors (48 bytes). These are counts of public ids, keys, generations and revision numbers; K_record goes into the AEAD as bytes and is never an index or a divisor."
+
+[[allow]]
+function = "^ferret_core::sharing::share::seal_grant$"
+instruction = "br_table"
+max = 3
+reason = "APPROVED: Sealing an item key to a confirmed recipient. The three jump tables read one byte at a fixed address in .rodata (1069816 in the build reviewed): a zero-filled gap that memory packing left out of the data segments, never stored to, so it is constant 0 by the linker layout, and jump on it; none reads the item key, the ephemeral key or the recipient's key. The item key goes into the hpke crate as bytes (X25519 and ChaCha20-Poly1305, third-party, TRIAGE.md R6), and the grant is signed by the signing key inside ed25519-dalek, also third-party."
 
 [[allow]]
 function = "^ferret_core::sheet::parse_server_address$"
@@ -801,7 +849,7 @@ reason = "This is the export shim that wasm-bindgen makes (multivalue and extern
 [[allow]]
 function = "^unlockjob_rekey externref shim multivalue shim$"
 instruction = "i32\\.div_u"
-max = 11
+max = 8
 reason = "This is the export shim that wasm-bindgen makes (multivalue and externref conversions); wasm-opt inlined the glue of the call and parts of the code it calls into it. The hits are of the kinds of the modules the export uses, whose entries are above and whose reasoning applies; the count is exact, so one more hit fails the scan."
 
 [[allow]]
@@ -847,6 +895,48 @@ max = 3
 reason = "This is the export shim that wasm-bindgen makes (multivalue and externref conversions); wasm-opt inlined the glue of the call and parts of the code it calls into it. The hits are of the kinds of the modules the export uses, whose entries are above and whose reasoning applies; the count is exact, so one more hit fails the scan."
 
 [[allow]]
+function = "^vault_contact_candidate externref shim multivalue shim$"
+instruction = "br_table"
+max = 2
+reason = "APPROVED: The export shim of contact_candidate: two loads from a static table indexed by the state that ContactBook::state_of gives for the candidate (new, confirmed, changed keys, older keys), the name of that state for JavaScript, and two jump tables on the kind of an error. The state is what the screen shows the user; the keys are public keys. The count is exact, so one more hit fails the scan."
+
+[[allow]]
+function = "^vault_contact_candidate externref shim multivalue shim$"
+instruction = "i32\\.load\\(static-table\\)"
+max = 2
+reason = "APPROVED: The export shim of contact_candidate: two loads from a static table indexed by the state that ContactBook::state_of gives for the candidate (new, confirmed, changed keys, older keys), the name of that state for JavaScript, and two jump tables on the kind of an error. The state is what the screen shows the user; the keys are public keys. The count is exact, so one more hit fails the scan."
+
+[[allow]]
+function = "^vault_contact_confirm multivalue shim$"
+instruction = "i32\\.load\\(indexed\\)"
+max = 1
+reason = "APPROVED: The export shim of contact_confirm: the indexed load is the descent of the BTreeMap of candidates, keyed by a handle that is a counter, when the confirmed candidate is taken out of it. Public keys and an e-mail address are moved, not used as an address. The count is exact, so one more hit fails the scan."
+
+[[allow]]
+function = "^vault_contact_remove multivalue shim$"
+instruction = "br_table"
+max = 1
+reason = "APPROVED: The export shim of contact_remove, which wasm-opt inlined more of once the free_room argument came: one jump table on a three-case enum discriminant (a niche-encoded i64 of the shim's state, matched after the removal), the structure of the call. Its operand is the shape of the vault's sharing state, never key material, and the free_room choice and the account id are public. The count is exact, so one more hit fails the scan."
+
+[[allow]]
+function = "^vault_contacts_commit multivalue shim$"
+instruction = "br_table"
+max = 1
+reason = "APPROVED: The export shim of contacts_commit: one jump table on the outcome of the call (done, or the kind of the failure: a bad argument, an error of the core, an unknown handle), a public tag. The count is exact, so one more hit fails the scan."
+
+[[allow]]
+function = "^vault_contacts_list multivalue shim$"
+instruction = "i32\\.div_u"
+max = 3
+reason = "APPROVED: The export shim of contacts_list: element-size divisions (120 bytes) of the list of contacts it hands to JavaScript, which is shown on the Sharing page. The count is exact, so one more hit fails the scan."
+
+[[allow]]
+function = "^vault_contacts_rollback multivalue shim$"
+instruction = "br_table"
+max = 1
+reason = "APPROVED: The export shim of contacts_rollback: one jump table on the outcome of the call (done, or the kind of the failure), a public tag. The count is exact, so one more hit fails the scan."
+
+[[allow]]
 function = "^vault_items_with_field_value multivalue shim$"
 instruction = "i32\\.load\\(indexed\\)"
 max = 1
@@ -881,6 +971,12 @@ function = "^vault_match_page multivalue shim$"
 instruction = "i32\\.load\\(indexed\\)"
 max = 1
 reason = "APPROVED: The export shim of Vault.match_page, into which wasm-opt inlined the method. The three hits are the walk over the saved addresses of the open items and the match on the result of url_match. The indexed load reads the next handle from the list of handles that JavaScript passed in, at the start of the list plus the loop counter; the division is the length of the list of saved addresses of an item divided by the size of one entry (36 bytes), the jump table is the match on the result of the comparison (none, host, domain, exact). The search of the map of open items by the handle is a call to another function, not one of these hits. Every operand is public: handles are counters that JavaScript holds, the lengths are counts of saved addresses, and the saved addresses and the page address are public text. No password, key or field value is read, and the reply holds a handle and one of three words."
+
+[[allow]]
+function = "^vault_open_shared_item externref shim multivalue shim$"
+instruction = "br_table"
+max = 1
+reason = "APPROVED: The export shim of open_shared_item: one jump table, the serde match on the field names of the row argument (SharedRowDto: rev, envelope, tag, ik_commit, row_sig), which are public names of the JavaScript object. The item key and the body are opened inside ferret_core (AEAD, signature check) and are not an index here. The count is exact, so one more hit fails the scan."
 
 [[allow]]
 function = "^vault_passkey_candidates externref shim multivalue shim$"
@@ -955,6 +1051,24 @@ max = 3
 reason = "APPROVED: The divisions are by the element size of vectors of public data that the shim copies out (the list of passkey methods, each method id and credential id): they turn a byte length into a count. The values are ids, credential ids, names and flags that the server stores or the vault shows; no key bytes are divided."
 
 [[allow]]
+function = "^vault_rekey_commit multivalue shim$"
+instruction = "br_table"
+max = 1
+reason = "APPROVED: The export shim of rekey_commit: one jump table on the outcome of the call (done, or the kind of the failure: no re-key held, or a closed vault), a public tag. The new keys are moved, not read here. The count is exact, so one more hit fails the scan."
+
+[[allow]]
+function = "^vault_rekey_item externref shim multivalue shim$"
+instruction = "br_table"
+max = 3
+reason = "APPROVED: The export shim of rekey_item, with the glue of its call inlined: the jump tables match on the tags of its arguments and results (an optional value, the kind of an error), and the divisions are element sizes of the lists it converts (168 and 232 bytes: the grants and the shares to seal to). The fresh item key is made and sealed inside ferret_core and the hpke crate and is only copied here. The count is exact, so one more hit fails the scan."
+
+[[allow]]
+function = "^vault_rekey_item externref shim multivalue shim$"
+instruction = "i32\\.div_u"
+max = 6
+reason = "APPROVED: The export shim of rekey_item, with the glue of its call inlined: the jump tables match on the tags of its arguments and results (an optional value, the kind of an error), and the divisions are element sizes of the lists it converts (168 and 232 bytes: the grants and the shares to seal to). The fresh item key is made and sealed inside ferret_core and the hpke crate and is only copied here. The count is exact, so one more hit fails the scan."
+
+[[allow]]
 function = "^vault_reveal_emergency_sheet multivalue shim$"
 instruction = "i32\\.load\\(const-add\\)"
 max = 2
@@ -971,6 +1085,18 @@ function = "^vault_seed_pinned externref shim multivalue shim$"
 instruction = "br_table"
 max = 2
 reason = "This is the export shim that wasm-bindgen makes (multivalue and externref conversions); wasm-opt inlined the glue of the call and parts of the code it calls into it. The hits are of the kinds of the modules the export uses, whose entries are above and whose reasoning applies; the count is exact, so one more hit fails the scan."
+
+[[allow]]
+function = "^vault_share_close multivalue shim$"
+instruction = "i32\\.load\\(indexed\\)"
+max = 2
+reason = "APPROVED: The export shim of share_close: the indexed loads are the descent of the BTreeMap of open shares, keyed by a handle that is a counter, when the share is removed. The item key leaves with the share and is wiped on drop. The count is exact, so one more hit fails the scan."
+
+[[allow]]
+function = "^vault_share_open externref shim multivalue shim$"
+instruction = "br_table"
+max = 7
+reason = "APPROVED: The export shim of share_open, with the opening of the grant inlined: jump tables on the serde match of the argument's field names, on a result tag, on the kind of an error, and three on one byte at a fixed address in .rodata (1134044 in the build reviewed; another address than the one in seal_grant): a zero-filled gap that memory packing left out of the data segments, never stored to, so constant 0. The item key that the grant opens to comes out of the hpke crate and is copied into the share, not used as an index. The count is exact, so one more hit fails the scan."
 
 [[allow]]
 function = "^vault_totp_code multivalue shim$"
@@ -1001,3 +1127,9 @@ function = "^vault_totp_code multivalue shim$"
 instruction = "i64\\.rem_u"
 max = 1
 reason = "ACCEPTED RESIDUAL RISK (TRIAGE.md R2). The one-time code is the dynamic truncation of the HMAC output taken modulo 10^digits (RFC 4226 section 5.3). The dividend is the HMAC output of this one code, not the TOTP secret; the code is shown to the user and sent to a server. The offset of the truncation is the low nibble of that HMAC output, an index into this code's own digest. This is the export shim that wasm-bindgen makes (multivalue and externref conversions); wasm-opt inlined the glue of the call and parts of the code it calls into it. The hits are of the kinds of the modules the export uses, whose entries are above and whose reasoning applies; the count is exact, so one more hit fails the scan."
+
+[[allow]]
+function = "^vault_user_keys_action externref shim multivalue shim$"
+instruction = "br_table"
+max = 1
+reason = "APPROVED: The export shim of user_keys_action: one jump table on the action the core chooses for the user's own keys (create, open, rotate forward), which the client then carries out and the server sees. The seeds of the user keys stay inside ferret_core. The count is exact, so one more hit fails the scan."

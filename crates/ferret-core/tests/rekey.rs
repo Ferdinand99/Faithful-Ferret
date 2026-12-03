@@ -6,6 +6,7 @@ mod common;
 
 use common::*;
 use ferret_core::envelope::IK_WRAP_LEN;
+use ferret_core::sharing::SharingRecord;
 use ferret_core::testing::item::{intermediate, open_plaintext, seal_plaintext};
 use ferret_core::testing::keys::{recovery_seed, unlocked_vault_keys, wrap_aad};
 use ferret_core::testing::pinning::view_from_manifest;
@@ -221,6 +222,8 @@ fn rekey_remembering<R: ferret_core::SecureRng>(
         password_kek: &k,
         password_method: (method_id(0x70), password_method()),
         recovery_method_id: method_id(0x71),
+        user_keys: None,
+        sharing_record: &SharingRecord::empty(),
     };
     f.old.rekey(rng, &input, memory)
 }
@@ -780,6 +783,8 @@ fn rekey_refuses_input_that_cannot_make_a_plan() {
         password_kek: &k,
         password_method: (method_id(0x70), Method::Recovery),
         recovery_method_id: method_id(0x71),
+        user_keys: None,
+        sharing_record: &SharingRecord::empty(),
     };
     assert_eq!(
         f.old
@@ -1025,6 +1030,8 @@ fn run_vectors() -> ferret_core::testing::vector::RunReport {
                 password_method(),
             ),
             recovery_method_id: MethodId::from_bytes(id16(&input["recovery_method_id"])),
+            user_keys: None,
+            sharing_record: &SharingRecord::empty(),
         };
         let b = vault.rekey(rng, &rekey_input, ferret_core::RollbackMemory::NoMemory)?;
         let keys = unlocked_vault_keys(&b.vault);
@@ -1196,4 +1203,63 @@ fn rekey_checks_the_state_it_replaces_against_the_rollback_memory() {
         (seen.max_seq(), seen.checkpoint_seq()),
         (BASE_SEQ, BASE_SEQ)
     );
+}
+
+/// Fase 1 § 4.7 ("With sharing"): the core's rekey refuses an account with
+/// user keys unless the sharing parts come along, and no route takes them in
+/// this release. The server's keys, the device's own-key pin and an item in
+/// its sharing record each make the refusal on their own, before any draw.
+#[test]
+fn rekey_refuses_an_account_with_user_keys_unless_the_sharing_parts_come_along() {
+    use ferret_core::sharing::new_user_keys;
+    let f = fixture();
+    let i = inputs(&f);
+    let k = kek();
+    let (_, sealed) = new_user_keys(&mut TestRng::new("user keys".as_bytes()), &f.old, 1).unwrap();
+    let mut pinned_record = SharingRecord::empty();
+    pinned_record.pin_own_keys(&sealed.public, 0).unwrap();
+    let mut sharing_record = SharingRecord::empty();
+    sharing_record.note_item(item_id(1), 1, [0x5c; 32], 0);
+    let empty = SharingRecord::empty();
+    let cases: [(
+        &str,
+        Option<&ferret_core::sharing::SealedUserKeys>,
+        &SharingRecord,
+    ); 3] = [
+        ("the server shows user keys", Some(&sealed), &empty),
+        ("the record pins the own keys", None, &pinned_record),
+        ("the record holds a shared item", None, &sharing_record),
+    ];
+    for (why, user_keys, record) in cases {
+        let input = RekeyInput {
+            base_seq: i.base_seq,
+            old_checkpoint: &i.cp,
+            old_manifest: RekeyItem {
+                item_id: ItemId::MANIFEST,
+                rev: i.manifest.rev,
+                envelope: &i.manifest.envelope,
+                tag: &i.manifest.tag,
+            },
+            items: &[],
+            tombstones: &[],
+            pinned: &i.pinned,
+            password_kek: &k,
+            password_method: (method_id(0x70), password_method()),
+            recovery_method_id: method_id(0x71),
+            user_keys,
+            sharing_record: record,
+        };
+        // No draws are recorded: a draw would panic.
+        let mut none = ReplayRng::new(vec![]);
+        assert_eq!(
+            f.old
+                .rekey(&mut none, &input, ferret_core::RollbackMemory::NoMemory)
+                .err(),
+            Some(Error::Unsupported),
+            "{why}"
+        );
+    }
+    // Without user keys the same input rekeys as before.
+    let bundle = rekey(&f, "no sharing");
+    assert_eq!(bundle.vk_epoch, f.old.context().vk_epoch + 1);
 }

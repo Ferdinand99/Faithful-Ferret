@@ -22,7 +22,7 @@ use ferret_server::ids::{AccountId, ItemId, SidHash, VaultId};
 use ferret_server::product;
 use ferret_server::state::{BackupStatus, ImportWindows, Proofs, VaultDb};
 use ferret_server::vault::events::EventStreams;
-use ferret_server::vault::notify::{Revoked, SyncEvents, VaultChange};
+use ferret_server::vault::notify::{Hint, Revoked, SyncEvents, VaultChange};
 use ferret_server::vault::rate::{SyncLimits, WriteGate};
 use ferret_server::vault::validate::check_envelope;
 use ferret_server_auth::{Clock, SessionScope};
@@ -111,14 +111,16 @@ async fn sync_events_reach_every_subscriber_and_a_notify_without_subscribers_is_
             rx.recv().await.expect("a change"),
             VaultChange {
                 vault: vault(1),
-                seq: 6
+                seq: 6,
+                hint: Hint::Sync,
             }
         );
         assert_eq!(
             rx.recv().await.expect("a change"),
             VaultChange {
                 vault: vault(2),
-                seq: 9
+                seq: 9,
+                hint: Hint::Sync,
             }
         );
         assert!(matches!(rx.try_recv(), Err(TryRecvError::Empty)));

@@ -130,8 +130,12 @@ function viewOf(item) {
  *   `fillContext` is given to the fill flow; `generated` adds the generator (its handler, its operations, a core that
  *   makes passwords of the length it is asked for) and a store of offers that records what it is told
  */
-export async function itemWorld({ items = ITEMS, frames, source = true, reportTimeoutMs = 200, resultTimeoutMs = 200, fillContext = null, generated = false, totpSecret = null } = {}) {
+export async function itemWorld({ items = ITEMS, frames, source = true, reportTimeoutMs = 200, resultTimeoutMs = 200, fillContext = null, generated = false, totpSecret = null, shared = {}, gate = false, shareMarks = null } = {}) {
   const { load } = await pkg();
+  // The edit form's one gate (itemWrite.mjs), for a world that asks the view whether an item may be edited.
+  const editGate = gate ? await load("background/itemWrite.mjs") : null;
+  /** Who shares an item of the list with the user (its id to an e-mail), as the sync's merged list marks it. @param {string} id */
+  const sharedBy = (id) => (Object.hasOwn(shared, id) ? /** @type {Record<string, string>} */ (shared)[id] : null);
   const [
     { createCoreHost, CORE_OPS },
     { createLock },
@@ -219,7 +223,11 @@ export async function itemWorld({ items = ITEMS, frames, source = true, reportTi
   const opens = [];
   const engine = {
     list: () =>
-      items.map((item) => ({ id: item.id, rev: 1, name: item.name, username: item.username, favorite: item.favorite, type: item.type, urls: [...item.urls], hasTotp: item.totp })),
+      items.map((item) => ({
+        id: item.id, rev: 1, name: item.name, username: item.username, favorite: item.favorite, type: item.type, urls: [...item.urls], hasTotp: item.totp,
+        // An item another account shares with the user, as the shared feed lists it (`sync/shared.mjs`): read only.
+        ...(sharedBy(item.id) !== null ? { source: "shared", shared: { by: sharedBy(item.id), verified: true }, readOnly: true, itemId: "5c".repeat(16) } : {}),
+      })),
     async open(/** @type {string} */ id) {
       const item = items.find((i) => i.id === id);
       if (!item) throw Object.assign(new Error("not found"), { code: "not_found" });
@@ -228,7 +236,7 @@ export async function itemWorld({ items = ITEMS, frames, source = true, reportTi
       opens.push(`open ${id}`);
       return {
         handle,
-        view: viewOf(item),
+        view: sharedBy(id) !== null ? { ...viewOf(item), shared: true, read_only: true } : viewOf(item),
         close: async () => {
           handles.delete(handle);
           opens.push(`close ${id}`);
@@ -493,6 +501,8 @@ export async function itemWorld({ items = ITEMS, frames, source = true, reportTi
     fillContext,
     generator: generatorHost,
     offers: generated ? offers : null,
+    ...(editGate ? { editableBy: editGate.editableBy, editReasonOf: editGate.editReasonOf } : {}),
+    ...(shareMarks !== null ? { shareMarks } : {}),
   });
   const probes = {
     unlock_probe: {

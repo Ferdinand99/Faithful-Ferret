@@ -182,7 +182,8 @@ export function createPasskeyFlow({ requests, writer, verify, random = (bytes) =
     let attach = null;
     if (mode === "attach") {
       const target = scanned.targets.find((/** @type {any} */ t) => t.item_id === args.item_id);
-      if (target === undefined) return { ok: false, reason: "not_found" };
+      // An item another account shares with the user is never a target (the scan leaves it out), whatever the window asks.
+      if (target === undefined) return { ok: false, reason: typeof w.isShared === "function" && w.isShared(args.item_id) ? "shared_read_only" : "not_found" };
       attach = { item_id: target.item_id, rev: target.rev };
     }
     // Nothing is written for a page that is no longer the one that asked.

@@ -1,0 +1,62 @@
+{
+  "format": "ferret-stored-golden/1",
+  "dbVersion": 4,
+  "store": "shared",
+  "comment": "What a device keeps of items other accounts share with it, keyPath [serverUrl, accountId, shareId]: per share the grant as the inbox listed it and the last good row (wire form: ids hex, bytes base64url, all public or ciphertext); one meta record (_meta: the highest book revision opened, the restore epoch of the feed, the restore epoch whose re-keys are done, the book as the server gave it, sealed, and floors the book could not take); and the device's sharing record sealed under K_record (_record). The bytes are test values.",
+  "records": [
+    {
+      "value": {
+        "serverUrl": "https://vault.example",
+        "accountId": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "shareId": "6c7d784e2500786e8707a944a0852302",
+        "grant": {
+          "share_id": "6c7d784e2500786e8707a944a0852302",
+          "sharer_id": "72f20080f146ba269652d021bdebfe84",
+          "sharer_vault_id": "ddd0de88ae9a7430911b3ceb1564284a",
+          "sharer_email": "ada@example.test",
+          "sharer_keys": {
+            "key_generation": 1,
+            "sign_public": "5bhqobvvbX0krpW6IzpK6DJnRCCx9EVs-xtzmuu12A0",
+            "seal_public": "yjraB_nD6rRwxOxTY7b2zzuD0YhmYNkEF4MdlNG34Ig",
+            "self_sig": "SlqKqPWpCTJ28ivl7jGulESXMioYW3aekAVzxW3esmZ201CnGFjFd8bEGyy82XYQqQfD5KAG_8WLHItg2uWcUw"
+          },
+          "item_id": "54c5255365c54d7225385c2d1985faee",
+          "rev": 3,
+          "key_generation": 1,
+          "ik_seal": "ysVdUpISZ8tD86kTTGmPtax8ANM6QSF2EHUUV5fwsnRftUj9d8TL4t3HC_61dBzomJr8WHjoL-dQK2DvDA-9N_68sBlMnnnJi55n3Yi-Rko",
+          "grant_sig": "U7uYBY8k0A6vzWp9xcItTINeNWlp5T1xNt6D_cnGN0ods5EzbOho2Ju-vjR01JPd5u7JD4vtQ3mvhaHi8X_dPw",
+          "created_at": 1800000000
+        },
+        "row": {
+          "share_id": "6c7d784e2500786e8707a944a0852302",
+          "item_id": "54c5255365c54d7225385c2d1985faee",
+          "rev": 3,
+          "blob": "AQEBVMUlU2XFTXIlOFwtGYX67irctAkQxIinTGZpzzYhvUbyaNmaDb1ya2JWdE6TeJ1nC1CKPwWdPyp2AdHAKXXxmEMz",
+          "tag": "sXcsnvUcJMGnEm_iB2O0rJcNs1eMnZDEh7gJ4_DFssE",
+          "ik_commit": "Zlu5A-p4A4NRLL4IfH9ccOy3M4ATGn4njJOJ59fPZs0",
+          "row_sig": "o5YZP3hLbFPF-qxZ4FrbUrwRWsbAzScTcPjxbBwIgPDtdWLk6C81aVlLcX9GI53B_Oo0sgo0cgJodDUM16VM3A"
+        }
+      }
+    },
+    {
+      "value": {
+        "serverUrl": "https://vault.example",
+        "accountId": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "shareId": "_meta",
+        "contactsRevMax": 4,
+        "restoreEpoch": 1,
+        "rekeyEpoch": 1,
+        "book": { "rev": 4, "blob": { "$bytes": "0102030405060708090a0b0c0d0e0f10" } },
+        "floors": { "72f20080f146ba269652d021bdebfe84.54c5255365c54d7225385c2d1985faee": 3 }
+      }
+    },
+    {
+      "value": {
+        "serverUrl": "https://vault.example",
+        "accountId": "0a1b2c3d4e5f60718293a4b5c6d7e8f9",
+        "shareId": "_record",
+        "sealed": { "$bytes": "a1a2a3a4a5a6a7a8a9aaabacadaeafb0" }
+      }
+    }
+  ]
+}

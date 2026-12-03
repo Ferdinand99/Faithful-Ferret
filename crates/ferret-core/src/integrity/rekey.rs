@@ -24,6 +24,12 @@
 //!
 //! # What is checked first
 //!
+//! An account with user keys (delivery 2) is refused with `unsupported`
+//! before anything else: the server shows them (`user_keys`), or this
+//! device's sharing record has an own-key pin or a shared item. Its rekey
+//! must carry the sharing parts of Fase 1 § 4.7 in the same request, and
+//! there is no server route for them yet.
+//!
 //! The old checkpoint must be a current one: `old_checkpoint.seq` must equal
 //! `base_seq` (the seq the server requires to be its top). Otherwise the
 //! rekey is `Malformed(Entries)` and nothing is drawn. The caller makes a
@@ -74,6 +80,7 @@ use crate::keys::{UnlockedVault, VaultContext, recovery_public_key};
 use crate::pinning::{MAX_GENERATION, MethodKey, Pinned};
 use crate::rng::SecureRng;
 use crate::secret::{Kek, RecoveryKey, VaultKey};
+use crate::sharing::{SealedUserKeys, SharingRecord};
 use crate::sync_memory::RollbackMemory;
 use crate::wrap::{Method, WrapRecord, unwrap_vk, wrap_vk};
 use std::collections::BTreeSet;
@@ -132,6 +139,13 @@ pub struct RekeyInput<'a> {
     /// The pinned record of this device: it gives the generations of the new
     /// wraps (the floors plus one).
     pub pinned: &'a Pinned,
+    /// The account's user keys as the server holds them
+    /// (`GET /api/sharing/keys/self`), or `None` when it answered `404`.
+    pub user_keys: Option<&'a SealedUserKeys>,
+    /// This device's sharing record (delivery 2): its own-key pin and the
+    /// items it shares tell that the account has user keys even when the
+    /// server hides them.
+    pub sharing_record: &'a SharingRecord,
 }
 
 /// A complete rekey plan. It holds secrets (the new vault and the new
@@ -232,6 +246,11 @@ impl UnlockedVault {
     /// draw, and the memory advances to the state the rekey is based on. Pass
     /// `NoMemory` only where the device has seen nothing of this vault before.
     ///
+    /// An account that has user keys (the server shows them, or this
+    /// device's sharing record has an own-key pin or a shared item) is
+    /// `unsupported`, before anything else: its rekey must carry the sharing
+    /// parts of Fase 1 § 4.7, which this release does not build.
+    ///
     /// Input that cannot make a valid plan is refused before any random
     /// number is drawn: a checkpoint that is not for `base_seq`, an `item_id`
     /// twice (or the manifest's), a `rev` of `u64::MAX`, a password method
@@ -252,6 +271,18 @@ impl UnlockedVault {
         memory: RollbackMemory<'_>,
     ) -> Result<RekeyBundle, Error> {
         let old = *self.context();
+        // Delivery 2 (Fase 1 § 4.7, "With sharing"): the rekey of an account
+        // with user keys must carry the sharing parts in the same request
+        // (the same seeds sealed under VK', the contact book and the record
+        // sealed again, a new grant and row signature per shared item). No
+        // server route takes them yet, so this core refuses such an account
+        // rather than make a rekey that would leave the sharing behind.
+        if input.user_keys.is_some()
+            || input.sharing_record.own_keys().is_some()
+            || !input.sharing_record.items().is_empty()
+        {
+            return Err(Error::Unsupported);
+        }
         // A checkpoint that is behind `base_seq` leaves the newest rows
         // unprotected, and a rekey replaces the whole state.
         if input.old_checkpoint.seq != input.base_seq {

@@ -19,6 +19,14 @@
 // not poll `current()`: they register with `onEngine`, which hands them each
 // engine once it has started and `null` once it has stopped.
 //
+// Items other accounts share with this one come through a feed of their own (`sync/shared.mjs`), which runs beside the
+// engine in the same tab and stops with it: it is started once the engine runs, the device's user keys are then made
+// or opened (`flows/userKeys.mjs`, so after every unlock), and it is stopped when the engine is retired (a lock,
+// standby, another account's session). `items()` lists the own items and the shared ones together (`mergedItems`);
+// `sharing()` gives the flows of sharing what they take: the bound API client, the crypto client, the store, the
+// account, a guard over the engine (never the engine) and the device's sharing record. After each change of the vault
+// the sharer's side is kept up (`flows/sharerSide.mjs`, the extension's too: sign a newer row, or re-key).
+//
 // The engine's requests are bound to the account it runs for (`flows/sessionBound.mjs`): when the session of the
 // browser profile turns out to be another account's (another tab signed in as it), the engine is stopped at once,
 // with its outbox kept, and `onSessionOther` tells the page, which locks the tab.
@@ -28,6 +36,12 @@ import { serverKey } from "../store/idb.mjs";
 import { createSyncEngine, SyncError } from "../sync/engine.mjs";
 import { memoryStore, unavailableMemory } from "../sync/memory.mjs";
 import { createOwner, ownerName } from "../sync/owner.mjs";
+import { ensureUserKeys } from "../flows/userKeys.mjs";
+import { createSharerSide, freshKeySeam } from "../flows/sharerSide.mjs";
+import { createSharedFeed, mergedItems, noteAcceptedRestore } from "../sync/shared.mjs";
+
+/** How long after a change of the vault the sharer's side is looked at (changes that come together share one look). */
+const MAINTAIN_DELAY_MS = 1_500;
 
 /**
  * The sync memory of an account. Where the browser has no Web Locks the engine
@@ -51,6 +65,7 @@ export default {
   name: "sync",
   deps: ["api", "store", "client"],
   // `serverUrl`, `locks`, `nav`, `win`, `doc`, `makeChannel`, `timers` and `tabId` are for tests: in the browser they are the page's own.
+  // `createFeed` too: the shared feed (`sync/shared.mjs`), which a test may wrap to see what the service gives it.
   create: ({
     api, store, client,
     serverUrl = globalThis.location?.origin,
@@ -61,6 +76,7 @@ export default {
     makeChannel = /** @type {((name: string) => any) | undefined} */ (undefined),
     timers = /** @type {any} */ (undefined),
     tabId = /** @type {string | undefined} */ (undefined),
+    createFeed = createSharedFeed,
   }) => {
     /** @type {ReturnType<typeof createSyncEngine> | null} */
     let engine = null;
@@ -81,8 +97,266 @@ export default {
     };
     /** Ends the announced engine, if there is one. */
     const retire = () => {
+      stopShared();
       if (announced !== null) announce(null);
     };
+
+    // ---- the feed of shared items, beside the engine
+    /**
+     * What runs beside the engine for sharing, or null. `keys` is the own code once the user keys are open (or the code of
+     * why they are not); `keysTimer` the next try to open them, `keysWait` how long the one after it waits; `keysRead` whether
+     * the last read of them reached the server; `side` the sharer's side (`flows/sharerSide.mjs`).
+     * @type {{
+     *   engine: any, feed: ReturnType<typeof createSharedFeed>, env: any,
+     *   keys: { code: string | null, error: string | null, offline?: boolean, generation?: number | null }, keysRunning: Promise<void> | null, keysTimer: any, keysWait: number,
+     *   keysRetryAfter: number | null, keysNotBefore: number, keysRead: boolean,
+     *   side: ReturnType<typeof createSharerSide>,
+     *   off: () => void, offFeed: () => void, timer: any,
+     * } | null}
+     */
+    let sharing = null;
+    /** @typedef {import("../flows/sharerSide.mjs").EndedShare} EndedShare */
+    /** Who is told when the outgoing list, the own keys or the sharer's side changed (the pages of sharing, the pause banner). @type {Set<() => void>} */
+    const sharingListeners = new Set();
+    const announceSharing = () => {
+      for (const listener of [...sharingListeners]) {
+        try {
+          listener();
+        } catch {
+          // A listener that throws must not stop the others.
+        }
+      }
+    };
+    /** @type {Set<(feed: ReturnType<typeof createSharedFeed> | null) => void>} */
+    const feedListeners = new Set();
+    /** @param {ReturnType<typeof createSharedFeed> | null} next */
+    const announceFeed = (next) => {
+      for (const listener of [...feedListeners]) {
+        try {
+          listener(next);
+        } catch {
+          // A listener that throws must not stop the feed or the others.
+        }
+      }
+    };
+    const clock = () => timers ?? globalThis;
+
+    function stopShared() {
+      const old = sharing;
+      sharing = null;
+      if (old === null) return;
+      old.off();
+      old.offFeed();
+      if (old.timer !== null) clock().clearTimeout(old.timer);
+      if (old.keysTimer !== null) clock().clearTimeout(old.keysTimer);
+      old.feed.stop();
+      announceFeed(null);
+      announceSharing();
+    }
+
+    /** @param {unknown} error */
+    const codeOfError = (error) => /** @type {any} */ (error)?.code ?? "internal";
+
+    /**
+     * The sharer's side after a change: sign a newer row, or re-key (`flows/sharerSide.mjs`). Nothing is signed or re-keyed with
+     * keys from the device's copy. Answers the shares the runs ended.
+     * @param {NonNullable<typeof sharing>} one
+     * @returns {Promise<EndedShare[]>}
+     */
+    const maintain = (one) => (sharing === one ? one.side.maintain() : Promise.resolve([]));
+
+    /** The first wait before the user keys are tried again, and the longest. */
+    const KEYS_FIRST_MS = 5_000;
+    const KEYS_LONGEST_MS = 300_000;
+    /** The time on the clock of the timers (a test's fake clock), or the wall clock. */
+    const nowMs = () => (typeof /** @type {any} */ (timers)?.now === "function" ? /** @type {any} */ (timers).now() : Date.now());
+
+    /**
+     * Makes or opens the user keys (after every unlock), and tries again with a growing wait while that fails for want of
+     * the server. Keys the device's pin refuses (`user_keys_older`) are never tried again: nothing is made over them.
+     * Once they are open the sharer's side runs, and the choices the engine held for them are made. Keys opened from the
+     * device's copy without a network (`offline`) stay provisional: they open the kept shares, but the sharer's side, the
+     * held choices and a rotation wait until a round of the feed reaches the server, which reads them again.
+     * `fresh`: open keys are read again from the server all the same (a grant is sealed to a newer generation: another device
+     * rotated them).
+     * @param {NonNullable<typeof sharing>} one
+     * @param {{ fresh?: boolean }} [how]
+     * @returns {Promise<void>}
+     */
+    function openKeys(one, { fresh = false } = {}) {
+      if (sharing !== one || (one.keys.code !== null && one.keys.offline !== true && !fresh) || one.keys.error === "user_keys_older") return Promise.resolve();
+      if (one.keysRunning !== null) return one.keysRunning;
+      if (nowMs() < one.keysNotBefore) return Promise.resolve(); // the server asked for a wait (429 with Retry-After): the timer tries
+      if (one.keysTimer !== null) {
+        clock().clearTimeout(one.keysTimer);
+        one.keysTimer = null;
+      }
+      one.keysRunning = (async () => {
+        one.keysRetryAfter = null;
+        const before = one.keys;
+        try {
+          const got = await ensureUserKeys(one.env);
+          one.keys = { code: got.code, error: null, offline: got.offline, generation: Number.isSafeInteger(got.keyGeneration) ? got.keyGeneration : null };
+          one.keysRead = got.offline !== true;
+        } catch (error) {
+          one.keysRead = false;
+          // Open keys (provisional, or read again for a newer grant) stay while the server cannot be reached; any other answer ends them.
+          const keep = before.code !== null && /** @type {any} */ (error)?.status === 0;
+          one.keys = keep ? before : { code: null, error: codeOfError(error) };
+          const after = /** @type {any} */ (error)?.status === 429 ? /** @type {any} */ (error)?.retryAfter : null;
+          one.keysRetryAfter = Number.isSafeInteger(after) && after > 0 ? after : null;
+        } finally {
+          one.keysRunning = null;
+        }
+        if (sharing !== one) return;
+        announceSharing();
+        if (one.keys.code !== null) {
+          one.keysWait = KEYS_FIRST_MS;
+          // The shares the device kept open now (also without a network: the keys may come from the kept copy). Keys the
+          // server answered just now are fresh: a grant that waited for a newer generation and still does not open is refused then.
+          await one.feed.reopen({ fresh: one.keysRead }).catch(() => {});
+          // Keys from the copy: the first round of the feed that reaches the server reads them again (onChange below).
+          if (one.keys.offline === true) return;
+          await maintain(one);
+          if (sharing === one && typeof one.engine.retryHeld === "function") await one.engine.retryHeld().catch(() => {});
+          return;
+        }
+        if (one.keys.error === "user_keys_older") return;
+        // A wait the server asked for (`Retry-After` of a 429) holds, also against a round of the feed; the longest is ours.
+        const asked = one.keysRetryAfter === null ? 0 : Math.min(KEYS_LONGEST_MS, one.keysRetryAfter * 1000);
+        const wait = Math.max(one.keysWait, asked);
+        one.keysNotBefore = asked > 0 ? nowMs() + asked : 0;
+        one.keysWait = Math.min(KEYS_LONGEST_MS, one.keysWait * 2);
+        one.keysTimer = clock().setTimeout(() => {
+          one.keysTimer = null;
+          void openKeys(one);
+        }, wait);
+      })();
+      return one.keysRunning;
+    }
+
+    /**
+     * "Replace my sharing keys": new keys at the next generation, then every item the user shares is re-keyed under them
+     * (the sharer's side with `rekeyAll`, again at later runs until none was left out). Answers the new own code.
+     * @param {NonNullable<typeof sharing>} one
+     * @returns {Promise<{ code: string, ended: EndedShare[] }>} `ended`: the shares the re-keys ended (their recipient's key changed)
+     */
+    async function rotate(one) {
+      if (sharing !== one) throw new SyncError("sharing_keys");
+      // The sharer's side shared with the extension: the upload, the new open keys (`onRotated`) and the re-keys.
+      return one.side.rotate();
+    }
+
+    /**
+     * The engine's seam to sharing (`FreshKey` in `sync/engine.mjs`, `freshKeySeam` of `flows/sharerSide.mjs`): the sharer's side
+     * of the feed that runs beside this engine, when there is one.
+     * @param {() => any} engineOf the engine this seam belongs to
+     */
+    const freshKeyFor = (engineOf) => freshKeySeam(() => (sharing !== null && sharing.engine === engineOf() ? sharing.side : null));
+
+    /**
+     * Starts the feed of shared items for an engine that has just started, then makes or opens the user keys.
+     * @param {ReturnType<typeof createSyncEngine>} made
+     * @param {import("../store/cache.mjs").Scope} scope
+     * @param {any} boundApi
+     */
+    function startShared(made, scope, boundApi) {
+      stopShared();
+      // A crypto client without the sharing calls (an older WASM package) runs the vault without the feed.
+      if (typeof client?.vault?.sharing_record_open !== "function") return;
+      /** @type {string} */
+      let server;
+      try {
+        server = serverKey(serverUrl);
+      } catch {
+        return;
+      }
+      const where = { serverUrl: server, accountId: scope.accountId };
+      const feedTimers = timers
+        ? { set: (/** @type {() => void} */ fn, /** @type {number} */ ms) => timers.setTimeout(fn, ms), clear: (/** @type {any} */ h) => timers.clearTimeout(h) }
+        : undefined;
+      /** The sharing of this start, once it is made (the feed's callbacks come after that). @type {{ one: NonNullable<typeof sharing> | null }} */
+      const made0 = { one: null };
+      const feed = createFeed({
+        api: boundApi, client, store, scope: { ...where, vaultId: scope.vaultId, vkEpoch: scope.vkEpoch },
+        ...(feedTimers ? { timers: feedTimers } : {}), ...(win ? { win } : {}),
+        // A grant sealed to a newer generation of the own keys than the open one waits for them, as in the extension, and the
+        // keys are read again (never a false "does not verify" row after another device rotated them).
+        ownGeneration: () => made0.one?.keys.generation ?? null,
+        onNewerKeys: (/** @type {number} */ generation) => {
+          if (made0.one !== null && sharing === made0.one) made0.one.side.newerKeys(generation);
+        },
+      });
+      const guard = {
+        /** @param {string} id */
+        pending: (id) => {
+          const item = made.list().find((i) => i.id === id);
+          return item !== undefined && (item.pending || item.conflict || item.blocked);
+        },
+        /** @param {string} id */
+        open: (id) => made.open(id),
+        syncNow: () => made.syncNow(),
+      };
+      const env = {
+        api: boundApi, client, store, scope: where, guard, record: { save: feed.saveRecord, reload: feed.reloadRecord },
+        // A write refused under the account's current keys reads them again; a share the server listed that the user never made is named.
+        keysAgain: () => made0.one?.side.keysAgain() ?? Promise.resolve(),
+        noteUnknown: (/** @type {any[]} */ list) => made0.one?.side.noteUnknown(list),
+      };
+      /** @type {NonNullable<typeof sharing>} */
+      const one = {
+        engine: made, feed, env, keys: { code: null, error: null }, keysRunning: null, keysTimer: null, keysWait: KEYS_FIRST_MS, keysRead: false,
+        keysRetryAfter: null, keysNotBefore: 0,
+        side: /** @type {any} */ (null), off: () => {}, offFeed: () => {}, timer: null,
+      };
+      one.side = createSharerSide({
+        alive: () => sharing === one,
+        keys: () => ({ code: one.keys.code, offline: one.keys.offline === true, generation: one.keys.generation ?? null, read: one.keysRead }),
+        openKeys: (how) => openKeys(one, how),
+        feed,
+        env: () => one.env,
+        own: () => made.list(),
+        onSettled: () => announceSharing(),
+        onRotated: (got) => {
+          one.keys = { code: got.code, error: null, offline: false, generation: Number.isSafeInteger(got.keyGeneration) ? got.keyGeneration : null };
+          one.keysRead = true;
+          announceSharing();
+        },
+      });
+      sharing = one;
+      made0.one = one;
+      if (typeof made.on === "function") {
+        one.off = made.on("changed", () => {
+          if (sharing !== one || one.timer !== null) return;
+          one.timer = clock().setTimeout(() => {
+            one.timer = null;
+            void maintain(one);
+          }, MAINTAIN_DELAY_MS);
+        });
+      }
+      // A round of the feed that reached the server is the moment to try the keys again (without waiting for the timer), and to
+      // read open keys again at a reconnect or once ten minutes have passed (another device may have rotated them).
+      let wasOffline = false;
+      one.offFeed = feed.onChange(() => {
+        if (sharing !== one) return;
+        const offline = feed.health().offline;
+        if ((one.keys.code === null || one.keys.offline === true) && !offline) void openKeys(one);
+        else if (!offline) one.side.keysCheck({ reconnected: wasOffline });
+        wasOffline = offline;
+      });
+      void (async () => {
+        try {
+          await feed.start();
+          if (sharing !== one) return;
+          announceFeed(feed);
+          await openKeys(one);
+          if (sharing !== one) return;
+          await feed.refresh();
+        } catch {
+          // The feed reports its own state (`health()`); the vault works without it.
+        }
+      })();
+    }
     const running = () => {
       if (!engine) throw new Error("the sync engine is not running");
       return engine;
@@ -261,6 +535,9 @@ export default {
         api: bound.api, client, store, scope,
         memory: memoryFor({ store, client, serverUrl, accountId: scope.accountId, locks }),
         deviceName: () => deviceNameFor(store, nav),
+        ...(typeof client?.vault?.sharing_record_open === "function" ? { freshKey: freshKeyFor(() => made) } : {}),
+        // Only a restore the user accepted moves the floors of shared items (never an epoch the server raised by itself).
+        onRestoreAccepted: (/** @type {number} */ epoch) => noteAcceptedRestore({ store, scope: { serverUrl: serverKey(serverUrl), accountId: scope.accountId } }, epoch),
       });
       confirms.set(made, bound.confirm);
       engine = made;
@@ -279,6 +556,7 @@ export default {
       // A stop (or another start, or a hand-over) that came while this one was starting has replaced the engine: it is not announced.
       if (engine !== made) return null;
       announce(made);
+      startShared(made, scope, bound.api);
       return made;
     }
 
@@ -527,6 +805,70 @@ export default {
       },
       /** The running engine, or null (locked, or not started yet). */
       current: () => engine,
+      /** The feed of shared items that runs beside the engine, or null. */
+      sharedFeed: () => sharing?.feed ?? null,
+      /**
+       * Calls `listener` with the feed once it has opened what the store holds, and with null once it has stopped.
+       * Returns the function that removes the listener.
+       * @param {(feed: ReturnType<typeof createSharedFeed> | null) => void} listener
+       * @returns {() => void}
+       */
+      onFeed(listener) {
+        feedListeners.add(listener);
+        return () => void feedListeners.delete(listener);
+      },
+      /**
+       * The own items and the shared ones together (own first): `{ list, open }`, the engine's reading part only. Null
+       * while no engine runs.
+       */
+      items() {
+        if (engine === null) return null;
+        const made = engine;
+        const own = { list: () => made.list(), open: (/** @type {string} */ id) => made.open(id) };
+        const feed = sharing?.engine === made ? sharing.feed : null;
+        return feed === null ? own : mergedItems(own, feed);
+      },
+      /**
+       * What the flows of sharing take (`flows/{contacts,share,userKeys}.mjs`): the bound API client, the crypto client,
+       * the store, the account, the guard over the engine and the device's record; `active` names the shares active in
+       * the inbox now (null before the first round), `keys` the own code (or the code of why there is none), `lastError`
+       * the code of the last failure of the sharer's side (null when its last run went well), and `maintain()` runs it now.
+       * Null while no feed runs.
+       */
+      sharing() {
+        const one = sharing;
+        if (one === null) return null;
+        return {
+          ...one.env, active: one.feed.activeShares(), keys: { ...one.keys }, lastError: one.side.lastError(), maintain: () => maintain(one),
+          rotate: () => rotate(one),
+          held: () => (typeof one.engine.heldChoices === "function" ? one.engine.heldChoices() : []),
+          // The shares a re-key of the sharer's side ended (a rotation, an accepted restore, `rekey_due`): named until dismissed.
+          ended: one.side.ended(),
+          overfull: one.side.overfull(),
+          /** @param {string} shareId */
+          dismissEnded: (shareId) => {
+            if (one.side.dismissEnded(shareId)) announceSharing();
+          },
+        };
+      },
+      /**
+       * The user's shares as the sharer's side last read them (`OutgoingShare` of `flows/share.mjs`), or null before that (or
+       * while no feed runs). Read again after each change of the vault, and after a stop, a resume or a rotation.
+       * @returns {import("../flows/share.mjs").OutgoingShare[] | null}
+       */
+      outgoing() {
+        return sharing?.side.outgoing() ?? null;
+      },
+      /**
+       * Calls `listener` when the outgoing list, the own keys or the state of the sharer's side may have changed. Returns the
+       * function that removes it.
+       * @param {() => void} listener
+       * @returns {() => void}
+       */
+      onSharing(listener) {
+        sharingListeners.add(listener);
+        return () => void sharingListeners.delete(listener);
+      },
       /**
        * Checks that the session of the browser profile is still the account an engine runs for (the live channel asks
        * after each connection). Rejects with `401 session_other_account` (and stops the engine) when it is another

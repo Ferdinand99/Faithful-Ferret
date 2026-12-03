@@ -35,6 +35,19 @@ async function failure(promise) {
   assert.fail("expected an ApiError");
 }
 
+test("a_get_of_sharing_carries_the_protocol_header_as_its_routes_need", async () => {
+  const { calls, fetchImpl } = fakeFetch(() => json({ shares: [] }));
+  const api = createApi({ fetchImpl });
+  await api.get("/api/sharing/inbox");
+  await api.get("/api/sharing/keys/self");
+  await api.get("/api/sync/changes?since=0");
+  const [inbox, keys, sync] = calls.map((c) => c.init);
+  assert.equal(inbox.headers["Ferret-Protocol"], "1");
+  assert.equal(keys.headers["Ferret-Protocol"], "1");
+  assert.equal(inbox.headers["Content-Type"], undefined, "still a plain GET");
+  assert.equal(sync.headers["Ferret-Protocol"], undefined, "other GETs as before");
+});
+
 test("api_adds_protocol_header_on_mutations_only", async () => {
   const { calls, fetchImpl } = fakeFetch(() => json({ ok: true }));
   const api = createApi({ fetchImpl });
@@ -334,6 +347,7 @@ test("api_handles_every_error_code_with_the_status_the_server_gives_it", async (
     "unauthorized", "denied", "registration_closed", "throttled", "conflict", "not_found", "internal", "gone", "busy",
     "checkpoint_stale", "restore_epoch_changed", "write_conflict", "import_window_open", "import_window_invalid",
     "dpop_invalid", "token_expired", "token_reused", "device_revoked", "email_taken",
+    "no_sharing_keys", "key_changed", "shares_changed", "row_unsigned",
   ]);
 });
 

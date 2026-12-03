@@ -48,13 +48,17 @@
 //!
 //! # Device tokens
 //!
-//! [`VaultCaller`] is the extractor of the sync routes, the only routes that
-//! take a device token besides a session: a full session as [`VaultSession`]
-//! reads it, or an access token with a DPoP proof of the device key. Every
-//! other route takes one of the session extractors above and so refuses a
-//! token (no cookie: `401 unauthorized`). See [`VaultCaller`].
+//! [`VaultCaller`] is the extractor of the routes that take a device token
+//! besides a session (the sync routes, the two vault reads and the sharing
+//! routes): a full session as [`VaultSession`] reads it, or an access token
+//! with a DPoP proof of the device key. `POST /api/auth/challenge` takes one
+//! too, for the signed upload of the user keys only (its nonce is then bound
+//! to the device, [`device_binding`]). Every other route takes one of the
+//! session extractors above and so refuses a token (no cookie: `401
+//! unauthorized`). See [`VaultCaller`].
 //!
-//! Spec: Fase 1 § 7.6, § 8.2; RFC 9449 § 4.3, § 7.
+//! Spec: Fase 1 § 7.6, § 8.2 ("Device tokens and sharing"); RFC 9449 § 4.3,
+//! § 7.
 
 use std::fmt;
 use std::marker::PhantomData;
@@ -410,14 +414,22 @@ impl fmt::Debug for Credential {
     }
 }
 
-/// A request to a sync route: a full session of the web vault, or an access
-/// token of a device with a DPoP proof of its key. Only the sync routes take
-/// it (`GET /api/sync/changes`, `GET /api/sync/items`,
-/// `GET /api/sync/restore-rows`, `PUT /api/sync/items/{id}`,
-/// `POST /api/sync/batch`, `GET`/`PUT /api/sync/checkpoint`,
-/// `GET /api/sync/events`, `GET /api/vault/unlock-methods` and
-/// `GET /api/vault/policy`: ten routes);
-/// every other route takes a session extractor and refuses a token.
+/// A request to a route that takes a device token: a full session of the web
+/// vault, or an access token of a device with a DPoP proof of its key.
+///
+/// Spec: Fase 1 § 8.2 names **23 routes** that take a token. In this build
+/// these take it: the sync routes (`GET /api/sync/changes`,
+/// `GET /api/sync/items`, `GET /api/sync/restore-rows`,
+/// `PUT /api/sync/items/{id}`, `POST /api/sync/batch`,
+/// `GET`/`PUT /api/sync/checkpoint`, `GET /api/sync/events`), the vault reads
+/// `GET /api/vault/unlock-methods` and `GET /api/vault/policy`, the sharing
+/// routes `GET`/`PUT /api/sharing/keys/self`, `POST /api/sharing/lookup` and
+/// `GET`/`PUT /api/sharing/contacts`, `POST /api/sharing/shares`,
+/// `GET /api/sharing/outgoing`, `PUT /api/sharing/row-sig`,
+/// `POST /api/sharing/shares/{share_id}/resume`, `POST /api/sharing/stop`,
+/// `GET /api/sharing/inbox` and `GET /api/sharing/rows/{share_id}`, and
+/// `POST /api/auth/challenge` (for `user-keys.put` only): all 23. Every other
+/// route takes a session extractor and refuses a token.
 ///
 /// **Without a token** (no `Authorization` with the scheme `DPoP`): the same
 /// checks as [`VaultSession`]. An `Authorization` of another scheme (`Basic`
@@ -571,6 +583,21 @@ impl VaultCaller {
             (Credential::Cookie { sid }, Revoked::Session(ended)) => sid == ended,
             (Credential::Device { device, .. }, Revoked::Device(ended)) => device == ended,
             _ => false,
+        }
+    }
+
+    /// What the library binds a nonce to for this caller: the session's
+    /// binding ([`session_binding`]) for a cookie, the device's
+    /// ([`device_binding`]) for a token. A nonce that a device asked for with
+    /// its token is therefore of no use to any session, and the other way
+    /// round.
+    ///
+    /// Spec: Fase 1 § 4.6 (the challenge row: bound to the session or the
+    /// device).
+    pub fn binding(&self) -> SessionBinding {
+        match &self.credential {
+            Credential::Cookie { sid } => session_binding(sid),
+            Credential::Device { device, .. } => device_binding(device),
         }
     }
 
@@ -1043,6 +1070,19 @@ pub fn session_binding(sid: &SidHash) -> SessionBinding {
     SessionBinding(hasher.finalize().into())
 }
 
+/// What the library binds the nonce of a device's token to: a
+/// domain-separated hash of the device id, under another label than
+/// [`session_binding`], so a device's nonce never counts for a session (and a
+/// browser that picked the same id for its session gains nothing).
+///
+/// Spec: Fase 1 § 4.6 (the nonce is bound to the device).
+pub fn device_binding(device: &DeviceId) -> SessionBinding {
+    let mut hasher = Sha256::new();
+    hasher.update(b"ferret/v1/device-binding");
+    hasher.update(device.0);
+    SessionBinding(hasher.finalize().into())
+}
+
 // ---------------------------------------------------------- fresh re-auth
 
 /// A session that may run a sensitive operation now: the user has no second
@@ -1242,6 +1282,28 @@ impl SignedBody {
         }
     }
 
+    /// The request for `ferret_server_auth::authorize_signed` of a route that
+    /// takes a [`VaultCaller`] (`user-keys.put`): the scope is the full one
+    /// (a `VaultCaller` is a full session or a device's token) and the
+    /// binding is the caller's ([`VaultCaller::binding`]), never the
+    /// request's.
+    pub fn caller_request<'a>(
+        &'a self,
+        vault_caller: &VaultCaller,
+        caller: Caller,
+        op: MutationOp,
+    ) -> SignedRequest<'a> {
+        SignedRequest {
+            caller,
+            op,
+            scope: SessionScope::Full,
+            session: vault_caller.binding(),
+            nonce: &self.nonce,
+            proof: &self.proof,
+            body: &self.bytes,
+        }
+    }
+
     /// Parses the body as JSON, for a permit that covers exactly these bytes.
     ///
     /// A permit for other bytes is a mistake of the route: `500 internal`,
@@ -1271,6 +1333,14 @@ fn proof_header<const N: usize>(headers: &HeaderMap, name: &str) -> Option<[u8; 
     <[u8; N]>::try_from(bytes).ok()
 }
 
+/// A tighter cap than [`MAX_SIGNED_BODY`] on the body of one signed route,
+/// set as a request extension by a layer of that route
+/// (`.layer(axum::Extension(SignedBodyLimit(n)))`): [`SignedBody`] reads at
+/// most `min(n, MAX_SIGNED_BODY)` bytes, so a route whose body is small never
+/// holds more than that in memory. One byte more is `413 too_large`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignedBodyLimit(pub usize);
+
 impl<S> FromRequest<S> for SignedBody
 where
     S: Send + Sync,
@@ -1284,7 +1354,11 @@ where
             .ok_or_else(|| ApiError::coded("malformed_nonce"))?;
         let proof = proof_header::<PROOF_LEN>(request.headers(), PROOF_HEADER)
             .ok_or_else(|| ApiError::coded("malformed_proof"))?;
-        let bytes = read_limited(request.into_body(), MAX_SIGNED_BODY).await?;
+        let limit = request
+            .extensions()
+            .get::<SignedBodyLimit>()
+            .map_or(MAX_SIGNED_BODY, |limit| limit.0.min(MAX_SIGNED_BODY));
+        let bytes = read_limited(request.into_body(), limit).await?;
         Ok(SignedBody {
             nonce,
             proof,
@@ -1378,6 +1452,16 @@ mod tests {
         headers.insert(NONCE_HEADER, HeaderValue::from_static("AQI"));
         headers.append(NONCE_HEADER, HeaderValue::from_static("AQI"));
         assert_eq!(proof_header::<2>(&headers, NONCE_HEADER), None);
+    }
+
+    #[test]
+    fn the_device_binding_is_never_a_session_binding() {
+        let device = device_binding(&DeviceId([1; 16]));
+        assert_ne!(device.0, device_binding(&DeviceId([2; 16])).0);
+        let mut sid = [0u8; 32];
+        sid[..16].copy_from_slice(&[1; 16]);
+        assert_ne!(device.0, session_binding(&SidHash(sid)).0);
+        assert_eq!(device.0, device_binding(&DeviceId([1; 16])).0);
     }
 
     #[test]

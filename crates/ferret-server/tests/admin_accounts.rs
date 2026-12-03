@@ -18,13 +18,14 @@ use ferret_server::ids::{DeviceId, SidHash};
 use ferret_server::vault::notify::Revoked;
 use ferret_server_auth::{PreloginPolicy, SessionScope};
 use serde_json::json;
-use support::accounts::{CLIENT_PASSWORD, add_account_to_app, client_account, insert_user};
+use support::accounts::{CLIENT_PASSWORD, add_account_to_app, client_account, id16, insert_user};
 use support::device::{DeviceClient, login_start};
 use support::events::Stream;
 use support::handoff::{
     admin_user, begin, code_of, hand_over, mint, now, redeem, set_cookie, set_role, vault_session,
 };
 use support::session::{Issued, issue, seed, session_version};
+use support::sharing::raw_share;
 use support::{ADMIN_URL, Req, Res, TestApp, VAULT_URL, Which};
 use vole_kit::db::role::Role;
 
@@ -891,7 +892,8 @@ async fn a_viewer_never_reaches_the_page() {
                     "disable" => actions::disable(conn, user, &by, at).map(|_| ()),
                     "sign-out" => actions::sign_out_everywhere(conn, user, &by, at).map(|_| ()),
                     "enable" => actions::enable(conn, user, &by, at),
-                    _ => actions::delete(conn, user, &by, "user7@example.com", Some(i64::MAX), at),
+                    _ => actions::delete(conn, user, &by, "user7@example.com", Some(i64::MAX), at)
+                        .map(|_| ()),
                 })
             })
             .await
@@ -1608,6 +1610,127 @@ async fn delete_needs_disable_a_later_good_backup_reauth_and_the_typed_email() {
     );
 }
 
+#[tokio::test]
+async fn the_delete_page_shows_the_share_counts_before_the_typed_email() {
+    let app = real_time_app().await;
+    let (_admin, vault) = admin_user(&app, 1).await;
+    let gone = add_account_to_app(&app, 7).await;
+    let both = add_account_to_app(&app, 8).await;
+    let recipient = add_account_to_app(&app, 9).await;
+    let sharer = add_account_to_app(&app, 10).await;
+    let lone = add_account_to_app(&app, 11).await;
+    let apart = add_account_to_app(&app, 12).await;
+    // Account 7 shares two items with two people (one item with both) and
+    // has received two: from 8, who also receives from it, and from 10, who
+    // only shares with it. Account 11 shares one item with 12 and has
+    // nothing to do with 7.
+    app.state
+        .vault_db
+        .with_conn(move |conn| {
+            let a = gone.account_id;
+            raw_share(conn, id16(0x7e, 1), &a, id16(0x10, 1), &both.account_id);
+            raw_share(
+                conn,
+                id16(0x7e, 2),
+                &a,
+                id16(0x10, 1),
+                &recipient.account_id,
+            );
+            raw_share(conn, id16(0x7e, 3), &a, id16(0x10, 2), &both.account_id);
+            raw_share(conn, id16(0x7e, 4), &both.account_id, id16(0x10, 3), &a);
+            raw_share(conn, id16(0x7e, 5), &sharer.account_id, id16(0x10, 4), &a);
+            raw_share(
+                conn,
+                id16(0x7e, 6),
+                &lone.account_id,
+                id16(0x10, 5),
+                &apart.account_id,
+            );
+            Ok(())
+        })
+        .await
+        .expect("the shares");
+    assert_back(&post(&app, &action(lone.user_id, "disable")).await);
+    disable_and_back_up(&app, gone.user_id).await;
+    confirm(&app, &vault).await;
+
+    // The counts stand in the step of the deletion, before the e-mail is
+    // typed, with the plural forms; an active account has no such step.
+    let page = get_in(&app, PATH, "en").await.text();
+    let row = row_of(&page, gone.user_id);
+    let counts = row
+        .find("it shares 2 items with 2 people, and has received 2 items.")
+        .unwrap_or_else(|| panic!("the counts: {row}"));
+    let typed = row.find("name=\"email\"").expect("the e-mail field");
+    assert!(counts < typed, "{row}");
+    assert!(!row_of(&page, both.user_id).contains("it shares"));
+    let row = row_of(&page, lone.user_id);
+    assert!(
+        row.contains("it shares 1 item with 1 person, and has received 0 items."),
+        "{row}"
+    );
+    let page = get_in(&app, PATH, "nb").await.text();
+    let row = row_of(&page, gone.user_id);
+    assert!(
+        row.contains("den deler 2 elementer med 2 personer, og har fått 2 elementer."),
+        "nb: {row}"
+    );
+    let row = row_of(&page, lone.user_id);
+    assert!(
+        row.contains("den deler 1 element med 1 person, og har fått 0 elementer."),
+        "nb: {row}"
+    );
+
+    // Streams of every side: both ways (8), a recipient only (9), a sharer
+    // only (10), and an account that has nothing to do with 7 (12).
+    let mut streams = Vec::new();
+    for (account, n) in [(both, 81), (recipient, 91), (sharer, 101), (apart, 121)] {
+        let issued = issue(&app, account.user_id, Origin::Vault, SessionScope::Full, n).await;
+        streams.push(browser_stream(&app, &issued).await);
+    }
+
+    // The deletion ends them, with `shares_ended` in the log of each of the
+    // other three, by the administrator, and each of them hears `shared`
+    // after the commit; the account apart hears nothing and logs nothing.
+    let res = post_form(
+        &app,
+        &action(gone.user_id, "delete"),
+        &[("email", "user7@example.com")],
+    )
+    .await;
+    let page = followed(&app, &res).await;
+    assert!(page.contains("The account and its vault are deleted."));
+    assert_eq!(count(&app, "SELECT COUNT(*) FROM ferret_shares").await, 1);
+    for user in [both.user_id, recipient.user_id, sharer.user_id] {
+        let ended: Vec<_> = events_of(&app, user)
+            .await
+            .into_iter()
+            .filter(|(kind, _, _)| kind == "shares_ended")
+            .collect();
+        assert_eq!(
+            ended,
+            [(
+                "shares_ended".to_string(),
+                "admin".to_string(),
+                "user1@example.com".to_string()
+            )],
+            "{user}"
+        );
+    }
+    assert!(
+        !events_of(&app, apart.user_id)
+            .await
+            .iter()
+            .any(|(kind, _, _)| kind == "shares_ended")
+    );
+    let mut apart_stream = streams.pop().expect("the stream apart");
+    for mut stream in streams {
+        assert_eq!(stream.event("shared", SECOND).await, serde_json::json!({}));
+        stream.quiet(Duration::from_millis(300)).await;
+    }
+    apart_stream.quiet(Duration::from_millis(300)).await;
+}
+
 /// Every row of every table of the database, as text, by table.
 ///
 /// The sessions of `admin` are left out: every request of the admin pages
@@ -2170,7 +2293,7 @@ async fn as_server_command(
                 "disable" => actions::disable(conn, target, &by, at).map(|_| ()),
                 "enable" => actions::enable(conn, target, &by, at),
                 "sign-out" => actions::sign_out_everywhere(conn, target, &by, at).map(|_| ()),
-                _ => actions::delete(conn, target, &by, email, Some(at), at),
+                _ => actions::delete(conn, target, &by, email, Some(at), at).map(|_| ()),
             })
         })
         .await

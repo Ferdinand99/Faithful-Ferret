@@ -8,6 +8,7 @@ import { forgetServer, pendingWrites } from "../../src/store/forget.mjs";
 import { StoreError } from "../../src/store/idb.mjs";
 import { outbox } from "../../src/store/outbox.mjs";
 import { loadPinnedByAccount, savePinned } from "../../src/store/pinned.mjs";
+import { shared } from "../../src/store/shared.mjs";
 import { loadRestoreNote, restoreNoteKey, saveRestoreNote } from "../../src/store/restoreNote.mjs";
 import { deviceId, deviceSecrets, getSetting, setSetting } from "../../src/store/settings.mjs";
 import { loadSyncState, saveSyncState } from "../../src/store/syncState.mjs";
@@ -37,7 +38,7 @@ const sealing = async () => ({
   sealed: bytes(40, 2),
 });
 
-/** Everything the account keeps on the server: some of each of the seven stores. */
+/** Everything the account keeps on the server: some of each of the eight stores (`shared`: a share and the sealed record). */
 async function populate(store, server, accountId, n) {
   const email = `user${n}@example.org`;
   const rec = pinnedRecord({ accountId, server });
@@ -50,6 +51,8 @@ async function populate(store, server, accountId, n) {
     await outbox.enqueue(store, scope(epoch, accountId, vault), { ...queued(n * 10 + epoch + (vault === VAULT ? 0 : 5)) });
     await setSetting(store, `sync.flags.${accountId}.${vault}.${epoch}`, { v: 1, marks: {}, blocked: {} });
   }
+  await shared.put(store, { serverUrl: server, accountId }, { shareId: id(0x5a00 + n), grant: { n }, row: null });
+  await shared.setRecord(store, { serverUrl: server, accountId }, new Uint8Array([n]));
 }
 
 /** The numbers of records the account has in each store (the outbox and trash by scope). */
@@ -70,11 +73,12 @@ async function counts(store, server, accountId) {
     sync_state: (await loadSyncState(store, server, accountId)) === null ? 0 : 1,
     device_secrets: (await deviceSecrets.get(store, server, accountId)) === null ? 0 : 1,
     rows, trash: trashN, outbox: queue, settings: flags,
+    shared: (await shared.list(store, { serverUrl: server, accountId })).length + ((await shared.record(store, { serverUrl: server, accountId })) === null ? 0 : 1),
   };
 }
 
-const ALL_THERE = { pinned: 1, sync_state: 1, device_secrets: 1, rows: 6, trash: 3, outbox: 3, settings: 3 };
-const NONE = { pinned: 0, sync_state: 0, device_secrets: 0, rows: 0, trash: 0, outbox: 0, settings: 0 };
+const ALL_THERE = { pinned: 1, sync_state: 1, device_secrets: 1, rows: 6, trash: 3, outbox: 3, settings: 3, shared: 2 };
+const NONE = { pinned: 0, sync_state: 0, device_secrets: 0, rows: 0, trash: 0, outbox: 0, settings: 0, shared: 0 };
 
 test("forget_server_removes_everything_of_the_account_and_nothing_of_another_account_or_server", async () => {
   const db = await freshStore();
@@ -89,7 +93,7 @@ test("forget_server_removes_everything_of_the_account_and_nothing_of_another_acc
 
   const result = await forgetServer(store, SERVER, ACCOUNT);
   assert.deepEqual(result, { removed: ALL_THERE });
-  assert.deepEqual(Object.keys(result.removed), ["pinned", "sync_state", "rows", "outbox", "trash", "settings", "device_secrets"], "the report names the stores");
+  assert.deepEqual(Object.keys(result.removed), ["pinned", "sync_state", "rows", "outbox", "trash", "settings", "device_secrets", "shared"], "the report names the stores");
 
   assert.deepEqual(await counts(store, SERVER, ACCOUNT), NONE);
   assert.deepEqual(await counts(store, SERVER, OTHER_ACCOUNT), ALL_THERE, "another account on the server");
@@ -117,10 +121,10 @@ test("forget_server_keeps_the_records_of_the_same_account_under_another_origin",
 
   const result = await forgetServer(store, `${SERVER}/anything`, ACCOUNT);
   assert.equal(result.shared, true, "another origin has this account");
-  assert.deepEqual(result.removed, { ...NONE, pinned: 1, sync_state: 1, device_secrets: 1 }, "only the records of this origin went");
+  assert.deepEqual(result.removed, { ...NONE, pinned: 1, sync_state: 1, device_secrets: 1, shared: 2 }, "only the records of this origin went (the store `shared` is kept per origin)");
 
   // What this origin held by key is gone; what is kept per account stays for the other origin.
-  assert.deepEqual(await counts(store, SERVER, ACCOUNT), { ...ALL_THERE, pinned: 0, sync_state: 0, device_secrets: 0 });
+  assert.deepEqual(await counts(store, SERVER, ACCOUNT), { ...ALL_THERE, pinned: 0, sync_state: 0, device_secrets: 0, shared: 0 });
   assert.ok(await loadPinnedByAccount(store, OTHER_SERVER, ACCOUNT));
   assert.equal((await loadSyncState(store, OTHER_SERVER, ACCOUNT)).uploadedSeq, 2);
   assert.ok(await deviceSecrets.get(store, OTHER_SERVER, ACCOUNT));
@@ -129,7 +133,7 @@ test("forget_server_keeps_the_records_of_the_same_account_under_another_origin",
   // Forgetting the last origin takes the rest.
   const last = await forgetServer(store, OTHER_SERVER, ACCOUNT);
   assert.equal(last.shared, undefined);
-  assert.deepEqual(last.removed, { ...ALL_THERE, pinned: 1, sync_state: 1, device_secrets: 1 });
+  assert.deepEqual(last.removed, { ...ALL_THERE, pinned: 1, sync_state: 1, device_secrets: 1, shared: 0 });
   assert.deepEqual(await counts(store, OTHER_SERVER, ACCOUNT), NONE);
   assert.equal(await pendingWrites(store, ACCOUNT), 0);
 });

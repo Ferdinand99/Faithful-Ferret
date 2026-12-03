@@ -16,6 +16,11 @@
 //!   password's (`unlock-method.password.put`). It needs a [`FreshReauth`].
 //! * [`Proofs::recover`]: the permit of a recovery, signed with the recovery
 //!   key. It needs no re-authentication: a reset session cannot have one.
+//! * [`Proofs::user_keys_put`]: the permit to publish or rotate the user keys
+//!   (`user-keys.put`, delivery 2), a signed operation that is not
+//!   sensitive. It needs no re-authentication, and its caller is a
+//!   [`VaultCaller`]: a full session of the web vault or a device's token,
+//!   never a reset session. The nonce is bound to that session or device.
 //!
 //! What it does not give: a key, the pre-login secret, the seal key, the
 //! pre-login policy, the throttle, the store, a nonce, a sign-in, a
@@ -44,7 +49,9 @@ use ferret_server_auth::{
 use crate::auth::secrets::Secrets;
 use crate::auth::session::REAUTH_SECS;
 use crate::error::ApiError;
-use crate::http::extract::{Cap, FreshReauth, ScopedSession, SessionFacts, SignedBody, caps};
+use crate::http::extract::{
+    Cap, FreshReauth, ScopedSession, SessionFacts, SignedBody, VaultCaller, caps,
+};
 use crate::ids::AccountId;
 use crate::state::{Challenges, FerretState};
 
@@ -178,6 +185,44 @@ impl Proofs {
         .map_err(refused)
     }
 
+    /// Checks the proof of `user-keys.put` and gives the library's permit
+    /// for it: the upload of the account's user keys, signed with `sk_a`,
+    /// with no new master password and no fresh re-authentication.
+    ///
+    /// The caller is a full session of the web vault or a device's token
+    /// ([`VaultCaller`] refuses a reset or partial session before this), and
+    /// the scope given to the library is the full one. The nonce must have
+    /// been issued to the same session, or to the same device for a token.
+    ///
+    /// Before the library: `account` must be the caller's own (`500
+    /// internal` otherwise). Then the library: the scope (`UserKeysWrite`),
+    /// the clock, the throttle, the nonce used up, the proof of
+    /// `user-keys.put` over the account, the server's epoch and the exact
+    /// body (`401 denied` when it does not verify).
+    ///
+    /// Spec: Fase 1 § 4.6 ("Publishing and rotating the user keys").
+    pub fn user_keys_put(
+        &self,
+        caller: &VaultCaller,
+        body: &SignedBody,
+        net: Caller,
+        account: &SignedAccount,
+    ) -> Result<SignedPermit, ApiError> {
+        if capability_of(MutationOp::UserKeysPut) != Some(Capability::UserKeysWrite) {
+            tracing::error!("user-keys.put has lost its capability");
+            return Err(ApiError::internal());
+        }
+        if caller.account() != account.account_id {
+            tracing::error!(
+                "a signed request was checked against another account than the caller's"
+            );
+            return Err(ApiError::internal());
+        }
+        let request = body.caller_request(caller, net, MutationOp::UserKeysPut);
+        self.with_context(|cx| authorize_signed(cx, self.challenges.store(), account, &request))
+            .map_err(refused)
+    }
+
     /// Runs `f` with the library's context, built from this handle's parts.
     fn with_context<T>(&self, f: impl FnOnce(&AuthContext<'_>) -> T) -> T {
         let policy = self
@@ -234,6 +279,7 @@ fn capability_of(op: MutationOp) -> Option<Capability> {
         | MutationOp::UnlockMethodRemove
         | MutationOp::UnlockMethodRecoveryPut => Some(Capability::UnlockMethodsWrite),
         MutationOp::Rekey => Some(Capability::Rekey),
+        MutationOp::UserKeysPut => Some(Capability::UserKeysWrite),
         _ => None,
     }
 }
@@ -275,6 +321,10 @@ mod tests {
             assert_eq!(capability_of(op), Some(Capability::UnlockMethodsWrite));
         }
         assert_eq!(capability_of(MutationOp::Rekey), Some(Capability::Rekey));
+        assert_eq!(
+            capability_of(MutationOp::UserKeysPut),
+            Some(Capability::UserKeysWrite)
+        );
         assert_eq!(capability_of(MutationOp::UnlockMethodPasswordPut), None);
         assert_eq!(capability_of(MutationOp::Recover), None);
     }

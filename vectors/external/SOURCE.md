@@ -16,6 +16,7 @@ suite, which runs every case against the implementation.
 | `rfc9497-oprf-ristretto255.json` | RFC 9497, OPRF | Appendix A.1.1 (ristretto255-SHA512, OPRF mode, test vectors 1 and 2) | IETF Trust (RFC text, test data) |
 | `rfc6238-totp.json` | RFC 6238, TOTP | Appendix B, the 18 test values (SHA-1, SHA-256, SHA-512 at six times, eight digits) | IETF Trust (RFC text, test data) |
 | `rfc4226-hotp.json` | RFC 4226, HOTP | Appendix D, the ten test values (counter 0 to 9) with the HMAC-SHA-1 digests | IETF Trust (RFC text, test data) |
+| `rfc9180-hpke.json` | RFC 9180, HPKE | Appendix A.2.1, DHKEM(X25519, HKDF-SHA256), HKDF-SHA256, ChaCha20Poly1305 in base mode: the setup, the six encryptions and the three exported values | IETF Trust (RFC text, test data) |
 
 ## Where the text came from
 
@@ -27,8 +28,9 @@ suite, which runs every case against the implementation.
 | draft-irtf-cfrg-xchacha-03 | https://www.ietf.org/archive/id/draft-irtf-cfrg-xchacha-03.txt | `fa796b50265eeee383d40e82fed880267c7835e1b3d64c50c4f06162adaa1cfd` |
 | RFC 9807 | https://www.rfc-editor.org/rfc/rfc9807.txt | `424103278391d8955713ea8b3a85509e5178fab536be42144b99d298458acc03` |
 | RFC 9497 | https://www.rfc-editor.org/rfc/rfc9497.txt | `95160517617374655fe23af2c6cec311eae326deb7689239f97641fd5a560432` |
+| RFC 9180 | https://www.rfc-editor.org/rfc/rfc9180.txt | `f45a8b7c30231b26d668b1e8168074e5ab514b174d656b67e859895117f1f8f6` |
 
-Retrieved 2026-10-29.
+Retrieved 2026-10-29 (RFC 9180: 2026-11-29).
 
 ## SHA-256 of the files in this directory
 
@@ -42,6 +44,7 @@ Retrieved 2026-10-29.
 | `rfc9497-oprf-ristretto255.json` | `2dd137ce56560149b25b547b7cc8070aa918f843026310f01700b1e7c009211b` |
 | `rfc6238-totp.json` | `315bf51a41feecc1febb6be3245f16d8f84529f141a73d5290b6733afd691499` |
 | `rfc4226-hotp.json` | `11e6b75510b0eb55164447cb5db1c59f2ab6ccd8f135c2b35399ad054fde3198` |
+| `rfc9180-hpke.json` | `553f5f6a20acddb579af3ff83ffe7873feebe42b66a765088f8fc506bd0f5d71` |
 
 The two OTP files (RFC 4226 and RFC 6238, URLs `https://www.rfc-editor.org/rfc/rfc4226.txt` and `https://www.rfc-editor.org/rfc/rfc6238.txt`) were entered from the printed tables and then recomputed with an independent HMAC implementation (Python `hmac`, `hashlib`) on 2026-10-29; every value agreed. RFC 6238 uses a seed per algorithm: `12345678901234567890` (20 bytes) for SHA-1, the same digits extended to 32 bytes for SHA-256 and to 64 bytes for SHA-512.
 
@@ -72,6 +75,21 @@ check the OPRF that OPAQUE builds on, in the `voprf` crate that `opaque-ke`
 uses: `DeriveKeyPair` from the seed and key info, the blinded element, the
 evaluated element and the output. The VOPRF and POPRF modes of the RFC are
 not used by OPAQUE and are not included.
+
+## HPKE (RFC 9180)
+
+`rfc9180-hpke.json` has Appendix A.2.1 of RFC 9180: the one suite that sharing uses
+(KEM `0x0020` DHKEM(X25519, HKDF-SHA256), KDF `0x0001` HKDF-SHA256, AEAD `0x0003`
+ChaCha20Poly1305) in base mode (`mode` 0), the mode Ferret seals in. `setup` holds the
+fields of A.2.1 in the RFC's order and names, `encryptions` the six of A.2.1.1 (sequence
+numbers 0, 1, 2, 4, 255 and 256), `exports` the three of A.2.1.2. The PSK, Auth and
+AuthPSK modes (A.2.2 to A.2.4) and the other suites are not used and not included. The
+extraction script only joined the hex lines that the RFC text wraps and dropped the page
+breaks; the numbers are exactly the printed ones.
+
+The core test `seal_public_is_hpke_derive_key_pair_of_seed_x` (`tests/sharing.rs`) checks
+`DeriveKeyPair(ikmR) = (skRm, pkRm)` and `DeriveKeyPair(ikmE) = (skEm, pkEm)` through
+the user keys, whose `seed_x` is the `ikm`.
 
 ## Public Suffix List test file
 

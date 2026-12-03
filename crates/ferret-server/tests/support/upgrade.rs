@@ -1,10 +1,13 @@
-//! The schema of the 0.12.x releases (v0.12.0 and v0.12.1), frozen, and a
-//! database as such a release leaves it: the starting point of every upgrade
-//! test of several accounts (`tests/schema.rs`, and the restore of a 0.12.x
+//! The schemas of the 0.12.x and 0.13.x releases, frozen, and a database as
+//! each release leaves it: the starting points of the upgrade tests of several
+//! accounts and of sharing (`tests/schema.rs`, and the restore of a 0.12.x
 //! backup set in `tests/restore.rs`).
 //!
 //! 0.12.x ran the kit's seven core migrations ([`CORE_AT_0_12`]) and Ferret's
 //! migrations 0001 to 0009; its schema is `tests/fixtures/schema/u3.sql`.
+//! 0.13.x ran the kit's eight ([`CORE_AT_0_13`]: the seven and the invitation
+//! links) and Ferret's 0001 to 0010; its schema is
+//! `tests/fixtures/schema/l1.sql`.
 
 use ferret_server::db::MIGRATION_FILES;
 use ferret_server::ids::ItemId;
@@ -13,8 +16,8 @@ use ferret_server::vault::quota::Limits;
 use ferret_server::vault::store::{PutBody, PutOutcome, PutRequest, put_item};
 use rusqlite::{Connection, params};
 use vole_kit::db::migrate::{
-    CORE_TABLES, MigrationError, MigrationSet, PASSKEYS, PUSH, SEALED_SECRETS, SEALED_TOTP,
-    SIGN_IN_CODES, TOKEN_SCOPES, apply_migrations_with,
+    CORE_TABLES, INVITES, MigrationError, MigrationSet, PASSKEYS, PUSH, SEALED_SECRETS,
+    SEALED_TOTP, SIGN_IN_CODES, TOKEN_SCOPES, apply_migrations_with,
 };
 
 use super::accounts::{TestAccount, add_account, id16};
@@ -58,6 +61,34 @@ pub static BUILD_AT_U3: MigrationSet = MigrationSet {
     core: &CORE_AT_0_12,
     adopt_core: None,
     migrations: up_to_0009,
+    fk_off_marker: "-- ff:foreign_keys=off",
+    baseline: None,
+    after: no_fixups,
+};
+
+/// The kit's core migrations as 0.13.x ran them: those of 0.12.x and then the
+/// invitation links. It stays as it was, so the build below keeps its schema.
+pub static CORE_AT_0_13: [(&str, &str); 8] = [
+    CORE_TABLES,
+    TOKEN_SCOPES,
+    PASSKEYS,
+    SEALED_SECRETS,
+    SEALED_TOTP,
+    PUSH,
+    SIGN_IN_CODES,
+    INVITES,
+];
+
+fn up_to_0010() -> Vec<(String, String)> {
+    files_up_to("0010_accounts.sql")
+}
+
+/// What 0.13.x ran: [`CORE_AT_0_13`] and our migrations 0001 to 0010.
+/// `tests/fixtures/schema/l1.sql` is its schema.
+pub static BUILD_AT_L1: MigrationSet = MigrationSet {
+    core: &CORE_AT_0_13,
+    adopt_core: None,
+    migrations: up_to_0010,
     fk_off_marker: "-- ff:foreign_keys=off",
     baseline: None,
     after: no_fixups,
@@ -360,4 +391,201 @@ fn seed_kit_tables(conn: &Connection, user_id: i64) {
             params![key, value],
         );
     }
+}
+
+/// The SHA-256 of the token of an invitation link in [`database_at_0_13`]: the
+/// one the second account used, and the one still pending.
+pub const USED_INVITE: [u8; 32] = [0xe1; 32];
+/// See [`USED_INVITE`].
+pub const PENDING_INVITE: [u8; 32] = [0xe2; 32];
+
+/// A database as 0.13.x leaves it: the database of [`database_at_0_12`]
+/// upgraded by the migrations of 0.13.x ([`BUILD_AT_L1`]), then used as a
+/// server of several accounts. The first account is the administrator of
+/// 0.12.x with everything it has. The second joined with an invitation link and
+/// has as much: items (one of them deleted), its manifest and checkpoint, a
+/// passkey unlock method beside the password and the recovery key, a device
+/// with its refresh chain and an access token, and sessions. The account log
+/// has events of both accounts, every actor among them, and a second link is
+/// still pending, with a registration started from it. Returns the database,
+/// the administrator and the second account.
+pub fn database_at_0_13() -> (Connection, TestAccount, TestAccount) {
+    let (mut conn, admin) = database_at_0_12();
+    let applied = apply_migrations_with(&mut conn, &BUILD_AT_L1).expect("the upgrade of 0.13.x");
+    assert_eq!(applied, [INVITES.0, "0010_accounts.sql"], "{applied:?}");
+
+    // The second account, from an invitation of the administrator.
+    let member = add_account(&mut conn, 2, NOW + 1_000);
+    run(
+        &conn,
+        "INSERT INTO invites (token_hash, role, display_name, created_by, created_at, \
+          expires_at, used_at, used_by) \
+         VALUES (?1, 'viewer', 'Second', ?2, '2026-11-01 00:10:00', '2026-11-08 00:10:00', \
+          '2026-11-01 00:16:40', ?3)",
+        params![USED_INVITE.as_slice(), admin.user_id, member.user_id],
+    );
+    run(
+        &conn,
+        "INSERT INTO invites (token_hash, role, created_by, created_at, expires_at) \
+         VALUES (?1, 'viewer', ?2, '2026-11-01 00:20:00', '2026-11-08 00:20:00')",
+        params![PENDING_INVITE.as_slice(), admin.user_id],
+    );
+    run(
+        &conn,
+        "INSERT INTO ferret_registrations \
+         (registration_id, account_id, vault_id, email, expires_at, invite_hash) \
+         VALUES (?1, ?2, ?3, 'joining@example.com', ?4, ?5)",
+        params![
+            id16(0xf1, 2).as_slice(),
+            id16(0xa0, 8).as_slice(),
+            id16(0xb0, 8).as_slice(),
+            NOW + 1_600,
+            PENDING_INVITE.as_slice()
+        ],
+    );
+    run(
+        &conn,
+        "INSERT INTO user_emails (user_id, email) VALUES (?1, 'user2@example.com')",
+        params![member.user_id],
+    );
+
+    // Its items: two live ones, one of them at revision 2, and one deleted.
+    put_live(&mut conn, &member, 1, 0);
+    put_live(&mut conn, &member, 3, 0);
+    put_live(&mut conn, &member, 3, 1);
+    put_live(&mut conn, &member, 4, 0);
+    let mut gone = [0u8; 16];
+    gone[0] = 0x10;
+    gone[1] = 4;
+    let tomb = [0x44u8; 40];
+    let deleted = PutRequest {
+        item_id: ItemId::from_bytes(gone),
+        base_rev: 1,
+        body: PutBody::Deleted { tomb: &tomb },
+        idem: id16(0xe9, 4),
+        request_hash: [0x45; 32],
+        resurrect: false,
+        restore_epoch: None,
+    };
+    let outcome = put_item(
+        &mut conn,
+        &member.vault_id,
+        &member.device,
+        &deleted,
+        &Limits::DEFAULT,
+        NOW + 1_100,
+    )
+    .expect("put_item");
+    assert!(matches!(outcome, PutOutcome::Stored { .. }), "{outcome:?}");
+
+    // A passkey unlock method.
+    run(
+        &conn,
+        "INSERT INTO ferret_unlock_methods \
+         (method_id, account_id, method_type, wrap, kek_generation, credential_id, prf_salt, \
+          aaguid, created_at) \
+         VALUES (?1, ?2, 3, ?3, 1, ?4, ?5, NULL, ?6)",
+        params![
+            id16(0xc3, 2).as_slice(),
+            member.account_id.as_bytes().as_slice(),
+            [0x37u8; 104].as_slice(),
+            [0x38u8; 32].as_slice(),
+            [0x39u8; 32].as_slice(),
+            NOW + 1_200
+        ],
+    );
+
+    // A device with tokens: a refresh token and an access token.
+    let device = id16(0xd5, 2);
+    run(
+        &conn,
+        "INSERT INTO ferret_devices \
+         (device_id, user_id, jkt, name, platform, session_version, created_at, last_seen) \
+         VALUES (?1, ?2, ?3, 'Ferret for Firefox (Windows)', 'windows', 1, ?4, ?5)",
+        params![
+            device.as_slice(),
+            member.user_id,
+            [0x52u8; 32].as_slice(),
+            NOW + 1_300,
+            NOW + 1_360
+        ],
+    );
+    run(
+        &conn,
+        "INSERT INTO ferret_refresh \
+         (token_hash, device_id, prev_hash, issued_at, idle_expires_at, abs_expires_at) \
+         VALUES (?1, ?2, NULL, ?3, ?4, ?5)",
+        params![
+            [0x63u8; 32].as_slice(),
+            device.as_slice(),
+            NOW + 1_300,
+            NOW + 87_700,
+            NOW + 2_593_300
+        ],
+    );
+    run(
+        &conn,
+        "INSERT INTO ferret_access (token_hash, device_id, expires_at) VALUES (?1, ?2, ?3)",
+        params![[0x72u8; 32].as_slice(), device.as_slice(), NOW + 2_200],
+    );
+
+    // Its sessions: one of the vault, and one that ended.
+    for (n, revoked) in [(5u8, None), (6, Some(NOW + 1_500))] {
+        run(
+            &conn,
+            "INSERT INTO ferret_sessions \
+             (sid_hash, user_id, issued_at, origin, device_id, device_name, scope, last_seen, \
+              revoked_at) \
+             VALUES (?1, ?2, ?3, 'vault', ?4, 'another browser', 'full', ?5, ?6)",
+            params![
+                [n; 32].as_slice(),
+                member.user_id,
+                NOW + 1_400,
+                id16(0xd0, n).as_slice(),
+                NOW + 1_401,
+                revoked
+            ],
+        );
+    }
+
+    // The account log: what was done to each account, by every actor.
+    for (user, at, kind, actor, name) in [
+        (
+            member.user_id,
+            NOW + 1_000,
+            "account_created",
+            "account",
+            "",
+        ),
+        (
+            member.user_id,
+            NOW + 1_700,
+            "account_disabled",
+            "admin",
+            "user1@example.com",
+        ),
+        (
+            member.user_id,
+            NOW + 1_800,
+            "account_enabled",
+            "admin",
+            "user1@example.com",
+        ),
+        (
+            admin.user_id,
+            NOW + 1_900,
+            "sign_in_code_issued",
+            "server_command",
+            "",
+        ),
+        (admin.user_id, NOW + 2_000, "server_restored", "server", ""),
+    ] {
+        run(
+            &conn,
+            "INSERT INTO ferret_account_events (user_id, at, kind, actor, actor_name) \
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![user, at, kind, actor, name],
+        );
+    }
+    (conn, admin, member)
 }

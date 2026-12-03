@@ -32,9 +32,12 @@
 //!   caller to announce after the commit.
 //! * [`delete`] removes a disabled account for good, once a good backup set
 //!   was made after its last `account_disabled`. It is the one action with no
-//!   event: the account's log goes with it (the tables cascade), so it writes
-//!   one line to the server's log instead, with the administrator's and the
-//!   account's ids and the time, never the e-mail.
+//!   event of its own: the account's log goes with it (the tables cascade),
+//!   so it writes one line to the server's log instead, with the
+//!   administrator's and the account's ids and the time, never the e-mail.
+//!   Its shares end with it, and in the same transaction every account that
+//!   shared with it or received from it gets `shares_ended`
+//!   (`sharing::lifecycle::end_for_deleted`).
 //!
 //! Spec: Fase 1 § 11 ("The acting account and the target", "Every action on
 //! another account writes its event in the same transaction as the change",
@@ -54,6 +57,8 @@ use crate::accounts::log::{self, Actor, EventKind};
 use crate::admin::codes::IssuedCode;
 use crate::auth::session::{Ended, end_all_credentials};
 use crate::error::StoreError;
+use crate::ids::VaultId;
+use crate::sharing::lifecycle;
 
 /// Why an action on an account was not taken.
 #[derive(Debug)]
@@ -489,8 +494,12 @@ pub fn backed_up_after(disabled_at: Option<i64>, last_good_backup: Option<i64>) 
 
 /// Deletes the account `target` for good for `by`: its kit user, and with it
 /// (the tables cascade) the account, its vault with every item, its unlock
-/// methods, its sessions, devices and tokens, its codes and its log. Nothing
-/// of another account is touched.
+/// methods, its sessions, devices and tokens, its codes, its log, and its
+/// user keys, contact book and shares both ways. Of another account only
+/// what sharing says is touched: each account that shared with it or
+/// received from it gets `shares_ended` by `by` in its log, once, and every
+/// item the deleted account received is marked `rekey_due` for its sharer
+/// (`sharing::lifecycle::end_for_deleted`), in the same transaction.
 ///
 /// In one `BEGIN IMMEDIATE`, in this order, each refusal leaving everything
 /// as it was:
@@ -506,10 +515,13 @@ pub fn backed_up_after(disabled_at: Option<i64>, last_good_backup: Option<i64>) 
 /// * `typed_email`, normalized as a sign-in name is, is the account's e-mail
 ///   ([`ActionError::EmailMismatch`]).
 ///
-/// The one action with no event, since the log goes with the account: after
-/// the commit one line goes to the server's log with the administrator's id,
-/// the account's id and the time, never the e-mail.
-/// Renewing the pre-login policy is the caller's.
+/// The one action with no event of its own, since the log goes with the
+/// account: after the commit one line goes to the server's log with the
+/// administrator's id, the account's id, the time and how many accounts its
+/// shares ended for, never an e-mail.
+/// Returns the vaults of the accounts whose shares with it ended, for the
+/// caller to tell (`shared`) after the commit. Renewing the pre-login policy
+/// is the caller's.
 pub fn delete(
     conn: &mut Connection,
     target: i64,
@@ -517,7 +529,7 @@ pub fn delete(
     typed_email: &str,
     last_good_backup: Option<i64>,
     now: i64,
-) -> Result<(), ActionError> {
+) -> Result<Vec<VaultId>, ActionError> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let admin = require_page_admin(&tx, by)?;
     let user = self::target(&tx, by, target)?.require_disabled()?;
@@ -528,17 +540,21 @@ pub fn delete(
     if typed.as_str() != user.email {
         return Err(ActionError::EmailMismatch);
     }
+    let wake = lifecycle::end_for_deleted(&tx, user.user_id, by, now)?;
     if tx.execute("DELETE FROM users WHERE id = ?1", params![user.user_id])? != 1 {
         return Err(ActionError::NotFound);
     }
     tx.commit()?;
+    // The deletion's one line, the only trace of the account: ids, the time
+    // and how many accounts its shares ended for, never an e-mail.
     tracing::info!(
         admin = admin,
         user_id = user.user_id,
         at = now,
+        shares_ended_for = wake.len(),
         "an account was deleted"
     );
-    Ok(())
+    Ok(wake)
 }
 
 /// The active administrator with the lowest id.

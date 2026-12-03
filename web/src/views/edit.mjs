@@ -83,7 +83,9 @@ const TOTP_REFUSALS = new Set(["malformed_otpauth", "too_large", "invalid_input"
  *   generatorStore?: ReturnType<typeof createOptionsStore>,
  *   clock?: import("./totpTicker.mjs").Clock,
  *   hosts?: string[],
- * }} options `id` is null for a new item; `tracker` is told about the form's unsaved edits (the sync service);
+ *   generateNow?: boolean,
+ * }} options `id` is null for a new item; `generateNow` fills the password with a new one from the generator as the form opens
+ *   ("Change password now" after a share was stopped: the person had seen the old one); `tracker` is told about the form's unsaved edits (the sync service);
  *   `initialPassword` is a password the generator page left for a new item; `generatorStore` holds the generator's options;
  *   `clock` is the page's clock (the preview code is made for its time); `hosts` are the names of this server's host (the page's
  *   own by default), for the warning about keeping Ferret's own one-time password here
@@ -91,7 +93,7 @@ const TOTP_REFUSALS = new Set(["malformed_otpauth", "too_large", "invalid_input"
  */
 export async function editView({
   engine, client, id, t, go = () => {}, touch = () => true, scope, tracker, locale, initialPassword = null, generatorStore = createOptionsStore(),
-  clock = realClock, hosts = [globalThis.location?.hostname ?? "", globalThis.location?.host ?? ""],
+  clock = realClock, hosts = [globalThis.location?.hostname ?? "", globalThis.location?.host ?? ""], generateNow = false,
 }) {
   const root = el("section", { class: "edit-view", "data-role": "edit" });
 
@@ -489,7 +491,9 @@ export async function editView({
 
   /** Counts the calls to the generator: a reply that is not the newest, or comes after the form was saved or wiped, is dropped. */
   let generating = 0;
-  generate.addEventListener("click", async () => {
+  generate.addEventListener("click", () => fillGenerated());
+  /** Fills the password input with a new value from the generator, and shows it. */
+  async function fillGenerated() {
     if (frozen || settled || !touch()) return;
     generating += 1;
     const mine = generating;
@@ -504,7 +508,7 @@ export async function editView({
       if (mine !== generating || settled) return;
       showError(GENERATOR_ERRORS.includes(codeOf(error)) ? t("generator.error.options") : describeError(t, error));
     }
-  });
+  }
 
   /** The form was saved or wiped: it holds nothing to lose any more. */
   let settled = false;
@@ -748,5 +752,10 @@ export async function editView({
 
   wipeWith(scope);
   trackWith(tracker);
+  // "Change password now": the form opens with a new password in it, shown, and the focus on it, so the user can save it
+  // here and at the service.
+  if (generateNow && id !== null && canGenerate) {
+    void fillGenerated().then(() => /** @type {any} */ (password.input).focus?.());
+  }
   return root;
 }

@@ -40,6 +40,11 @@ id_type!(
     /// Identifies an unlock method.
     MethodId
 );
+id_type!(
+    /// Identifies a share (delivery 2): 16 random bytes that the client of
+    /// the person who shares makes (Fase 1 § 4.4).
+    ShareId
+);
 
 impl ItemId {
     /// The reserved `item_id` of the manifest: 16 zero bytes.

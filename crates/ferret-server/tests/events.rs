@@ -191,12 +191,19 @@ async fn a_lagged_receiver_sends_sync() {
     // The runtime runs one thread: the stream's task does not run while this
     // loop does, so its receiver falls behind by more than the capacity, and
     // none of it was for this vault. It may have missed one, so it says sync.
+    // Both views of the channel (`sync` and `shared`) fell behind, and each
+    // counts as a hint of its kind, so a `shared` may come first: the order of
+    // the two is not fixed.
     for seq in 0..(CAPACITY * 3) {
         w.app
             .sync_events()
             .notify(other.vault, u64::try_from(seq).expect("a number"));
     }
-    let data = stream.event("sync", SECOND).await;
+    let data = match stream.next(SECOND).await {
+        Next::Frame(frame) if frame.is_event("sync") => frame.data(),
+        Next::Frame(frame) if frame.is_event("shared") => stream.event("sync", SECOND).await,
+        other => panic!("expected the event sync (or shared before it), got {other:?}"),
+    };
     assert_eq!(data, json!({"seq": 9}));
 }
 
@@ -1291,4 +1298,233 @@ async fn a_cookie_stream_with_a_token_header_is_400() {
         assert_eq!(refused.error().await, "bad_request");
     }
     assert_eq!(live_streams(&w.app).await, 0);
+}
+
+// ------------------------------------------------------------------ sharing
+
+/// The stream of `who`'s device, by its token, after its hello.
+async fn device_stream(app: &TestApp, who: &support::sharing::Party) -> Stream {
+    let req = who
+        .m
+        .device
+        .token_req(app, axum::http::Method::GET, "/api/sync/events");
+    let mut stream = app.open_stream(req.build()).await;
+    assert_eq!(stream.status, StatusCode::OK);
+    stream.event("hello", SECOND).await;
+    stream.quiet(Duration::from_millis(50)).await;
+    stream
+}
+
+#[tokio::test]
+async fn an_edit_by_the_sharer_wakes_the_recipients_streams_with_shared() {
+    use ferret_core::sharing::sign_shared_row;
+    use support::sharing::{By, ROW_SIG, party, row_of, row_sig_body, send, share, write};
+    use support::sync::item;
+
+    let app = support::device::device_app().await;
+    let alice = party(&app, 1).await;
+    let bob = party(&app, 2).await;
+    let one = item(1);
+    let first = write(&app, &alice, one, None, "one").await;
+    let mut bobs = device_stream(&app, &bob).await;
+    let mut alices = device_stream(&app, &alice).await;
+
+    // The share itself is news for Bob: `shared`, with no data.
+    share(&app, &alice, By::Session, one, &first, &bob, [0x42; 16]).await;
+    match bobs.next(SECOND).await {
+        Next::Frame(frame) => {
+            assert!(frame.is_event("shared"), "{frame:?}");
+            assert_eq!(frame.data(), json!({}));
+        }
+        other => panic!("expected shared, got {other:?}"),
+    }
+    bobs.quiet(SHORT).await;
+    alices.quiet(SHORT).await;
+
+    // An edit that is not signed yet tells Bob nothing; Alice's own streams
+    // get `sync` as before.
+    let second = write(&app, &alice, one, Some(&first), "edited").await;
+    bobs.quiet(SHORT).await;
+    assert!(alices.event("sync", SECOND).await["seq"].is_u64());
+
+    // Its signature is: `shared` for Bob, nothing new for Alice.
+    let signed = sign_shared_row(
+        &alice.m.client.vault,
+        &alice.sharer_keys(),
+        &row_of(one, &second),
+    )
+    .expect("a signature");
+    let res = send(
+        &app,
+        &alice.m,
+        By::Session,
+        axum::http::Method::PUT,
+        ROW_SIG,
+        Some(&row_sig_body(one, &signed)),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    assert_eq!(bobs.event("shared", SECOND).await, json!({}));
+    bobs.quiet(SHORT).await;
+    alices.quiet(SHORT).await;
+}
+
+#[tokio::test]
+async fn an_unshared_write_wakes_no_other_vault() {
+    use support::sharing::{By, party, share, write};
+    use support::sync::item;
+
+    let app = support::device::device_app().await;
+    let alice = party(&app, 1).await;
+    let bob = party(&app, 2).await;
+    let (shared, own) = (item(1), item(2));
+    let first = write(&app, &alice, shared, None, "shared").await;
+    share(&app, &alice, By::Session, shared, &first, &bob, [0x43; 16]).await;
+    let mut bobs = device_stream(&app, &bob).await;
+    let mut alices = device_stream(&app, &alice).await;
+
+    // A write of an item that is not shared, and a new one: `sync` for Alice,
+    // nothing for Bob.
+    write(&app, &alice, own, None, "own").await;
+    assert!(alices.event("sync", SECOND).await["seq"].is_u64());
+    alices.quiet(SHORT).await;
+    bobs.quiet(SHORT).await;
+}
+
+#[tokio::test]
+async fn a_stop_and_a_tombstone_wake_the_recipients_with_shared() {
+    use axum::http::Method;
+    use support::sharing::{
+        By, STOP, blob, exec, fresh_idem, item_path, make_rekey, party, send, share, stop_body,
+        tomb_write, write,
+    };
+    use support::sync::{as_op, item};
+
+    let app = support::device::device_app().await;
+    let alice = party(&app, 1).await;
+    let bob = party(&app, 2).await;
+    let carol = party(&app, 3).await;
+    let (one, two, three) = (item(1), item(2), item(3));
+    let first = write(&app, &alice, one, None, "one").await;
+    let second = write(&app, &alice, two, None, "two").await;
+    let third = write(&app, &alice, three, None, "three").await;
+    share(&app, &alice, By::Session, one, &first, &bob, [0x51; 16]).await;
+    share(&app, &alice, By::Session, one, &first, &carol, [0x52; 16]).await;
+    share(&app, &alice, By::Session, two, &second, &bob, [0x53; 16]).await;
+    share(&app, &alice, By::Session, three, &third, &carol, [0x54; 16]).await;
+    exec(
+        &app,
+        "UPDATE ferret_shares SET paused_at = 5 WHERE share_id = ?1",
+        vec![blob(&[0x52; 16])],
+    )
+    .await;
+    let mut bobs = device_stream(&app, &bob).await;
+    let mut carols = device_stream(&app, &carol).await;
+
+    // A stop of Carol's paused share with Bob's resealed: both hear it.
+    let rekey = make_rekey(&alice, one, &first, &[(&bob, [0x51; 16])]);
+    let res = send(
+        &app,
+        &alice.m,
+        By::Session,
+        Method::POST,
+        STOP,
+        Some(&stop_body(one, &[[0x52; 16]], &rekey, 1, fresh_idem())),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    assert_eq!(bobs.event("shared", SECOND).await, json!({}));
+    assert_eq!(carols.event("shared", SECOND).await, json!({}));
+    bobs.quiet(SHORT).await;
+    carols.quiet(SHORT).await;
+
+    // A tombstone by PUT ends Bob's share of item two: Bob hears it, Carol
+    // does not.
+    let res = send(
+        &app,
+        &alice.m,
+        By::Session,
+        Method::PUT,
+        &item_path(two),
+        Some(&tomb_write(&alice, two, 1)),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    assert_eq!(bobs.event("shared", SECOND).await, json!({}));
+    carols.quiet(SHORT).await;
+    bobs.quiet(SHORT).await;
+
+    // A tombstone in a batch ends Carol's share of item three.
+    let res = send(
+        &app,
+        &alice.m,
+        By::Device,
+        Method::POST,
+        "/api/sync/batch",
+        Some(&json!({ "ops": [as_op(three, &tomb_write(&alice, three, 1))] })),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    assert_eq!(res.json()["results"][0]["status"], json!(200));
+    assert_eq!(carols.event("shared", SECOND).await, json!({}));
+    bobs.quiet(SHORT).await;
+    carols.quiet(SHORT).await;
+}
+
+#[tokio::test]
+async fn a_resume_wakes_the_resumed_and_resealed_recipients_and_the_sharer_hears_sync() {
+    use axum::http::Method;
+    use support::sharing::{
+        By, blob, exec, fresh_idem, make_rekey, party, resume_body, resume_path, send, share, write,
+    };
+    use support::sync::item;
+
+    let app = support::device::device_app().await;
+    let alice = party(&app, 1).await;
+    let bob = party(&app, 2).await;
+    let carol = party(&app, 3).await;
+    let dave = party(&app, 4).await;
+    let one = item(1);
+    let first = write(&app, &alice, one, None, "one").await;
+    share(&app, &alice, By::Session, one, &first, &bob, [0x61; 16]).await;
+    share(&app, &alice, By::Session, one, &first, &carol, [0x62; 16]).await;
+    share(&app, &alice, By::Session, one, &first, &dave, [0x63; 16]).await;
+    exec(
+        &app,
+        "UPDATE ferret_shares SET paused_at = 5 WHERE share_id IN (?1, ?2)",
+        vec![blob(&[0x61; 16]), blob(&[0x63; 16])],
+    )
+    .await;
+    let mut alices = device_stream(&app, &alice).await;
+    let mut bobs = device_stream(&app, &bob).await;
+    let mut carols = device_stream(&app, &carol).await;
+    let mut daves = device_stream(&app, &dave).await;
+
+    // Bob's share is resumed with Carol's active one sealed again: both hear
+    // `shared`, the sharer's own stream hears `sync` of the write, and Dave,
+    // whose share stays paused, hears nothing.
+    let rekey = make_rekey(
+        &alice,
+        one,
+        &first,
+        &[(&bob, [0x61; 16]), (&carol, [0x62; 16])],
+    );
+    let res = send(
+        &app,
+        &alice.m,
+        By::Session,
+        Method::POST,
+        &resume_path(&[0x61; 16]),
+        Some(&resume_body(one, &rekey, 1, fresh_idem())),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+    let seq = res.json()["seq"].clone();
+    assert_eq!(bobs.event("shared", SECOND).await, json!({}));
+    assert_eq!(carols.event("shared", SECOND).await, json!({}));
+    assert_eq!(alices.event("sync", SECOND).await["seq"], seq);
+    daves.quiet(SHORT).await;
+    bobs.quiet(SHORT).await;
+    carols.quiet(SHORT).await;
+    alices.quiet(SHORT).await;
 }

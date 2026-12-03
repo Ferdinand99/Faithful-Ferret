@@ -2699,6 +2699,852 @@ pub struct AccountEventsRes {
     pub more: bool,
 }
 
+// ------------------------------------------------------------------ sharing
+//
+// The shapes of the sharing routes (`/api/sharing/*`, Spec: Fase 1 § 8.9).
+// `keys` in an answer is always the public part ([`UserKeysJson`]); only the
+// caller's own `keys/self` carries `keys_wrap`. The fields of the user keys
+// refuse a wrong size with `user_keys_invalid` (§ 4.6); every other field of
+// these shapes refuses a wrong value with `bad_request`, a contact book that is
+// too large with `too_large`.
+
+/// The length of the seal of an item key to a recipient (`ik_seal`): HPKE's
+/// `enc` (32), the item key sealed (32) and its tag (16).
+pub const IK_SEAL_LEN: usize = 80;
+
+/// The length of the sealed seeds of the user keys (`keys_wrap`): nonce 24,
+/// the two seeds 64, tag 16.
+pub const KEYS_WRAP_LEN: usize = 104;
+
+/// The length of an Ed25519 signature: `self_sig`, `grant_sig` and `row_sig`.
+pub const SIGNATURE_LEN: usize = 64;
+
+/// The length of the commitment to an item key (`ik_commit`).
+pub const IK_COMMIT_LEN: usize = 32;
+
+/// The largest `key_generation`: 2^32 - 1. The smallest is 1.
+pub const MAX_KEY_GENERATION: u64 = 4_294_967_295;
+
+/// The most recipients one item is shared with. A stop or a re-key names at
+/// most this many shares in `stop` and `reseal` together.
+pub const MAX_RECIPIENTS_PER_ITEM: usize = 10;
+
+/// The most shares one account makes, and the most in its outgoing list.
+pub const MAX_SHARES_OUT: usize = 1_000;
+
+/// The most shares one account receives, and the most in its inbox.
+pub const MAX_SHARES_IN: usize = 1_000;
+
+/// The most shares one account makes to one other account, so that no one
+/// sharer can fill a recipient's inbox (`413 pair_quota_exceeded`). A
+/// recipient who does not want what someone shares removes them as a
+/// contact: their shares then stay hidden (no recipient route ends a share).
+pub const MAX_SHARES_PER_PAIR: usize = 200;
+
+/// The most items in the outgoing list: the items of the account that are or
+/// were shared, at most the item quota of an account (§ 8.2).
+pub const MAX_OUTGOING_ITEMS: usize = 10_000;
+
+/// The largest contact book the server stores, in bytes.
+pub const MAX_CONTACTS_BLOB: usize = 65_536;
+
+/// The longest e-mail on the wire, in bytes (the limit of an address; the
+/// core's contact book holds the same).
+pub const MAX_EMAIL_BYTES: usize = 254;
+
+/// The code of the answer to a row that waits for the sharer's signature.
+pub const ROW_UNSIGNED: &str = "row_unsigned";
+
+/// A `#[serde(with = ...)]` module for a `[u8; N]`.
+macro_rules! fixed_array_b64 {
+    ($(#[$meta:meta])* $name:ident, $len:expr, $code:literal) => {
+        $(#[$meta])*
+        pub mod $name {
+            use super::{Deserialize, Deserializer, Serializer, b64url, de};
+
+            /// Writes the bytes as base64url.
+            pub fn serialize<S: Serializer>(
+                bytes: &[u8; $len],
+                serializer: S,
+            ) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(&b64url::encode(bytes))
+            }
+
+            /// Reads strict base64url of exactly the size; another size, and
+            /// text that is not base64url, is refused with the code of the
+            /// field.
+            pub fn deserialize<'de, D: Deserializer<'de>>(
+                deserializer: D,
+            ) -> Result<[u8; $len], D::Error> {
+                let text = String::deserialize(deserializer)?;
+                let bytes = b64url::decode(&text)
+                    .map_err(|_| de::Error::custom(concat!($code, ": not base64url")))?;
+                let got = bytes.len();
+                <[u8; $len]>::try_from(bytes).map_err(|_| {
+                    de::Error::custom(format_args!(
+                        "{}: expected {} bytes, got {got}",
+                        $code, $len
+                    ))
+                })
+            }
+        }
+    };
+}
+
+fixed_array_b64!(
+    /// A public key of the user keys (`sign_public`, `seal_public`): 32
+    /// bytes, `user_keys_invalid`.
+    serde_user_public, 32, "user_keys_invalid"
+);
+fixed_array_b64!(
+    /// The self-signature of the user keys: 64 bytes, `user_keys_invalid`.
+    serde_self_sig, 64, "user_keys_invalid"
+);
+fixed_array_b64!(
+    /// The sealed seeds of the user keys: 104 bytes, `user_keys_invalid`.
+    serde_keys_wrap, 104, "user_keys_invalid"
+);
+fixed_array_b64!(
+    /// The seal of an item key to a recipient: 80 bytes, `bad_request`.
+    serde_ik_seal, 80, "bad_request"
+);
+fixed_array_b64!(
+    /// A signature of a share or a row: 64 bytes, `bad_request`.
+    serde_signature, 64, "bad_request"
+);
+
+/// Reads a `key_generation`: a whole number of 1 to [`MAX_KEY_GENERATION`].
+/// A value that is no wire integer is `bad_request`; one out of the range
+/// carries `code`.
+fn generation<'de, D: Deserializer<'de>>(deserializer: D, code: &str) -> Result<u64, D::Error> {
+    let value = u64::deserialize(deserializer)?;
+    if value > MAX_JSON_INT {
+        return Err(de::Error::custom("integer larger than 2^53 - 1"));
+    }
+    if value == 0 || value > MAX_KEY_GENERATION {
+        return Err(de::Error::custom(format_args!(
+            "{code}: key_generation is 1 to 2^32 - 1"
+        )));
+    }
+    Ok(value)
+}
+
+/// `deserialize_with = "user_key_generation::deserialize"`: the generation of
+/// the user keys, 1 to [`MAX_KEY_GENERATION`], else `user_keys_invalid`.
+pub mod user_key_generation {
+    use super::{Deserializer, generation};
+
+    /// Reads the generation.
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+        generation(deserializer, "user_keys_invalid")
+    }
+}
+
+/// `deserialize_with = "key_generation::deserialize"`: the generation of a
+/// recipient's keys that a share is sealed to, 1 to [`MAX_KEY_GENERATION`],
+/// else `bad_request`.
+pub mod key_generation {
+    use super::{Deserializer, generation};
+
+    /// Reads the generation.
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+        generation(deserializer, "bad_request")
+    }
+}
+
+/// `deserialize_with = "revision::deserialize"`: the revision of a row, a
+/// whole number of 1 to [`MAX_JSON_INT`] (a row's first revision is 1), else
+/// `bad_request`.
+pub mod revision {
+    use super::{Deserialize, Deserializer, MAX_JSON_INT, de};
+
+    /// Reads a revision and refuses 0 and a number a JavaScript number cannot
+    /// hold.
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+        let value = u64::deserialize(deserializer)?;
+        if value == 0 || value > MAX_JSON_INT {
+            return Err(de::Error::custom("a revision is 1 to 2^53 - 1"));
+        }
+        Ok(value)
+    }
+}
+
+/// `deserialize_with = "email::deserialize"`: an e-mail of 1 to
+/// [`MAX_EMAIL_BYTES`] bytes. The server compares it as it compares a sign-in
+/// name; the wire only bounds it.
+pub mod email {
+    use super::{Deserialize, Deserializer, MAX_EMAIL_BYTES, de};
+
+    /// Reads an e-mail and refuses an empty or a long one.
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+        let email = String::deserialize(deserializer)?;
+        if email.is_empty() || email.len() > MAX_EMAIL_BYTES {
+            return Err(de::Error::custom("an e-mail has 1 to 254 bytes"));
+        }
+        Ok(email)
+    }
+}
+
+/// Checks the size of a contact book: 1 to [`MAX_CONTACTS_BLOB`] bytes.
+fn contacts_blob_size(blob: Vec<u8>) -> Result<Vec<u8>, String> {
+    if blob.is_empty() {
+        return Err("bad_request: an empty contact book".to_string());
+    }
+    if blob.len() > MAX_CONTACTS_BLOB {
+        return Err(format!(
+            "too_large: a contact book has at most {MAX_CONTACTS_BLOB} bytes"
+        ));
+    }
+    Ok(blob)
+}
+
+/// `#[serde(with = "contacts_blob")]`: a contact book, base64url of 1 to
+/// [`MAX_CONTACTS_BLOB`] bytes; a larger one is `too_large`.
+pub mod contacts_blob {
+    use super::{Deserialize, Deserializer, Serializer, b64url, contacts_blob_size, de};
+
+    /// Writes the book as base64url.
+    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&b64url::encode(bytes))
+    }
+
+    /// Reads the book and refuses an empty or a large one.
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        let bytes = b64url::decode(&text).map_err(de::Error::custom)?;
+        contacts_blob_size(bytes).map_err(de::Error::custom)
+    }
+}
+
+/// `#[serde(with = "contacts_blob_opt")]`: [`contacts_blob`], or `null`. Pair
+/// it with `default` and `skip_serializing_if = "Option::is_none"`.
+pub mod contacts_blob_opt {
+    use super::{Deserialize, Deserializer, Serializer, b64url, contacts_blob_size, de};
+
+    /// Writes the book as base64url, or `null`.
+    pub fn serialize<S: Serializer>(
+        bytes: &Option<Vec<u8>>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        match bytes {
+            Some(bytes) => serializer.serialize_str(&b64url::encode(bytes)),
+            None => serializer.serialize_none(),
+        }
+    }
+
+    /// Reads the book, or `null`.
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Vec<u8>>, D::Error> {
+        Option::<String>::deserialize(deserializer)?
+            .map(|text| {
+                let bytes = b64url::decode(&text).map_err(de::Error::custom)?;
+                contacts_blob_size(bytes).map_err(de::Error::custom)
+            })
+            .transpose()
+    }
+}
+
+/// `deserialize_with = "capped::<_, T, MAX>"`: a list of at most `MAX`
+/// entries.
+pub fn capped<'de, D, T, const MAX: usize>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    let list = Vec::<T>::deserialize(deserializer)?;
+    if list.len() > MAX {
+        return Err(de::Error::custom(format_args!(
+            "a list of more than {MAX} entries"
+        )));
+    }
+    Ok(list)
+}
+
+/// `#[serde(with = "share_id_list")]`: the shares a stop ends, as ids, at most
+/// [`MAX_RECIPIENTS_PER_ITEM`].
+pub mod share_id_list {
+    use super::{Deserialize, Deserializer, MAX_RECIPIENTS_PER_ITEM, Serializer, de, hex16};
+
+    /// Writes the ids.
+    pub fn serialize<S: Serializer>(ids: &[[u8; 16]], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(ids.iter().map(hex16::encode))
+    }
+
+    /// Reads the ids and refuses a longer list.
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec<[u8; 16]>, D::Error> {
+        let texts = Vec::<String>::deserialize(deserializer)?;
+        if texts.len() > MAX_RECIPIENTS_PER_ITEM {
+            return Err(de::Error::custom("a stop names at most 10 shares"));
+        }
+        texts
+            .iter()
+            .map(|text| hex16::decode(text).map_err(de::Error::custom))
+            .collect()
+    }
+}
+
+/// `deserialize_with = "row_unsigned_code::deserialize"`: the `error` of a
+/// `row_unsigned` answer is that code and nothing else.
+pub mod row_unsigned_code {
+    use super::{Deserialize, Deserializer, ROW_UNSIGNED, de};
+
+    /// Reads the code and refuses any other text.
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+        let code = String::deserialize(deserializer)?;
+        if code != ROW_UNSIGNED {
+            return Err(de::Error::custom("error is not row_unsigned"));
+        }
+        Ok(code)
+    }
+}
+
+/// The public part of an account's user keys: what every answer that names
+/// another account's keys carries (`keys`, `sharer_keys`, `recipient_keys`).
+///
+/// Spec: Fase 1 § 4.5 (a key pair per user).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserKeysJson {
+    /// The generation of the keys, 1 to [`MAX_KEY_GENERATION`].
+    #[serde(deserialize_with = "user_key_generation::deserialize")]
+    pub key_generation: u64,
+    /// The Ed25519 public key that signs (`pk_s`).
+    #[serde(with = "serde_user_public")]
+    pub sign_public: [u8; 32],
+    /// The X25519 public key that item keys are sealed to (`pk_x`).
+    #[serde(with = "serde_user_public")]
+    pub seal_public: [u8; 32],
+    /// The self-signature over the account, the generation and `pk_x`.
+    #[serde(with = "serde_self_sig")]
+    pub self_sig: [u8; 64],
+}
+
+/// `GET /api/sharing/keys/self`: the caller's own user keys, with the seeds
+/// sealed under the vault key (`keys_wrap`) and the `vk_epoch` they are
+/// sealed under. The same shape is the body of `PUT /api/sharing/keys/self`
+/// ([`UserKeysPutReq`]).
+///
+/// Spec: Fase 1 § 4.5, § 4.6 (`user-keys.put`), § 8.9.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct UserKeysSelfRes {
+    /// The generation of the keys, 1 to [`MAX_KEY_GENERATION`].
+    #[serde(deserialize_with = "user_key_generation::deserialize")]
+    pub key_generation: u64,
+    /// The Ed25519 public key that signs.
+    #[serde(with = "serde_user_public")]
+    pub sign_public: [u8; 32],
+    /// The X25519 public key that item keys are sealed to.
+    #[serde(with = "serde_user_public")]
+    pub seal_public: [u8; 32],
+    /// The self-signature.
+    #[serde(with = "serde_self_sig")]
+    pub self_sig: [u8; 64],
+    /// The two seeds sealed under the vault key: [`KEYS_WRAP_LEN`] bytes.
+    #[serde(with = "serde_keys_wrap")]
+    pub keys_wrap: [u8; 104],
+    /// The epoch of the vault key the seeds are sealed under.
+    #[serde(deserialize_with = "u53::deserialize")]
+    pub vk_epoch: u64,
+}
+
+impl UserKeysSelfRes {
+    /// The public part, as another account sees it.
+    pub fn public(&self) -> UserKeysJson {
+        UserKeysJson {
+            key_generation: self.key_generation,
+            sign_public: self.sign_public,
+            seal_public: self.seal_public,
+            self_sig: self.self_sig,
+        }
+    }
+}
+
+/// `PUT /api/sharing/keys/self`, signed (`user-keys.put`): the fields of
+/// [`UserKeysSelfRes`]. `201` for the first keys, `200` for a rotation, with no
+/// body.
+pub type UserKeysPutReq = UserKeysSelfRes;
+
+/// `POST /api/sharing/lookup`: an exact e-mail, in the body only (never in a
+/// path, a query string or a log).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LookupReq {
+    /// The e-mail of the account to find, 1 to [`MAX_EMAIL_BYTES`] bytes.
+    #[serde(deserialize_with = "email::deserialize")]
+    pub email: String,
+}
+
+/// The `200` answer to [`LookupReq`]: the account and its public keys.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LookupRes {
+    /// The account.
+    #[serde(with = "serde_hex16")]
+    pub account_id: [u8; 16],
+    /// Its e-mail.
+    #[serde(deserialize_with = "email::deserialize")]
+    pub email: String,
+    /// Its public keys.
+    pub keys: UserKeysJson,
+}
+
+/// `GET /api/sharing/contacts`: the caller's contact book, or `rev` 0 and no
+/// blob when the account has none. Call [`ContactsRes::validate`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContactsRes {
+    /// The revision of the book; 0 when there is none.
+    #[serde(deserialize_with = "u53::deserialize")]
+    pub rev: u64,
+    /// The sealed book, at most [`MAX_CONTACTS_BLOB`] bytes.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        with = "contacts_blob_opt"
+    )]
+    pub blob: Option<Vec<u8>>,
+}
+
+impl ContactsRes {
+    /// Checks that a book is there exactly when `rev` is not 0. A failure is
+    /// `bad_request`.
+    pub fn validate(&self) -> Result<(), WireError> {
+        if (self.rev == 0) == self.blob.is_none() {
+            Ok(())
+        } else {
+            Err(WireError::Field("rev, blob"))
+        }
+    }
+}
+
+/// `PUT /api/sharing/contacts`: the book sealed for revision `base_rev + 1`,
+/// which the server stores exactly (`409 {current_rev}` when `base_rev` is not
+/// the stored revision, `413 too_large`).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContactsPutReq {
+    /// The revision the client built on; 0 for the first book.
+    #[serde(deserialize_with = "u53::deserialize")]
+    pub base_rev: u64,
+    /// The sealed book, 1 to [`MAX_CONTACTS_BLOB`] bytes.
+    #[serde(with = "contacts_blob")]
+    pub blob: Vec<u8>,
+}
+
+/// The `200` answer to [`ContactsPutReq`]: always `base_rev + 1`.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContactsPutRes {
+    /// The revision stored.
+    #[serde(deserialize_with = "revision::deserialize")]
+    pub rev: u64,
+}
+
+/// The `409` answer of the sharing routes whose write names a revision that is
+/// not the current one: a contact book, a share or a row signature.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CurrentRevRes {
+    /// The revision on the server.
+    #[serde(deserialize_with = "u53::deserialize")]
+    pub current_rev: u64,
+}
+
+/// `POST /api/sharing/shares`: the item key sealed to a confirmed recipient and
+/// signed, with the sharer's signature of the item's current row.
+///
+/// Spec: Fase 1 § 4.4 (sharing IK, the row signature), § 8.9 (making a share).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShareCreateReq {
+    /// The id the sharer's client made.
+    #[serde(with = "serde_hex16")]
+    pub share_id: [u8; 16],
+    /// The item, in the sharer's vault.
+    #[serde(with = "serde_hex16")]
+    pub item_id: [u8; 16],
+    /// The recipient's account.
+    #[serde(with = "serde_hex16")]
+    pub recipient_id: [u8; 16],
+    /// The generation of the recipient's keys the item key is sealed to.
+    #[serde(deserialize_with = "key_generation::deserialize")]
+    pub key_generation: u64,
+    /// The item key sealed to the recipient: [`IK_SEAL_LEN`] bytes.
+    #[serde(with = "serde_ik_seal")]
+    pub ik_seal: [u8; 80],
+    /// The sharer's signature of the grant.
+    #[serde(with = "serde_signature")]
+    pub grant_sig: [u8; 64],
+    /// The revision of the item the row signature covers.
+    #[serde(deserialize_with = "revision::deserialize")]
+    pub rev: u64,
+    /// The commitment to the item key the row is under.
+    #[serde(with = "serde_b32")]
+    pub ik_commit: [u8; 32],
+    /// The sharer's signature of the row.
+    #[serde(with = "serde_signature")]
+    pub row_sig: [u8; 64],
+}
+
+/// The `201` answer to [`ShareCreateReq`].
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ShareCreateRes {
+    /// The share that was made.
+    #[serde(with = "serde_hex16")]
+    pub share_id: [u8; 16],
+}
+
+/// One share of `GET /api/sharing/outgoing`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutgoingShareJson {
+    /// The share.
+    #[serde(with = "serde_hex16")]
+    pub share_id: [u8; 16],
+    /// The item shared.
+    #[serde(with = "serde_hex16")]
+    pub item_id: [u8; 16],
+    /// The recipient's account.
+    #[serde(with = "serde_hex16")]
+    pub recipient_id: [u8; 16],
+    /// The recipient's e-mail.
+    #[serde(deserialize_with = "email::deserialize")]
+    pub recipient_email: String,
+    /// The generation of the recipient's keys the share is sealed to.
+    #[serde(deserialize_with = "key_generation::deserialize")]
+    pub key_generation: u64,
+    /// The recipient's current public keys.
+    pub recipient_keys: UserKeysJson,
+    /// Whether a restore paused the share.
+    pub paused: bool,
+    /// When the share was made (Unix seconds).
+    #[serde(deserialize_with = "u53::deserialize")]
+    pub created_at: u64,
+}
+
+/// One item of `GET /api/sharing/outgoing`: an item of the caller's that is or
+/// was shared, with its newest signed revision.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutgoingItemJson {
+    /// The item.
+    #[serde(with = "serde_hex16")]
+    pub item_id: [u8; 16],
+    /// The newest revision that has the sharer's signature.
+    #[serde(deserialize_with = "revision::deserialize")]
+    pub signed_rev: u64,
+    /// The commitment to the item key of that revision.
+    #[serde(with = "serde_b32")]
+    pub ik_commit: [u8; 32],
+    /// Whether a share of the item ended without a re-key, so the client
+    /// re-keys it.
+    pub rekey_due: bool,
+}
+
+/// `GET /api/sharing/outgoing`: the caller's shares, at most
+/// [`MAX_SHARES_OUT`], and its items that are or were shared, at most
+/// [`MAX_OUTGOING_ITEMS`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct OutgoingRes {
+    /// The shares.
+    #[serde(deserialize_with = "capped::<_, OutgoingShareJson, MAX_SHARES_OUT>")]
+    pub shares: Vec<OutgoingShareJson>,
+    /// The items.
+    #[serde(deserialize_with = "capped::<_, OutgoingItemJson, MAX_OUTGOING_ITEMS>")]
+    pub items: Vec<OutgoingItemJson>,
+}
+
+/// One share of `GET /api/sharing/inbox`: an active share to the caller, with
+/// the item's newest signed revision and the sharer's current public keys.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InboxShareJson {
+    /// The share.
+    #[serde(with = "serde_hex16")]
+    pub share_id: [u8; 16],
+    /// The sharer's account.
+    #[serde(with = "serde_hex16")]
+    pub sharer_id: [u8; 16],
+    /// The sharer's vault, which the item's AAD names.
+    #[serde(with = "serde_hex16")]
+    pub sharer_vault_id: [u8; 16],
+    /// The sharer's e-mail, as the server has it (the client shows the one of
+    /// its contact book).
+    #[serde(deserialize_with = "email::deserialize")]
+    pub sharer_email: String,
+    /// The sharer's current public keys.
+    pub sharer_keys: UserKeysJson,
+    /// The item.
+    #[serde(with = "serde_hex16")]
+    pub item_id: [u8; 16],
+    /// The item's newest signed revision.
+    #[serde(deserialize_with = "revision::deserialize")]
+    pub rev: u64,
+    /// The generation of the caller's keys the item key is sealed to.
+    #[serde(deserialize_with = "key_generation::deserialize")]
+    pub key_generation: u64,
+    /// The item key sealed to the caller.
+    #[serde(with = "serde_ik_seal")]
+    pub ik_seal: [u8; 80],
+    /// The sharer's signature of the grant.
+    #[serde(with = "serde_signature")]
+    pub grant_sig: [u8; 64],
+    /// When the share was made (Unix seconds).
+    #[serde(deserialize_with = "u53::deserialize")]
+    pub created_at: u64,
+}
+
+/// `GET /api/sharing/inbox`: the active shares to the caller, at most
+/// [`MAX_SHARES_IN`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct InboxRes {
+    /// The shares.
+    #[serde(deserialize_with = "capped::<_, InboxShareJson, MAX_SHARES_IN>")]
+    pub shares: Vec<InboxShareJson>,
+}
+
+/// `GET /api/sharing/rows/{share_id}`: the item's current row when it is its
+/// newest signed revision, with the sharer's signature.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SharedRowRes {
+    /// The share.
+    #[serde(with = "serde_hex16")]
+    pub share_id: [u8; 16],
+    /// The item.
+    #[serde(with = "serde_hex16")]
+    pub item_id: [u8; 16],
+    /// The revision of the row.
+    #[serde(deserialize_with = "revision::deserialize")]
+    pub rev: u64,
+    /// The envelope.
+    #[serde(with = "serde_b64")]
+    pub blob: Vec<u8>,
+    /// The item tag of the row (under the sharer's `K_head`).
+    #[serde(with = "serde_b32")]
+    pub tag: [u8; 32],
+    /// The commitment to the item key the row is under.
+    #[serde(with = "serde_b32")]
+    pub ik_commit: [u8; 32],
+    /// The sharer's signature of the row.
+    #[serde(with = "serde_signature")]
+    pub row_sig: [u8; 64],
+}
+
+/// The `409` answer of `GET /api/sharing/rows/{share_id}` while a newer write
+/// waits for the sharer's signature: keep what you have.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RowUnsignedRes {
+    /// Always [`ROW_UNSIGNED`].
+    #[serde(deserialize_with = "row_unsigned_code::deserialize")]
+    pub error: String,
+    /// The newest signed revision.
+    #[serde(deserialize_with = "revision::deserialize")]
+    pub signed_rev: u64,
+}
+
+impl RowUnsignedRes {
+    /// The answer for `signed_rev`.
+    pub fn new(signed_rev: u64) -> Self {
+        Self {
+            error: ROW_UNSIGNED.to_string(),
+            signed_rev,
+        }
+    }
+}
+
+/// The write of a stop, a re-key or a resume: the item under a new item key,
+/// as an ordinary live write (§ 8.2).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StopWriteJson {
+    /// The revision the client built on.
+    #[serde(deserialize_with = "u53::deserialize")]
+    pub base_rev: u64,
+    /// The envelope.
+    #[serde(with = "serde_b64")]
+    pub blob: Vec<u8>,
+    /// The item tag.
+    #[serde(with = "serde_b32")]
+    pub tag: [u8; 32],
+    /// Makes a retry of this request safe.
+    #[serde(with = "serde_hex16")]
+    pub idem: [u8; 16],
+}
+
+/// A share that a stop, a re-key or a resume keeps: the new item key sealed to
+/// its recipient, at the generation the recipient is confirmed at.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResealJson {
+    /// The share.
+    #[serde(with = "serde_hex16")]
+    pub share_id: [u8; 16],
+    /// The generation of the recipient's keys the new item key is sealed to.
+    #[serde(deserialize_with = "key_generation::deserialize")]
+    pub key_generation: u64,
+    /// The new item key sealed to the recipient.
+    #[serde(with = "serde_ik_seal")]
+    pub ik_seal: [u8; 80],
+    /// The sharer's signature of the new grant.
+    #[serde(with = "serde_signature")]
+    pub grant_sig: [u8; 64],
+}
+
+/// Checks the shares a stop, a re-key or a resume names: at most
+/// [`MAX_RECIPIENTS_PER_ITEM`] in all, each once.
+fn shares_are_distinct(stop: &[[u8; 16]], reseal: &[ResealJson]) -> Result<(), WireError> {
+    if stop.len() + reseal.len() > MAX_RECIPIENTS_PER_ITEM {
+        return Err(WireError::Field("stop, reseal"));
+    }
+    let mut ids: Vec<&[u8; 16]> = stop
+        .iter()
+        .chain(reseal.iter().map(|r| &r.share_id))
+        .collect();
+    ids.sort_unstable();
+    if ids.windows(2).any(|pair| pair[0] == pair[1]) {
+        return Err(WireError::Field("stop, reseal"));
+    }
+    Ok(())
+}
+
+/// `POST /api/sharing/stop`: the shares in `stop` end, the item is written
+/// under a new item key and signed, and every other active share of it is
+/// sealed again (`reseal`). With an empty `stop` it is a re-key. Call
+/// [`StopReq::validate`].
+///
+/// Spec: Fase 1 § 4.4 (re-key), § 8.9 (stopping a share, and re-keying).
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StopReq {
+    /// The item.
+    #[serde(with = "serde_hex16")]
+    pub item_id: [u8; 16],
+    /// The shares that end; empty for a re-key.
+    #[serde(with = "share_id_list")]
+    pub stop: Vec<[u8; 16]>,
+    /// The item under the new item key.
+    pub write: StopWriteJson,
+    /// The commitment to the new item key.
+    #[serde(with = "serde_b32")]
+    pub ik_commit: [u8; 32],
+    /// The sharer's signature of the new row.
+    #[serde(with = "serde_signature")]
+    pub row_sig: [u8; 64],
+    /// The shares that stay, sealed again.
+    #[serde(deserialize_with = "capped::<_, ResealJson, MAX_RECIPIENTS_PER_ITEM>")]
+    pub reseal: Vec<ResealJson>,
+}
+
+impl StopReq {
+    /// Checks that `stop` and `reseal` name at most
+    /// [`MAX_RECIPIENTS_PER_ITEM`] shares together, each once. Whether they
+    /// are exactly the item's active shares is the server's to check
+    /// (`409 shares_changed`). A failure is `bad_request`.
+    pub fn validate(&self) -> Result<(), WireError> {
+        shares_are_distinct(&self.stop, &self.reseal)
+    }
+}
+
+/// `POST /api/sharing/shares/{share_id}/resume`: the body of a re-key, with the
+/// resumed share in `reseal`. Call [`ResumeReq::validate`].
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ResumeReq {
+    /// The item.
+    #[serde(with = "serde_hex16")]
+    pub item_id: [u8; 16],
+    /// The item under the new item key.
+    pub write: StopWriteJson,
+    /// The commitment to the new item key.
+    #[serde(with = "serde_b32")]
+    pub ik_commit: [u8; 32],
+    /// The sharer's signature of the new row.
+    #[serde(with = "serde_signature")]
+    pub row_sig: [u8; 64],
+    /// The resumed share and every other active share, sealed again.
+    #[serde(deserialize_with = "capped::<_, ResealJson, MAX_RECIPIENTS_PER_ITEM>")]
+    pub reseal: Vec<ResealJson>,
+}
+
+impl ResumeReq {
+    /// Checks that `reseal` names 1 to [`MAX_RECIPIENTS_PER_ITEM`] shares, each
+    /// once (the resumed share is one of them). A failure is `bad_request`.
+    pub fn validate(&self) -> Result<(), WireError> {
+        if self.reseal.is_empty() {
+            return Err(WireError::Field("reseal"));
+        }
+        shares_are_distinct(&[], &self.reseal)
+    }
+}
+
+/// The `200` answer to a stop, a re-key or a resume: the write's new revision
+/// and its sequence number.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct StopRes {
+    /// The new revision.
+    #[serde(deserialize_with = "revision::deserialize")]
+    pub rev: u64,
+    /// The sequence number of the change.
+    #[serde(deserialize_with = "u53::deserialize")]
+    pub seq: u64,
+}
+
+/// `PUT /api/sharing/row-sig`: the sharer's signature of a revision of a shared
+/// item, after an ordinary write. `200` with no body, `404`, `409
+/// {current_rev}`, `422 row_sig_invalid`.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RowSigReq {
+    /// The item.
+    #[serde(with = "serde_hex16")]
+    pub item_id: [u8; 16],
+    /// The revision signed.
+    #[serde(deserialize_with = "revision::deserialize")]
+    pub rev: u64,
+    /// The commitment to the item key the row is under.
+    #[serde(with = "serde_b32")]
+    pub ik_commit: [u8; 32],
+    /// The signature.
+    #[serde(with = "serde_signature")]
+    pub row_sig: [u8; 64],
+}
+
+redacted_debug!(
+    UserKeysJson,
+    UserKeysSelfRes,
+    LookupReq,
+    LookupRes,
+    ContactsRes,
+    ContactsPutReq,
+    ContactsPutRes,
+    CurrentRevRes,
+    ShareCreateReq,
+    ShareCreateRes,
+    OutgoingShareJson,
+    OutgoingItemJson,
+    OutgoingRes,
+    InboxShareJson,
+    InboxRes,
+    SharedRowRes,
+    RowUnsignedRes,
+    StopWriteJson,
+    ResealJson,
+    StopReq,
+    ResumeReq,
+    StopRes,
+    RowSigReq,
+);
+
 redacted_debug!(
     InviteToken,
     InviteCheckReq,
@@ -2827,4 +3673,12 @@ pub const ERROR_CODES: &[&str] = &[
     "device_revoked",
     "invite_invalid",
     "email_taken",
+    "no_sharing_keys",
+    "key_changed",
+    "shares_changed",
+    "row_unsigned",
+    "grant_invalid",
+    "row_sig_invalid",
+    "user_keys_invalid",
+    "pair_quota_exceeded",
 ];

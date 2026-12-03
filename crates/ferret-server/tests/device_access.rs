@@ -822,8 +822,9 @@ async fn handoff_reauth_reconcile_and_sensitive_routes_refuse_a_token() {
     let app = device_app().await;
     let (_client, device) = signed_in(&app, 1, 1).await;
     let before = replay_len(&app);
+    // `POST /api/auth/challenge` takes a token since delivery 2, for the
+    // upload of the user keys only (tests/sharing_keys.rs).
     for (method, path, origin) in [
-        (Method::POST, "/api/auth/challenge", false),
         (Method::POST, "/api/auth/handoff", true),
         (Method::GET, "/api/auth/session", false),
         (Method::POST, "/api/auth/opaque/reregister/start", false),
@@ -989,13 +990,27 @@ fn caller_routes() -> (Vec<String>, Vec<String>) {
 }
 
 #[test]
-fn only_the_sync_routes_take_a_token() {
-    // The sync routes and nothing else: a new route that takes a token must
-    // be added here on purpose, and every other route stays closed.
+fn only_the_sync_vault_read_and_sharing_routes_take_a_token() {
+    // The sync routes, the two vault reads and the sharing routes, and
+    // nothing else: a new route that takes a token must be added here on
+    // purpose, and every other route stays closed. These 22 handlers and the
+    // challenge are the 23 routes that take a token (§ 8.2).
     let (routes, files) = caller_routes();
     assert_eq!(
         routes,
         [
+            "sharing/contacts.rs::get_contacts",
+            "sharing/contacts.rs::put_contacts",
+            "sharing/inbox.rs::get_inbox",
+            "sharing/inbox.rs::get_row",
+            "sharing/keys.rs::get_keys",
+            "sharing/keys.rs::put_keys",
+            "sharing/lookup.rs::lookup",
+            "sharing/shares.rs::get_outgoing",
+            "sharing/shares.rs::post_resume",
+            "sharing/shares.rs::post_share",
+            "sharing/shares.rs::put_row_sig",
+            "sharing/stop.rs::post_stop",
             "vault/batch.rs::post_batch",
             "vault/changes.rs::get_changes",
             "vault/checkpoint.rs::get_checkpoint",
@@ -1008,14 +1023,24 @@ fn only_the_sync_routes_take_a_token() {
             "vault/reconcile.rs::get_restore_rows",
         ]
     );
-    // The files whose code names `VaultCaller`: the extractor and the ten
-    // handlers. A handler that takes it through an alias, a wrapper extractor
-    // or a macro is not found above, but it is found here, in a file that is
-    // not in this list, and the list is then edited on purpose.
+    // The files whose code names `VaultCaller`: the extractor, the handlers,
+    // the proof check of `user-keys.put`, and the challenge, which takes a
+    // device's token for that upload only. A handler that takes it through an
+    // alias, a wrapper extractor or a macro is not found above, but it is
+    // found here, in a file that is not in this list, and the list is then
+    // edited on purpose.
     assert_eq!(
         files,
         [
+            "auth/challenge.rs",
+            "auth/proofs.rs",
             "http/extract.rs",
+            "sharing/contacts.rs",
+            "sharing/inbox.rs",
+            "sharing/keys.rs",
+            "sharing/lookup.rs",
+            "sharing/shares.rs",
+            "sharing/stop.rs",
             "vault/batch.rs",
             "vault/changes.rs",
             "vault/checkpoint.rs",

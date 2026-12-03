@@ -5,8 +5,9 @@
 //
 //   vault listener    -> the vault listener of the real server. `/api/sync/*`
 //                        is read, recorded and, in a lying mode, reshaped
-//                        (modes.mjs). The event stream `/api/sync/events` and
-//                        everything else passes through unbuffered.
+//                        (modes.mjs); so are the routes of `/api/sharing/*` that
+//                        sharing.mjs names. The event stream `/api/sync/events`
+//                        and everything else passes through unbuffered.
 //   admin listener    -> the admin listener of the real server, never touched.
 //   control listener  -> only here: GET /health, GET /mode, POST /mode
 //                        {mode, ...params}, POST /reset, GET /recorded. It is
@@ -20,7 +21,8 @@ import http from "node:http";
 import { randomBytes } from "node:crypto";
 import { pathToFileURL } from "node:url";
 import { createRecorder } from "./recorder.mjs";
-import { ModeError, activate, honest, interceptCheckpointPut, parseMode, preempt, shape } from "./modes.mjs";
+import { ModeError, activate, interceptCheckpointPut, parseMode, preempt, shape } from "./modes.mjs";
+import { SHAPED_SHARING, classifySharing, createSharingMemory, readableSharing, shapeSharing } from "./sharing.mjs";
 
 /** Headers that belong to one connection and are not passed on. */
 const HOP_BY_HOP = new Set(["connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailer", "transfer-encoding", "upgrade"]);
@@ -40,6 +42,17 @@ function pairs(raw, skip = () => false) {
     out.push(raw[i], raw[i + 1]);
   }
   return out;
+}
+
+/**
+ * Who sends a request: its session cookie, or for a client with a token its Authorization header. Null for neither.
+ * @param {http.IncomingMessage} req
+ */
+function whoOf(req) {
+  const sid = sessionOf(req);
+  if (sid !== null) return sid;
+  const auth = req.headers.authorization;
+  return typeof auth === "string" && auth.length > 0 ? auth : null;
 }
 
 /** The session cookie of a request, or null. @param {http.IncomingMessage} req */
@@ -111,7 +124,16 @@ function parseJson(buf) {
  */
 export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, random = randomBytes, log = () => {} }) {
   const recorder = createRecorder({ now });
-  let active = honest(recorder);
+  const sharing = createSharingMemory({ now });
+  let active = activate({ mode: "honest", params: {} }, recorder, random);
+  /** How many answers each mode reshaped (its lie was told), and how many it could not tell. @type {Record<string, number>} */
+  let reshaped = {};
+  /** @type {Record<string, number>} */
+  let unserved = {};
+  /** @param {Record<string, number>} counts */
+  const bump = (counts) => {
+    counts[active.mode] = (counts[active.mode] ?? 0) + 1;
+  };
 
   /**
    * Sends the request on to `upstream`. `onResponse` gets the real answer and
@@ -159,6 +181,8 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
   /** @param {http.IncomingMessage} req @param {http.ServerResponse} res */
   async function vault(req, res) {
     const url = new URL(req.url ?? "/", "http://proxy.invalid");
+    const sharingKind = classifySharing(req.method ?? "GET", url.pathname);
+    if (sharingKind !== null && sharingKind !== "other") return sharingRoute(sharingKind, url, req, res);
     const kind = classify(req.method ?? "GET", url.pathname);
     if (kind === null) return passThrough(upstreamVault, req, res);
     if (kind === "events") {
@@ -169,7 +193,10 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
     const shaped = kind === "changes" || kind === "items" || kind === "checkpoint";
     if (shaped) {
       const early = preempt(active, { route: kind, query: url.searchParams });
-      if (early) return sendJson(res, early.status, early.json);
+      if (early) {
+        bump(reshaped);
+        return sendJson(res, early.status, early.json);
+      }
     }
     /** @type {Buffer} */
     let body;
@@ -183,6 +210,7 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
       // The write reaches the real server and is kept there; its answer is read to the end and dropped on the way back, so the
       // client sees a broken connection and cannot know whether the write was taken.
       active.params.count -= 1;
+      bump(reshaped);
       log("mode drop_put_answer: dropped the answer to an item write");
       return forward(upstreamVault, req, res, body, (answer) => {
         answer.resume();
@@ -193,7 +221,10 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
     if (kind === "put_checkpoint") {
       // A forked session's checkpoint stays in its own branch and is not sent on.
       const kept = interceptCheckpointPut(active, { sid }, parseJson(body));
-      if (kept) return sendJson(res, kept.status, kept.json);
+      if (kept) {
+        bump(reshaped);
+        return sendJson(res, kept.status, kept.json);
+      }
     }
     // The answers that are read are not compressed, so that they can be parsed.
     forward(upstreamVault, req, res, body, (answer) => bufferedAnswer(kind, url, sid, body, res, answer), shaped ? (name) => name === "accept-encoding" : undefined);
@@ -224,6 +255,7 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
           if (lie !== null) {
             out = Buffer.from(JSON.stringify(lie.json));
             status = lie.status;
+            bump(reshaped);
             log(`mode ${active.mode}: reshaped ${kind}`);
             for (let i = headers.length - 2; i >= 0; i -= 2) if (["etag", "content-md5"].includes(headers[i].toLowerCase())) headers.splice(i, 2);
           }
@@ -232,6 +264,55 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
       res.writeHead(status, [...headers, "content-length", String(out.length)]);
       res.end(out);
     });
+  }
+
+  /**
+   * A route of `/api/sharing/*` that sharing.mjs names: the request is read (it is small), the answer is read, recorded
+   * and, in a mode about sharing, reshaped.
+   * @param {string} kind @param {URL} url @param {http.IncomingMessage} req @param {http.ServerResponse} res
+   */
+  async function sharingRoute(kind, url, req, res) {
+    /** @type {Buffer} */
+    let body;
+    try {
+      body = await readBody(req, MAX_BODY);
+    } catch {
+      if (!res.headersSent) sendJson(res, 413, { error: "too_large" });
+      return;
+    }
+    const who = whoOf(req);
+    const shaped = SHAPED_SHARING.has(kind);
+    forward(upstreamVault, req, res, body, (answer) => {
+      /** @type {Buffer[]} */
+      const chunks = [];
+      answer.on("data", (c) => chunks.push(c));
+      answer.on("error", () => res.destroy());
+      answer.on("end", () => {
+        const raw = Buffer.concat(chunks);
+        const headers = pairs(answer.rawHeaders, (name) => name === "content-length");
+        let out = raw;
+        let status = answer.statusCode ?? 502;
+        // Every attempt to write user keys counts, whatever the answer.
+        if (kind === "s_keys_put") sharing.noteKeyWrite();
+        const json = readableSharing(kind, status) && !answer.headers["content-encoding"] ? parseJson(raw) : undefined;
+        if (json !== undefined) {
+          const where = { kind, path: url.pathname, who };
+          sharing.observe(kind, where, parseJson(body), status, json);
+          if (shaped) {
+            const lie = shapeSharing(active, sharing, recorder, where, status, json, random);
+            if (lie !== null) {
+              out = Buffer.from(JSON.stringify(lie.json));
+              status = lie.status;
+              bump(lie.unserved === true ? unserved : reshaped);
+              log(lie.unserved === true ? `mode ${active.mode}: COULD NOT tell its lie for ${kind}, answered ${status}` : `mode ${active.mode}: reshaped ${kind}`);
+              for (let i = headers.length - 2; i >= 0; i -= 2) if (["etag", "content-md5"].includes(headers[i].toLowerCase())) headers.splice(i, 2);
+            }
+          }
+        }
+        res.writeHead(status, [...headers, "content-length", String(out.length)]);
+        res.end(out);
+      });
+    }, shaped ? (name) => name === "accept-encoding" : undefined);
   }
 
   /** What the real server said or stored, into the record. @param {string} kind @param {URL} url @param {string | null} sid @param {Buffer} sent @param {any} json */
@@ -265,18 +346,23 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
     const { pathname } = new URL(req.url ?? "/", "http://control.invalid");
     try {
       if (req.method === "GET" && pathname === "/health") return sendJson(res, 200, { ok: true });
-      if (req.method === "GET" && pathname === "/mode") return sendJson(res, 200, { mode: active.mode, params: active.params, since: active.since });
-      if (req.method === "GET" && pathname === "/recorded") return sendJson(res, 200, recorder.summary());
+      // The ids of a share that `inject_share` made up are named, so a test can look for them.
+      const shown = () => ({ mode: active.mode, params: active.params, since: active.since, ...(active.mode === "inject_share" ? { injected: active.sharing.injected } : {}) });
+      if (req.method === "GET" && pathname === "/mode") return sendJson(res, 200, shown());
+      if (req.method === "GET" && pathname === "/recorded") return sendJson(res, 200, { ...recorder.summary(), sharing: sharing.summary(), reshaped, unserved });
       if (req.method === "POST" && pathname === "/mode") {
         const parsed = parseMode(parseJson(await readBody(req, 64 * 1024)));
-        active = activate(parsed, recorder);
+        active = activate(parsed, recorder, random);
         log(`mode ${active.mode}`);
-        return sendJson(res, 200, { mode: active.mode, params: active.params, since: active.since });
+        return sendJson(res, 200, shown());
       }
       if (req.method === "POST" && pathname === "/reset") {
         await readBody(req, 64 * 1024);
         recorder.clear();
-        active = honest(recorder);
+        sharing.clear();
+        reshaped = {};
+        unserved = {};
+        active = activate({ mode: "honest", params: {} }, recorder, random);
         log("reset");
         return sendJson(res, 200, { mode: active.mode, params: active.params, since: active.since });
       }
@@ -303,6 +389,7 @@ export function createProxy({ upstreamVault, upstreamAdmin, now = Date.now, rand
 
   return {
     recorder,
+    sharing,
     servers,
     /** The mode that is active now. */
     mode: () => ({ mode: active.mode, params: active.params }),

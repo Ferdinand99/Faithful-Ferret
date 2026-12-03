@@ -1,0 +1,239 @@
+/* Sharing on the extension's pages: the Sharing page's actions, the comparison of two codes, the dialogs
+   (share, stop, remove) and the popup's "Share". The tokens are the session pages' (session.css), so both themes follow
+   the browser's colour scheme. */
+
+.ff-sharing-page .ff-sharing-heading {
+  margin-top: 20px;
+}
+
+.ff-sharing-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+
+.ff-sharing-row > p {
+  margin: 0;
+}
+
+.ff-sharing-item {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ff-sharing-mark {
+  align-self: flex-start;
+  padding: 1px 8px;
+  border-radius: var(--r-full);
+  background: var(--info-fill);
+  color: var(--info-text);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ff-sharing-state-changed {
+  color: var(--bad-text);
+}
+
+.ff-sharing-warn {
+  margin: 2px 0;
+  padding: 6px 10px;
+  border-radius: var(--r-sm);
+  background: var(--bad-fill);
+  color: var(--bad-text);
+  font-size: 0.8125rem;
+}
+
+.ff-sharing-note {
+  margin: 0 0 8px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--bad-fill);
+  color: var(--text);
+}
+
+.ff-sharing-note > p {
+  margin: 0 0 6px;
+}
+
+.ff-sharing-message:empty,
+.ff-sharing-page > .ff-error[hidden] {
+  display: none;
+}
+
+.ff-sharing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.ff-button.ff-small {
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 0.8125rem;
+}
+
+.ff-button.ff-plain {
+  border-color: transparent;
+  background: transparent;
+  color: var(--brand);
+}
+
+.ff-button.ff-danger {
+  border-color: transparent;
+  background: var(--bad-text);
+  color: var(--on-inverse);
+}
+
+.ff-sharing-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ff-sharing-add-row {
+  display: flex;
+  gap: 8px;
+}
+
+.ff-sharing-add-row .ff-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+/* The comparison: the two codes one above the other, each labelled; the two answers side by side, of equal weight. */
+.ff-sharing-compare {
+  margin: 10px 0;
+  padding: 12px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-md);
+  background: var(--card-raised);
+}
+
+.ff-sharing-step-title {
+  margin: 0 0 6px;
+  font-size: 15px;
+}
+
+.ff-sharing-step-title:focus-visible,
+.ff-sdialog-title:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.ff-sharing-label {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.ff-sharing-compare .ff-sharing-code {
+  font-size: 17px;
+}
+
+.ff-sharing-compare-actions .ff-button {
+  flex: 1 1 0;
+}
+
+.ff-sharing-code-none {
+  color: var(--muted);
+}
+
+/* The dialogs: a shade over the page and a card in it, which scrolls when it is taller than the popup. */
+.ff-sdialog-shade {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 12px;
+  background: light-dark(rgba(0, 0, 0, 0.32), rgba(0, 0, 0, 0.6));
+  overflow-y: auto;
+}
+
+.ff-sdialog {
+  box-sizing: border-box;
+  width: 100%;
+  max-width: 440px;
+  padding: 14px 16px 16px;
+  border-radius: var(--r-lg);
+  background: var(--card);
+  color: var(--text);
+  box-shadow: 0 8px 30px rgba(0, 0, 0, 0.25);
+}
+
+.ff-sdialog-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.ff-sdialog-title {
+  margin: 0 0 8px;
+  font-size: 16px;
+  overflow-wrap: anywhere;
+}
+
+.ff-sdialog-close {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-full);
+  background: var(--card-raised);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.ff-sdialog-close:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.ff-sdialog-body > p {
+  margin: 0 0 8px;
+}
+
+.ff-sdialog-body .ff-sharing-email {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+/* The popup's item view: "Share" next to "Edit", and how many people the item is shared with. */
+.ff-item-actions {
+  display: inline-flex;
+  gap: 6px;
+}
+
+.ff-item-shared-out {
+  margin: 4px 0 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .ff-sdialog {
+    animation: ff-sdialog-in 160ms var(--ease-out);
+  }
+
+  @keyframes ff-sdialog-in {
+    from {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+  }
+}
+
+.ff-sharing-add-row .ff-button {
+  flex: none;
+  white-space: nowrap;
+}
+
+.ff-sharing-page > .ff-hint:empty {
+  display: none;
+}

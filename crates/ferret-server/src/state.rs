@@ -21,7 +21,7 @@ use crate::accounts::invites::InviteStarts;
 use crate::admin::shown_once::ShownOnce;
 use crate::auth::secrets::{Secrets, load_secrets};
 use crate::auth::state_store::SqliteLoginStateStore;
-use crate::auth::throttle::{ChallengeLimit, InviteCheckLimit, KitThrottle};
+use crate::auth::throttle::{ChallengeLimit, InviteCheckLimit, KitThrottle, LookupLimit};
 use crate::auth::tokens::DeviceAuth;
 use crate::auth::{dpop, handoff, login, refresh, state_store};
 use crate::config::{Config, Origins};
@@ -158,6 +158,9 @@ pub struct FerretState {
     /// The invitation links that wait for the page that shows them once,
     /// after the redirect of the post that made them.
     pub shown_once: Arc<ShownOnce>,
+    /// The limit per account of `POST /api/sharing/lookup` (Spec: Fase 1
+    /// § 11, "Sharing").
+    pub lookups: Arc<LookupLimit>,
 }
 
 impl FromRef<FerretState> for Core {
@@ -255,6 +258,12 @@ impl FromRef<FerretState> for DeviceAuth {
     }
 }
 
+impl FromRef<FerretState> for Arc<LookupLimit> {
+    fn from_ref(state: &FerretState) -> Arc<LookupLimit> {
+        state.lookups.clone()
+    }
+}
+
 /// Starts the background jobs: purging login states, renewing the pre-login
 /// policy, purging hand-over codes, the retention of old rows and purging old
 /// device tokens. Call it once, inside the runtime.
@@ -328,6 +337,7 @@ pub async fn build_state(
         invite_starts: Arc::new(InviteStarts::new(INVITE_START_KEYS)),
         invite_checks: Arc::new(InviteCheckLimit::new()),
         shown_once: Arc::new(ShownOnce::new()),
+        lookups: Arc::new(LookupLimit::new()),
     })
 }
 

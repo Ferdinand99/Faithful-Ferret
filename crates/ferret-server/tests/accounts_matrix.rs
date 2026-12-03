@@ -28,14 +28,20 @@
 //! * auth: session, challenge and reregister start (both under every signed
 //!   route above), devices, revoking one, forget old, redeem, token refresh and
 //!   sign-out, the hand-over and its redeem, logout; revoke-all in
-//!   `revoke_all_and_a_redeemed_code_of_b_leave_a_alone`; the account log.
+//!   `revoke_all_and_a_redeemed_code_of_b_leave_a_alone`; the account log;
+//! * sharing (§ 8.9), in `accounts_matrix_no_sharing_route_crosses_accounts`:
+//!   keys/self GET and PUT, lookup, contacts GET and PUT, shares, outgoing,
+//!   stop (a stop and a re-key), row-sig, resume, inbox and rows, by session
+//!   and by token. `the_only_key_material_on_the_wire_is_ik_seals_and_public_keys`
+//!   searches every answer of those routes for the vault keys and the item
+//!   keys (GC 94 of the L2 plan).
 //!
 //! Not here, because they take neither a session nor an id of an account:
 //! sign-in start and finish, registration start and finish, the invitation
 //! check (`login.rs`, `register.rs`, `invites.rs`), and the static files.
 //!
-//! Spec: Fase 1 § 4.6, § 7.6, § 8 (sync), § 11 (several accounts); Global
-//! Constraint 84 of the L1 plan.
+//! Spec: Fase 1 § 4.6, § 7.6, § 8 (sync), § 8.9 (sharing), § 11 (several
+//! accounts); Global Constraint 84 of the L1 plan.
 
 mod support;
 
@@ -301,8 +307,14 @@ async fn rows_of(app: &TestApp, a: &Client) -> Vec<String> {
                 "SELECT * FROM sign_in_codes WHERE user_id = ?1 ORDER BY id",
                 "SELECT * FROM ferret_handoffs WHERE user_id = ?1 ORDER BY code_hash",
             ];
-            let by_account =
-                ["SELECT * FROM ferret_unlock_methods WHERE account_id = ?1 ORDER BY method_id"];
+            let by_account = [
+                "SELECT * FROM ferret_unlock_methods WHERE account_id = ?1 ORDER BY method_id",
+                "SELECT * FROM ferret_user_keys WHERE account_id = ?1",
+                "SELECT * FROM ferret_contact_books WHERE account_id = ?1",
+                "SELECT * FROM ferret_shares WHERE sharer_id = ?1 OR recipient_id = ?1
+                   ORDER BY share_id",
+                "SELECT * FROM ferret_shared_rows WHERE sharer_id = ?1 ORDER BY item_id",
+            ];
             let by_vault = [
                 "SELECT * FROM ferret_vaults WHERE vault_id = ?1",
                 "SELECT * FROM ferret_items WHERE vault_id = ?1 ORDER BY item_id",
@@ -1353,4 +1365,652 @@ async fn revoke_all_and_a_redeemed_code_of_b_leave_a_alone() {
         )
         .await;
     assert_eq!(res.status, StatusCode::OK, "{}", res.text());
+}
+
+// ------------------------------------------------------------------ sharing
+
+/// One request of the sharing matrix: the method, the path, the body, and
+/// the status and error code wanted.
+type Case = (Method, String, Option<Value>, (u16, &'static str));
+
+/// A share id of the sharing tests here.
+fn share_no(n: u8) -> [u8; 16] {
+    let mut id = [0x5c; 16];
+    id[15] = n;
+    id
+}
+
+/// What an answer is, for a message.
+fn said(res: &Res) -> String {
+    format!("{} {}", res.status, res.text())
+}
+
+/// Every form in which a value can stand in an answer: the bytes themselves,
+/// hex in both cases, base64url and standard base64 (with and without
+/// padding).
+fn forms(bytes: &[u8]) -> Vec<Vec<u8>> {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE};
+    let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    vec![
+        bytes.to_vec(),
+        hex.clone().into_bytes(),
+        hex.to_uppercase().into_bytes(),
+        b64url::encode(bytes).into_bytes(),
+        URL_SAFE.encode(bytes).into_bytes(),
+        STANDARD.encode(bytes).into_bytes(),
+        STANDARD_NO_PAD.encode(bytes).into_bytes(),
+    ]
+}
+
+/// Every string of a JSON document, values and keys alike, at any depth.
+fn strings_of(value: &Value, out: &mut Vec<String>) {
+    match value {
+        Value::String(s) => out.push(s.clone()),
+        Value::Array(items) => items.iter().for_each(|v| strings_of(v, out)),
+        Value::Object(map) => {
+            for (k, v) in map {
+                out.push(k.clone());
+                strings_of(v, out);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Every array of a JSON document whose items are all integers 0 to 255, as
+/// bytes, at any depth: how serde writes a `[u8; N]` or a `Vec<u8>` by
+/// default.
+fn byte_arrays_of(value: &Value, out: &mut Vec<Vec<u8>>) {
+    match value {
+        Value::Array(items) => {
+            let bytes: Option<Vec<u8>> = items
+                .iter()
+                .map(|v| v.as_u64().and_then(|n| u8::try_from(n).ok()))
+                .collect();
+            match bytes {
+                Some(bytes) if !bytes.is_empty() => out.push(bytes),
+                _ => items.iter().for_each(|v| byte_arrays_of(v, out)),
+            }
+        }
+        Value::Object(map) => map.values().for_each(|v| byte_arrays_of(v, out)),
+        _ => {}
+    }
+}
+
+/// What a string decodes to as hex, base64url or standard base64 (with or
+/// without padding), for each of those it parses as.
+fn decodings(text: &str) -> Vec<Vec<u8>> {
+    use base64::Engine as _;
+    use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD, URL_SAFE, URL_SAFE_NO_PAD};
+    let mut out = Vec::new();
+    if text.len().is_multiple_of(2) && text.bytes().all(|c| c.is_ascii_hexdigit()) {
+        let bytes: Option<Vec<u8>> = (0..text.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+            .collect();
+        out.extend(bytes);
+    }
+    for engine in [URL_SAFE_NO_PAD, URL_SAFE, STANDARD, STANDARD_NO_PAD] {
+        if let Ok(bytes) = engine.decode(text) {
+            out.push(bytes);
+        }
+    }
+    out
+}
+
+/// Whether `needle` is anywhere in `hay`.
+fn contains(hay: &[u8], needle: &[u8]) -> bool {
+    !needle.is_empty() && hay.windows(needle.len()).any(|w| w == needle)
+}
+
+/// Whether `body` holds `bytes`: in the text in any of its [`forms`], inside
+/// any array of numbers 0 to 255 of the JSON answer, or inside the decoding of
+/// any string of it, at any byte offset
+/// (a key embedded in a larger value, after a 32-byte `enc` for example,
+/// has no base64 form of its own).
+fn holds(body: &[u8], bytes: &[u8]) -> bool {
+    if forms(bytes).iter().any(|form| contains(body, form)) {
+        return true;
+    }
+    let Ok(json) = serde_json::from_slice::<Value>(body) else {
+        return false;
+    };
+    let mut texts = Vec::new();
+    strings_of(&json, &mut texts);
+    let mut arrays = Vec::new();
+    byte_arrays_of(&json, &mut arrays);
+    texts
+        .iter()
+        .flat_map(|text| decodings(text))
+        .chain(arrays)
+        .any(|decoded| contains(&decoded, bytes))
+}
+
+#[tokio::test]
+async fn accounts_matrix_no_sharing_route_crosses_accounts() {
+    use support::sharing::{
+        self as sh, By, INBOX, KEYS, LOOKUP, OUTGOING, ROW_SIG, SHARES, STOP, blob as sql_blob,
+        exec,
+    };
+    let app = device_app().await;
+    let alice = sh::party(&app, 1).await;
+    let bob = sh::party(&app, 2).await;
+    let carol = sh::party(&app, 3).await;
+    // A's two items, each shared with C (the second one paused, as after a
+    // restore), A's contact book, and A's keys as the server keeps them.
+    let (one, two) = (item(1), item(2));
+    let first = sh::write(&app, &alice, one, None, "one").await;
+    let second = sh::write(&app, &alice, two, None, "two").await;
+    sh::share(&app, &alice, By::Session, one, &first, &carol, share_no(1)).await;
+    sh::share(&app, &alice, By::Session, two, &second, &carol, share_no(2)).await;
+    exec(
+        &app,
+        "UPDATE ferret_shares SET paused_at = 5 WHERE share_id = ?1",
+        vec![sql_blob(&share_no(2))],
+    )
+    .await;
+    let book = vec![0xa1u8; 400];
+    let res = sh::send(
+        &app,
+        &alice.m,
+        By::Session,
+        Method::PUT,
+        sh::CONTACTS,
+        Some(&json!({ "base_rev": 0, "blob": b64url::encode(&book) })),
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", said(&res));
+    let keys_a = sh::send(&app, &alice.m, By::Session, Method::GET, KEYS, None).await;
+    assert_eq!(keys_a.status, StatusCode::OK, "{}", said(&keys_a));
+    let keys_a = keys_a.json();
+
+    // Bodies only A's core can make, with A's ids in them.
+    let ending = sh::make_rekey(&alice, one, &first, &[]);
+    let stop = sh::stop_body(one, &[share_no(1)], &ending, 1, sh::fresh_idem());
+    let rekey = sh::make_rekey(&alice, one, &first, &[(&carol, share_no(1))]);
+    let rekey_only = sh::stop_body(one, &[], &rekey, 1, sh::fresh_idem());
+    let resume = sh::make_rekey(&alice, two, &second, &[(&carol, share_no(2))]);
+    let resume = sh::resume_body(two, &resume, 1, sh::fresh_idem());
+    let (grant, signed) = sh::make_share(&alice, one, &first, &bob, share_no(3));
+    let share = sh::share_body(&grant, &signed);
+    let row_sig = sh::row_sig_body(one, &signed);
+    let a_rows = rows_of(&app, &alice.m.client).await;
+    let c_rows = rows_of(&app, &carol.m.client).await;
+
+    // What of A must never be in an answer to B (the look-up of A's e-mail
+    // answers A's public keys and account id, and is checked on its own).
+    let markers: Vec<(&str, Vec<u8>)> = vec![
+        ("A's account", alice.account().as_bytes().to_vec()),
+        ("A's vault", alice.vault_id().as_bytes().to_vec()),
+        ("A's first item", one.as_bytes().to_vec()),
+        ("A's second item", two.as_bytes().to_vec()),
+        ("A's first share", share_no(1).to_vec()),
+        ("A's paused share", share_no(2).to_vec()),
+        ("A's book", book.clone()),
+        ("A's envelope", first.envelope.clone()),
+        ("A's tag", first.tag.to_vec()),
+        ("A's sign key", alice.public.sign_public.to_vec()),
+        ("A's seal key", alice.public.seal_public.to_vec()),
+        (
+            "A's keys_wrap",
+            b64url::decode(keys_a["keys_wrap"].as_str().expect("keys_wrap")).expect("bytes"),
+        ),
+        ("C's account", carol.account().as_bytes().to_vec()),
+    ];
+
+    // A's public keys and a wrap of B's own: B can make no keys of A's
+    // (the self-signature names A's account), and can put none for herself
+    // that are A's.
+    let put_body = sh::bytes_of(&json!({
+        "key_generation": 2,
+        "sign_public": keys_a["sign_public"],
+        "seal_public": keys_a["seal_public"],
+        "self_sig": keys_a["self_sig"],
+        "keys_wrap": keys_a["keys_wrap"],
+        "vk_epoch": keys_a["vk_epoch"],
+    }));
+    let mut checked = 0;
+    for by in [By::Session, By::Device] {
+        // Every route of § 8.9, with A's ids in the path or the body.
+        let cases: Vec<Case> = vec![
+            (Method::GET, KEYS.into(), None, (200, "")),
+            (Method::GET, sh::CONTACTS.into(), None, (200, "")),
+            (
+                Method::PUT,
+                sh::CONTACTS.into(),
+                Some(json!({ "base_rev": 1, "blob": b64url::encode(&book) })),
+                (409, ""),
+            ),
+            (
+                Method::POST,
+                SHARES.into(),
+                Some(share.clone()),
+                (404, "not_found"),
+            ),
+            (Method::GET, OUTGOING.into(), None, (200, "")),
+            (
+                Method::POST,
+                STOP.into(),
+                Some(stop.clone()),
+                (404, "not_found"),
+            ),
+            (
+                Method::POST,
+                STOP.into(),
+                Some(rekey_only.clone()),
+                (404, "not_found"),
+            ),
+            (
+                Method::PUT,
+                ROW_SIG.into(),
+                Some(row_sig.clone()),
+                (404, "not_found"),
+            ),
+            (
+                Method::POST,
+                sh::resume_path(&share_no(2)),
+                Some(resume.clone()),
+                (404, "not_found"),
+            ),
+            (Method::GET, INBOX.into(), None, (200, "")),
+            (
+                Method::GET,
+                sh::rows_path(&share_no(1)),
+                None,
+                (404, "not_found"),
+            ),
+            (
+                Method::GET,
+                sh::rows_path(&share_no(2)),
+                None,
+                (404, "not_found"),
+            ),
+        ];
+        for (method, path, body, wanted) in cases {
+            let res = sh::send(&app, &bob.m, by, method.clone(), &path, body.as_ref()).await;
+            assert_eq!(
+                (res.status.as_u16(), sh::code(&res).as_str()),
+                wanted,
+                "{method} {path} by {by:?}: {}",
+                said(&res)
+            );
+            for (name, bytes) in &markers {
+                assert!(
+                    !holds(&res.body, bytes),
+                    "{method} {path} by {by:?} answers {name}: {}",
+                    said(&res)
+                );
+            }
+            checked += 1;
+        }
+        // B's own lists are empty, and her book is her own (none).
+        let res = sh::send(&app, &bob.m, by, Method::GET, INBOX, None).await;
+        assert_eq!(res.json(), json!({ "shares": [] }));
+        let res = sh::send(&app, &bob.m, by, Method::GET, OUTGOING, None).await;
+        assert_eq!(res.json(), json!({ "shares": [], "items": [] }));
+        let res = sh::send(&app, &bob.m, by, Method::GET, sh::CONTACTS, None).await;
+        assert_eq!(res.json(), json!({ "rev": 0 }));
+        let res = sh::send(&app, &bob.m, by, Method::GET, KEYS, None).await;
+        assert_ne!(res.json()["keys_wrap"], keys_a["keys_wrap"]);
+
+        // The look-up of A answers what any account may see of A: the account, the e-mail and the public keys.
+        let res = sh::send(
+            &app,
+            &bob.m,
+            by,
+            Method::POST,
+            LOOKUP,
+            Some(&json!({ "email": sh::email(1) })),
+        )
+        .await;
+        assert_eq!(res.status, StatusCode::OK, "{}", said(&res));
+        assert_eq!(
+            res.json(),
+            json!({
+                "account_id": hex16::encode(alice.account().as_bytes()),
+                "email": sh::email(1),
+                "keys": {
+                    "key_generation": keys_a["key_generation"],
+                    "sign_public": keys_a["sign_public"],
+                    "seal_public": keys_a["seal_public"],
+                    "self_sig": keys_a["self_sig"],
+                },
+            })
+        );
+        checked += 1;
+    }
+    // B's own book at A's revision is refused above (409: B has none). B's
+    // first book, made of A's bytes, lands in B's row; A's row is compared
+    // below and has not moved.
+    let res = sh::send(
+        &app,
+        &bob.m,
+        By::Session,
+        Method::PUT,
+        sh::CONTACTS,
+        Some(&json!({ "base_rev": 0, "blob": b64url::encode(&book) })),
+    )
+    .await;
+    assert_eq!(res.json(), json!({ "rev": 1 }), "{}", said(&res));
+    checked += 1;
+    // A's keys as B's: refused, by either credential.
+    for res in [
+        sh::put_keys_by_session(&app, &bob.m, put_body.clone()).await,
+        sh::put_keys_by_device(&app, &bob.m, put_body.clone()).await,
+    ] {
+        assert_eq!(
+            sh::status_code(&res),
+            (422, "user_keys_invalid".into()),
+            "{}",
+            said(&res)
+        );
+        checked += 1;
+    }
+    assert_eq!(checked, 29, "every case ran");
+
+    // A and C are untouched, row for row, and A's shares still work for C.
+    assert_eq!(rows_of(&app, &alice.m.client).await, a_rows);
+    assert_eq!(rows_of(&app, &carol.m.client).await, c_rows);
+    let res = sh::send(
+        &app,
+        &carol.m,
+        By::Device,
+        Method::GET,
+        &sh::rows_path(&share_no(1)),
+        None,
+    )
+    .await;
+    assert_eq!(res.status, StatusCode::OK, "{}", said(&res));
+    assert_eq!(res.json()["blob"], json!(b64url::encode(&first.envelope)));
+    let res = sh::send(&app, &alice.m, By::Device, Method::GET, OUTGOING, None).await;
+    assert_eq!(
+        ids_in(&res, "shares", "share_id"),
+        vec![hex16::encode(&share_no(1)), hex16::encode(&share_no(2))]
+    );
+    let res = sh::send(&app, &alice.m, By::Session, Method::GET, sh::CONTACTS, None).await;
+    assert_eq!(
+        res.json(),
+        json!({ "rev": 1, "blob": b64url::encode(&book) })
+    );
+}
+
+#[tokio::test]
+async fn the_only_key_material_on_the_wire_is_ik_seals_and_public_keys() {
+    use ferret_core::sharing::sign_shared_row;
+    use ferret_core::testing::item::intermediate;
+    use ferret_core::testing::keys::unlocked_vault_keys;
+    use support::sharing::{
+        self as sh, By, INBOX, KEYS, LOOKUP, OUTGOING, ROW_SIG, SHARES, STOP, blob as sql_blob,
+        exec,
+    };
+    let app = device_app().await;
+    let alice = sh::party(&app, 1).await;
+    let bob = sh::party(&app, 2).await;
+    let (one, two) = (item(1), item(2));
+    let s = share_no(1);
+    let first = sh::write(&app, &alice, one, None, "one").await;
+    let other = sh::write(&app, &alice, two, None, "two, never shared").await;
+
+    // The canaries: the vault keys of both accounts, and every item key of
+    // A's two items (the shared one is re-keyed below; each new key joins).
+    let mut canaries: Vec<(String, Vec<u8>)> = Vec::new();
+    for (who, party) in [("A", &alice), ("B", &bob)] {
+        let [vk, k_head, k_del, k_meta] = unlocked_vault_keys(&party.m.client.vault);
+        for (name, key) in [
+            ("VK", vk),
+            ("K_head", k_head),
+            ("K_del", k_del),
+            ("K_meta", k_meta),
+        ] {
+            canaries.push((format!("{who}'s {name}"), key.to_vec()));
+        }
+    }
+    let ik_of = |sealed: &ferret_core::SealedItem, id: ferret_core::ItemId| {
+        intermediate(
+            &alice.m.client.vault,
+            id,
+            sealed.rev,
+            &sealed.envelope,
+            &sealed.tag,
+        )
+        .expect("an item key")
+        .ik
+        .to_vec()
+    };
+    canaries.push(("the shared item's key".into(), ik_of(&first, one)));
+    canaries.push(("the other item's key".into(), ik_of(&other, two)));
+
+    // Every answer of a sharing route, with who asked.
+    let mut answers: Vec<(String, Res)> = Vec::new();
+    macro_rules! ask {
+        ($who:expr, $party:expr, $by:expr, $method:expr, $path:expr, $body:expr) => {{
+            let path = String::from($path);
+            let res = sh::send(&app, &$party.m, $by, $method, &path, $body).await;
+            answers.push((format!("{} {} {}", $who, $method, path), res));
+            answers.last().map(|(_, r)| r).expect("an answer")
+        }};
+    }
+    for by in [By::Session, By::Device] {
+        ask!("A", alice, by, Method::GET, KEYS, None);
+        ask!("B", bob, by, Method::GET, KEYS, None);
+    }
+    // The answer to an upload of keys: C, with no keys yet, puts its first
+    // ones by its device's token. C's vault keys join the canaries.
+    let mut carol = sh::member(&app, 3).await;
+    let [vk, k_head, k_del, k_meta] = unlocked_vault_keys(&carol.client.vault);
+    for (name, key) in [
+        ("VK", vk),
+        ("K_head", k_head),
+        ("K_del", k_del),
+        ("K_meta", k_meta),
+    ] {
+        canaries.push((format!("C's {name}"), key.to_vec()));
+    }
+    let sealed = sh::new_keys(&mut carol.client, 1);
+    let res = sh::put_keys_by_device(&app, &carol, sh::bytes_of(&sh::keys_req(&sealed))).await;
+    assert_eq!(res.status, StatusCode::CREATED, "{}", said(&res));
+    answers.push((format!("C {} {KEYS}", Method::PUT), res));
+    let lookup_b = json!({ "email": sh::email(2) });
+    let lookup_a = json!({ "email": sh::email(1) });
+    ask!(
+        "A",
+        alice,
+        By::Session,
+        Method::POST,
+        LOOKUP,
+        Some(&lookup_b)
+    );
+    ask!("B", bob, By::Device, Method::POST, LOOKUP, Some(&lookup_a));
+    let book = json!({ "base_rev": 0, "blob": b64url::encode(&[0x3bu8; 320]) });
+    ask!(
+        "A",
+        alice,
+        By::Session,
+        Method::PUT,
+        sh::CONTACTS,
+        Some(&book)
+    );
+    ask!("A", alice, By::Device, Method::GET, sh::CONTACTS, None);
+
+    // The share, an edit and its signature, a re-key, a pause and a resume,
+    // and the stop; after each, both lists and the row.
+    let (grant, signed) = sh::make_share(&alice, one, &first, &bob, s);
+    let res = ask!(
+        "A",
+        alice,
+        By::Session,
+        Method::POST,
+        SHARES,
+        Some(&sh::share_body(&grant, &signed))
+    );
+    assert_eq!(res.status, StatusCode::CREATED, "{}", said(res));
+    ask!("A", alice, By::Device, Method::GET, OUTGOING, None);
+    let res = ask!("B", bob, By::Device, Method::GET, INBOX, None);
+    let seal = res.json()["shares"][0]["ik_seal"]
+        .as_str()
+        .expect("an ik_seal")
+        .to_string();
+    let res = ask!("B", bob, By::Session, Method::GET, sh::rows_path(&s), None);
+    assert_eq!(res.status, StatusCode::OK, "{}", said(res));
+
+    let edit = sh::write(&app, &alice, one, Some(&first), "one, edited").await;
+    let signed = sign_shared_row(
+        &alice.m.client.vault,
+        &alice.sharer_keys(),
+        &sh::row_of(one, &edit),
+    )
+    .expect("a row signature");
+    let res = ask!(
+        "A",
+        alice,
+        By::Device,
+        Method::PUT,
+        ROW_SIG,
+        Some(&sh::row_sig_body(one, &signed))
+    );
+    assert_eq!(res.status, StatusCode::OK, "{}", said(res));
+    ask!("B", bob, By::Device, Method::GET, sh::rows_path(&s), None);
+
+    let rekey = sh::make_rekey(&alice, one, &edit, &[(&bob, s)]);
+    canaries.push(("the key of the re-key".into(), ik_of(&rekey.item, one)));
+    let res = ask!(
+        "A",
+        alice,
+        By::Session,
+        Method::POST,
+        STOP,
+        Some(&sh::stop_body(one, &[], &rekey, 2, sh::fresh_idem()))
+    );
+    assert_eq!(res.status, StatusCode::OK, "{}", said(res));
+    ask!("B", bob, By::Session, Method::GET, INBOX, None);
+    ask!("B", bob, By::Session, Method::GET, sh::rows_path(&s), None);
+
+    exec(
+        &app,
+        "UPDATE ferret_shares SET paused_at = 5 WHERE share_id = ?1",
+        vec![sql_blob(&s)],
+    )
+    .await;
+    let resume = sh::make_rekey(&alice, one, &rekey.item, &[(&bob, s)]);
+    canaries.push(("the key of the resume".into(), ik_of(&resume.item, one)));
+    let res = ask!(
+        "A",
+        alice,
+        By::Device,
+        Method::POST,
+        sh::resume_path(&s),
+        Some(&sh::resume_body(one, &resume, 3, sh::fresh_idem()))
+    );
+    assert_eq!(res.status, StatusCode::OK, "{}", said(res));
+    ask!("A", alice, By::Session, Method::GET, OUTGOING, None);
+    ask!("B", bob, By::Device, Method::GET, INBOX, None);
+    ask!("B", bob, By::Device, Method::GET, sh::rows_path(&s), None);
+
+    let stop = sh::make_rekey(&alice, one, &resume.item, &[]);
+    canaries.push(("the key of the stop".into(), ik_of(&stop.item, one)));
+    let res = ask!(
+        "A",
+        alice,
+        By::Session,
+        Method::POST,
+        STOP,
+        Some(&sh::stop_body(one, &[s], &stop, 4, sh::fresh_idem()))
+    );
+    assert_eq!(res.status, StatusCode::OK, "{}", said(res));
+    ask!("A", alice, By::Device, Method::GET, OUTGOING, None);
+    ask!("B", bob, By::Session, Method::GET, INBOX, None);
+    ask!("B", bob, By::Session, Method::GET, sh::rows_path(&s), None);
+
+    // The keys_wrap of each account, which only its own keys/self carries.
+    let wrap_of = |who: &str| -> Vec<u8> {
+        let text = answers
+            .iter()
+            .find(|(what, _)| what.starts_with(who) && what.ends_with(KEYS))
+            .map(|(_, res)| {
+                res.json()["keys_wrap"]
+                    .as_str()
+                    .expect("keys_wrap")
+                    .to_string()
+            })
+            .expect("a keys/self answer");
+        b64url::decode(&text).expect("bytes")
+    };
+    let (wrap_a, wrap_b) = (wrap_of("A"), wrap_of("B"));
+
+    // The search finds what it looks for: B's sealed item key is in B's
+    // inbox, and a key put into a body by hand is found in each form.
+    assert!(
+        answers
+            .iter()
+            .any(|(_, res)| holds(&res.body, &b64url::decode(&seal).expect("bytes"))),
+        "the control: B's ik_seal is in an answer"
+    );
+    for form in forms(&canaries[0].1) {
+        let mut body = b"{\"x\":\"".to_vec();
+        body.extend_from_slice(&form);
+        body.extend_from_slice(b"\"}");
+        assert!(
+            holds(&body, &canaries[0].1),
+            "the control: a canary in a body is found"
+        );
+    }
+    // A canary inside a larger value, at each byte offset modulo 3 (after a
+    // 32-byte `enc` it starts at offset 2), in every encoding, nested in the
+    // answer: found as well.
+    {
+        use base64::Engine as _;
+        use base64::engine::general_purpose::STANDARD;
+        let key = &canaries[0].1;
+        for offset in [0usize, 1, 2, 32] {
+            let mut blob = vec![0x11u8; offset];
+            blob.extend_from_slice(key);
+            blob.extend_from_slice(&[0x22; 7]);
+            let hex: String = blob.iter().map(|b| format!("{b:02x}")).collect();
+            for text in [b64url::encode(&blob), STANDARD.encode(&blob), hex] {
+                let body = json!({ "shares": [{ "ik_seal": text }] }).to_string();
+                assert!(
+                    holds(body.as_bytes(), key),
+                    "the control: a canary at offset {offset} inside a value is found"
+                );
+            }
+        }
+        // As serde writes bytes by default, an array of numbers: alone, inside a
+        // larger array, at the top level and nested.
+        let numbers = |v: &[u8]| Value::Array(v.iter().map(|b| json!(b)).collect());
+        let mut inside = vec![7u8, 8];
+        inside.extend_from_slice(key);
+        inside.push(9);
+        for body in [
+            numbers(key),
+            json!({ "vk": numbers(key) }),
+            json!({ "keys": [{ "wrap": numbers(&inside) }] }),
+        ] {
+            assert!(
+                holds(body.to_string().as_bytes(), key),
+                "the control: a canary as an array of numbers is found: {body}"
+            );
+        }
+        // And nothing is found where it is not.
+        let body = json!({ "x": b64url::encode(&[0x33u8; 80]) }).to_string();
+        assert!(!holds(body.as_bytes(), key), "the control: no false find");
+    }
+
+    assert!(answers.len() >= 25, "{} answers", answers.len());
+    for (what, res) in &answers {
+        for (name, bytes) in &canaries {
+            assert!(
+                !holds(&res.body, bytes),
+                "{what} carries {name}: {}",
+                said(res)
+            );
+        }
+        // A wrap of the seeds goes only to its own account's keys/self.
+        if !(what.starts_with('A') && what.ends_with(KEYS)) {
+            assert!(!holds(&res.body, &wrap_a), "{what} carries A's keys_wrap");
+        }
+        if !(what.starts_with('B') && what.ends_with(KEYS)) {
+            assert!(!holds(&res.body, &wrap_b), "{what} carries B's keys_wrap");
+        }
+    }
 }

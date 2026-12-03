@@ -264,8 +264,9 @@ for bad in 'FERRET_E2E_SUFFIX=Bad' 'FERRET_E2E_SUFFIX=waytoolongsuffix' 'FERRET_
     exit 1
   fi
 done
-# The upgrade drill refuses a tag that is not a release tag, the stack of the suffix e2e and a candidate with a WebAssembly
-# package from the tree, each with its own message and before it calls docker.
+# The upgrade drill refuses a tag that is not a release tag, the stack of the suffix e2e, a candidate with a WebAssembly
+# package from the tree through FERRET_WASM_SOURCE, and a FERRET_UPGRADE_WASM_TREE (the open choice of the package of the
+# commit) other than 1, each with its own message and before it calls docker.
 for bad in main v0.12 'v0.12.1;x' ''; do
   if drill_out="$(FERRET_DOCKER_ARGS="--context stub" bash scripts/lanbox-ferret-test.sh upgrade-drill "$bad" 2>&1)"; then
     echo "check-ferret-test-stack: upgrade-drill accepted the tag '$bad'" >&2
@@ -273,13 +274,28 @@ for bad in main v0.12 'v0.12.1;x' ''; do
   fi
   printf '%s\n' "$drill_out" | grep -q '^upgrade-drill: the tag must be a release tag' || { echo "check-ferret-test-stack: upgrade-drill '$bad': $drill_out" >&2; exit 1; }
 done
-for bad in 'FERRET_E2E_SUFFIX=e2e:never runs on the stack of the suffix e2e' 'FERRET_WASM_SOURCE=tree:the candidate is a release build'; do
+for bad in 'FERRET_E2E_SUFFIX=e2e:never runs on the stack of the suffix e2e' 'FERRET_WASM_SOURCE=tree:the candidate is a release build' \
+  'FERRET_UPGRADE_WASM_TREE=yes:FERRET_UPGRADE_WASM_TREE is 1 or not set' 'FERRET_UPGRADE_WASM_TREE=0:FERRET_UPGRADE_WASM_TREE is 1 or not set' \
+  'FERRET_UPGRADE_WASM_TREE=true:FERRET_UPGRADE_WASM_TREE is 1 or not set' 'FERRET_UPGRADE_WASM_TREE= 1:FERRET_UPGRADE_WASM_TREE is 1 or not set' \
+  'FERRET_UPGRADE_WASM_TREE=11:FERRET_UPGRADE_WASM_TREE is 1 or not set'; do
   if drill_out="$(env "${bad%%:*}" FERRET_DOCKER_ARGS="--context stub" bash scripts/lanbox-ferret-test.sh upgrade-drill v0.12.1 2>&1)"; then
     echo "check-ferret-test-stack: upgrade-drill ran with ${bad%%:*}" >&2
     exit 1
   fi
   printf '%s\n' "$drill_out" | grep -qF "${bad#*:}" || { echo "check-ferret-test-stack: upgrade-drill with ${bad%%:*}: $drill_out" >&2; exit 1; }
 done
+# FERRET_UPGRADE_WASM_TREE=1 is taken: the drill goes on to the cosign rule (no cosign and no image here), the next check
+# before docker, and says nothing of the flag's value. Only on a host without cosign, like the check of that rule below:
+# with a cosign here the drill stops at its version, or goes on towards docker, with other messages.
+if ! command -v cosign > /dev/null 2>&1; then
+  drill_out="$(env -u FERRET_COSIGN_IMAGE -u FERRET_UPGRADE_NO_COSIGN FERRET_UPGRADE_WASM_TREE=1 FERRET_DOCKER_ARGS="--context stub" \
+    bash scripts/lanbox-ferret-test.sh upgrade-drill v0.12.1 2>&1)" && { echo "check-ferret-test-stack: upgrade-drill ran with no cosign" >&2; exit 1; }
+  if printf '%s\n' "$drill_out" | grep -qF "FERRET_UPGRADE_WASM_TREE is 1 or not set" \
+    || ! printf '%s\n' "$drill_out" | grep -qF "say so openly with FERRET_UPGRADE_NO_COSIGN=1"; then
+    echo "check-ferret-test-stack: upgrade-drill with FERRET_UPGRADE_WASM_TREE=1: $drill_out" >&2
+    exit 1
+  fi
+fi
 # The drill checks the signature with cosign 3 or newer, decided before anything is pulled: an older cosign here (a stand-in
 # that says it is 2.4.1, or one whose version cannot be read) is refused, and so is a FERRET_COSIGN_IMAGE that is not
 # pinned by digest; with no cosign at all and no image it refuses unless FERRET_UPGRADE_NO_COSIGN=1.
@@ -373,7 +389,7 @@ server_node="$(sed -n 's/^ARG NODE_IMAGE=//p' docker/server.Dockerfile)"
 if [ -z "$server_node" ] || ! grep -qx "FROM $server_node" "$evil_dockerfile"; then echo "check-ferret-test-stack: $evil_dockerfile must start from the Node image of docker/server.Dockerfile, pinned by digest" >&2; exit 1; fi
 server_alpine="$(sed -n 's/^ARG ALPINE_IMAGE=//p' docker/server.Dockerfile)"
 if [ -z "$server_alpine" ] || ! grep -qx "alpine_image=$server_alpine" scripts/lanbox-ferret-test.sh; then echo "check-ferret-test-stack: the snapshot helper image of scripts/lanbox-ferret-test.sh must be the pinned Alpine of docker/server.Dockerfile" >&2; exit 1; fi
-for f in proxy.mjs modes.mjs recorder.mjs; do
+for f in proxy.mjs modes.mjs recorder.mjs sharing.mjs; do
   grep -q "$f" "$evil_dockerfile" || { echo "check-ferret-test-stack: $evil_dockerfile must copy $f" >&2; exit 1; }
 done
 # The snapshot of the ferret-test stack and of the e2e stack: the label of the e2e one is its own.
@@ -939,6 +955,14 @@ grep -qF "FROM mcr.microsoft.com/$base" "$runner" || fail "$runner must start fr
 grep -qE 'libnss3-tools=[0-9]' "$runner" || fail "$runner: libnss3-tools must be pinned to a version"
 if grep -F "|| true" "$runner" | grep -q .; then fail "$runner: an install must not be allowed to fail silently"; fi
 if grep -F 'apt-get' scripts/lanbox-ferret-test.sh; then fail "the runner script must not install packages: the runner image has them"; fi
+
+# The gate's step l2 runs the extension's sharing specs by name: its list holds exactly the tests of specs 73 and 74, so a
+# test that is renamed or added there cannot drop out of the gate silently.
+gate_list="$(sed -n '/^l2_ext_tests=(/,/^)/p' scripts/lanbox-ferret-e2e-gate.sh | sed '1d;$d' | tr -d ' ' | sort)"
+spec_list="$(grep -hoE '^test\("[a-z0-9_]+"' extension/test/firefox/73-sharing-manage.e2e.spec.mjs extension/test/firefox/74-shared.e2e.spec.mjs \
+  | sed -E 's/^test\("([a-z0-9_]+)"/\1/' | sort)"
+[ -n "$spec_list" ] || fail "no test names found in specs 73 and 74"
+[ "$gate_list" = "$spec_list" ] || fail "l2_ext_tests in lanbox-ferret-e2e-gate.sh must name exactly the tests of specs 73 and 74"
 
 # The file with the setup token is never committed.
 git check-ignore -q docker/.env || { echo "check-ferret-test-stack: docker/.env is not ignored by git" >&2; exit 1; }

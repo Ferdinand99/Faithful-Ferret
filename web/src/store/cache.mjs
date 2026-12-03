@@ -5,6 +5,7 @@
 // so a new epoch never mixes with the rows of an old one.
 import { b64u, hex16 } from "../b64.mjs";
 import { req, run, StoreError } from "./idb.mjs";
+import { removeOfAccount } from "./shared.mjs";
 
 /**
  * @typedef {object} Scope
@@ -166,15 +167,18 @@ export const cache = Object.freeze({
 
   /**
    * Removes the rows and the trash of every vault and epoch of an account
-   * (sign-out). The sync state stays.
+   * (sign-out), and what the store `shared` holds of items shared with it (its
+   * shares and meta record, on every server). The sync state and the device's
+   * sealed sharing record stay.
    * @param {import("./idb.mjs").Store} store
    * @param {string} accountId
    * @returns {Promise<void>}
    */
   async clearAccount(store, accountId) {
     if (!hex16.is(accountId)) throw new TypeError("an account id is 32 lower-case hex characters");
-    await run(store, ["rows", "trash"], "readwrite", async (tables) => {
-      for (const table of tables) await req(table.delete(store.keyRange.bound([accountId], [accountId, []])));
+    await run(store, ["rows", "trash", "shared"], "readwrite", async ([rows, trash, sharedTable]) => {
+      for (const table of [rows, trash]) await req(table.delete(store.keyRange.bound([accountId], [accountId, []])));
+      await removeOfAccount(sharedTable, accountId);
     });
   },
 });

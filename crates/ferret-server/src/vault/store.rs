@@ -225,45 +225,97 @@ pub fn put_item(
     limits: &Limits,
     now: i64,
 ) -> Result<PutOutcome, StoreError> {
+    put_item_waking(conn, vault, device, req, limits, now).map(|(outcome, _)| outcome)
+}
+
+/// [`put_item`], and the vaults of the recipients whose shares the write
+/// ended: a tombstone of a shared item ends every share of it in the same
+/// transaction (`sharing::store::on_item_written`). The caller tells their
+/// streams (`shared`) after the commit. Empty for every other write.
+///
+/// Spec: Fase 1 § 8.9 ("Writes of the sharer").
+pub fn put_item_waking(
+    conn: &mut Connection,
+    vault: &VaultId,
+    device: &DeviceId,
+    req: &PutRequest<'_>,
+    limits: &Limits,
+    now: i64,
+) -> Result<(PutOutcome, Vec<VaultId>), StoreError> {
     if req.item_id == MANIFEST_ITEM_ID {
-        return Ok(PutOutcome::ManifestNotWritable);
+        return Ok((PutOutcome::ManifestNotWritable, Vec::new()));
     }
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    if !vault_exists(&tx, vault)? {
+    let (outcome, wake) = write_item(&tx, vault, device, req, limits, now)?;
+    if matches!(
+        outcome,
+        PutOutcome::Stored {
+            replayed: false,
+            ..
+        }
+    ) {
+        tx.commit()?;
+    }
+    Ok((outcome, wake))
+}
+
+/// The write of [`put_item`] inside the caller's write transaction (`BEGIN
+/// IMMEDIATE`). The caller commits only a [`PutOutcome::Stored`] that is not
+/// a replay: every other answer leaves nothing behind once the transaction is
+/// dropped. The manifest is refused as in [`put_item`]. The second part of
+/// the answer is the vaults to wake with `shared` (see [`put_item_waking`]).
+///
+/// A stop of a share (`sharing::store::stop`) writes its item with this, in
+/// the transaction of the stop.
+pub(crate) fn write_item(
+    tx: &Transaction<'_>,
+    vault: &VaultId,
+    device: &DeviceId,
+    req: &PutRequest<'_>,
+    limits: &Limits,
+    now: i64,
+) -> Result<(PutOutcome, Vec<VaultId>), StoreError> {
+    let nothing = |outcome: PutOutcome| -> Result<(PutOutcome, Vec<VaultId>), StoreError> {
+        Ok((outcome, Vec::new()))
+    };
+    if req.item_id == MANIFEST_ITEM_ID {
+        return nothing(PutOutcome::ManifestNotWritable);
+    }
+    if !vault_exists(tx, vault)? {
         return Err(StoreError::NotFound);
     }
 
-    match idem::lookup(&tx, vault, device, &req.idem, &req.request_hash)? {
+    match idem::lookup(tx, vault, device, &req.idem, &req.request_hash)? {
         Lookup::Replay { rev, seq } => {
-            return Ok(PutOutcome::Stored {
+            return nothing(PutOutcome::Stored {
                 rev,
                 seq,
                 replayed: true,
             });
         }
-        Lookup::Mismatch => return Ok(PutOutcome::IdemMismatch),
+        Lookup::Mismatch => return nothing(PutOutcome::IdemMismatch),
         Lookup::Fresh => {}
     }
 
     // The condition on the restore epoch comes after the replay (a write that
     // is already stored is answered as it was) and before `base_rev`.
     if let Some(wanted) = req.restore_epoch {
-        let current = vault_restore_epoch(&tx, vault)?;
+        let current = vault_restore_epoch(tx, vault)?;
         if wanted != current {
-            return Ok(PutOutcome::RestoreEpochChanged { current });
+            return nothing(PutOutcome::RestoreEpochChanged { current });
         }
     }
 
     let new_len = req.body.len();
     if !quota::envelope_fits(new_len, limits) {
-        return Ok(PutOutcome::QuotaExceeded);
+        return nothing(PutOutcome::QuotaExceeded);
     }
 
-    let (is_new, old_size, was_deleted) = match read_item(&tx, vault, &req.item_id)? {
+    let (is_new, old_size, was_deleted) = match read_item(tx, vault, &req.item_id)? {
         None => {
             if req.base_rev != 0 {
                 // A basis for a row that is not there: ahead of the server.
-                return Ok(PutOutcome::Conflict(Conflict::absent()));
+                return nothing(PutOutcome::Conflict(Conflict::absent()));
             }
             (true, 0, false)
         }
@@ -277,7 +329,7 @@ pub fn put_item(
                 && matches!(req.body, PutBody::Live { .. })
                 && row.rev == req.base_rev;
             if (row.deleted && !resurrects) || row.rev != req.base_rev {
-                return Ok(PutOutcome::Conflict(row.into_conflict()?));
+                return nothing(PutOutcome::Conflict(row.into_conflict()?));
             }
             (false, row.size, row.deleted)
         }
@@ -309,7 +361,7 @@ pub fn put_item(
             |row| row.get(0),
         )?;
         if tombstones >= i64::from(limits.max_tombstones) {
-            return Ok(PutOutcome::QuotaExceeded);
+            return nothing(PutOutcome::QuotaExceeded);
         }
     }
     let seq: Option<i64> = tx
@@ -335,7 +387,7 @@ pub fn put_item(
         .optional()?;
     // The vault exists (checked above), so no changed row is a limit.
     let Some(seq) = seq else {
-        return Ok(PutOutcome::QuotaExceeded);
+        return nothing(PutOutcome::QuotaExceeded);
     };
 
     let new_rev_sql = i64::try_from(new_rev).map_err(|_| int_error(new_rev))?;
@@ -392,15 +444,19 @@ pub fn put_item(
     if changed != 1 {
         // Somebody else got there first, or the row is not what it was when we
         // read it. Dropping the transaction undoes the counter as well.
-        let current = read_item(&tx, vault, &req.item_id)?;
-        return Ok(PutOutcome::Conflict(match current {
+        let current = read_item(tx, vault, &req.item_id)?;
+        return nothing(PutOutcome::Conflict(match current {
             Some(row) => row.into_conflict()?,
             None => Conflict::absent(),
         }));
     }
 
+    // The shares of the item, in the same transaction: a tombstone ends them.
+    let wake =
+        crate::sharing::store::on_item_written(tx, vault, req.item_id.as_bytes(), makes_tombstone)?;
+
     idem::record(
-        &tx,
+        tx,
         vault,
         device,
         &req.idem,
@@ -408,12 +464,14 @@ pub fn put_item(
         (new_rev_sql, seq),
         now,
     )?;
-    tx.commit()?;
-    Ok(PutOutcome::Stored {
-        rev: new_rev,
-        seq: u64::try_from(seq).map_err(|_| int_error_signed(seq))?,
-        replayed: false,
-    })
+    Ok((
+        PutOutcome::Stored {
+            rev: new_rev,
+            seq: u64::try_from(seq).map_err(|_| int_error_signed(seq))?,
+            replayed: false,
+        },
+        wake,
+    ))
 }
 
 /// The `restore_epoch` of a vault. An unknown vault is
@@ -484,6 +542,9 @@ pub fn purge_tombstones(
         params![vault.as_bytes(), before, max_seq],
         |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
     )?;
+    // The signatures row of a shared item goes with its tombstone (its shares
+    // ended with the tombstone itself). Spec: Fase 1 § 8.9, § 11.
+    crate::sharing::store::drop_signatures_of_purged(&tx, vault, before, max_seq)?;
     tx.execute(
         "DELETE FROM ferret_items WHERE vault_id = ?1 AND deleted = 1 AND changed_at < ?2 AND seq <= ?3",
         params![vault.as_bytes(), before, max_seq],

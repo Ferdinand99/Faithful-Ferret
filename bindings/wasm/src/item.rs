@@ -75,7 +75,12 @@ pub(crate) struct ViewDto<'a> {
     modified: u64,
     favorite: bool,
     device: Option<&'a str>,
+    /// `true` for a body of a newer schema (it is never rewritten) and for an
+    /// item another account shared with this one.
     read_only: bool,
+    /// `true` for an item another account shared with this one: it is read
+    /// and used, never written (`shared_read_only`).
+    shared: bool,
     /// The folder names in the order they are stored; `[]` for an item in no
     /// folder (also every item written before folders existed).
     folders: &'a [String],
@@ -92,6 +97,16 @@ struct HistoryViewDto {
 }
 
 impl<'a> ViewDto<'a> {
+    /// The view of an item another account shared with this one: `shared`
+    /// and `read_only`.
+    pub(crate) fn shared(self, shared: bool) -> Self {
+        Self {
+            shared,
+            read_only: self.read_only || shared,
+            ..self
+        }
+    }
+
     /// The view of `v`, the redacted view of `body`. The public ids of the
     /// passkey are read from the body, which is the only place that has them.
     pub(crate) fn of(v: &'a ItemView, body: &'a ItemBody) -> Self {
@@ -149,6 +164,7 @@ impl<'a> ViewDto<'a> {
             favorite: v.favorite,
             device: v.device.as_deref(),
             read_only: v.read_only,
+            shared: false,
             folders: &v.folders,
             password_history: v
                 .password_history

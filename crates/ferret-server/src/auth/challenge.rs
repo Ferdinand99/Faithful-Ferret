@@ -1,5 +1,6 @@
 //! Nonces for signed requests: `POST /api/auth/challenge` on the vault
-//! listener. Spec: Fase 1 § 4.6 (the signature, step 1).
+//! listener. Spec: Fase 1 § 4.6 (the signature, step 1, and the challenge row
+//! of the endpoint table).
 //!
 //! A session whose scope allows `Challenge` (a `full` session, and an
 //! `account_reset` session for its recovery) gets `{nonce, expires_in: 300}`.
@@ -9,15 +10,27 @@
 //! therefore bound to the session it was issued to, is used once (the library
 //! consumes it before it checks a proof), and expires after 300 seconds.
 //!
+//! **A device's token** (delivery 2) gets a nonce too, for the signed upload
+//! of the user keys (`user-keys.put`) and nothing else: the nonce is bound to
+//! the device (`device_binding`) instead of a session, and only the one signed
+//! route that takes a token, `PUT /api/sharing/keys/self`, checks a proof
+//! against a device's binding. Every sensitive route takes a session and
+//! checks against the session's binding, so a device's nonce is of no use
+//! there.
+//!
 //! The order of the checks:
 //!
-//! 1. The session (`ScopedSession<caps::Challenge>`): `401 unauthorized` for no
-//!    valid session, `403 forbidden` for a scope without the capability.
+//! 1. The caller. With a token header (`Authorization: DPoP`): the token path
+//!    of `VaultCaller` (its refusals, `401 token_expired`, `401
+//!    dpop_invalid`, ...). Without one: the session
+//!    (`ScopedSession<caps::Challenge>`): `401 unauthorized` for no valid
+//!    session, `403 forbidden` for a scope without the capability.
 //! 2. The clock: one that failed refuses (`500 internal`).
-//! 3. The limit of the session (`auth::throttle::ChallengeLimit`, 30 per
-//!    minute): `429 throttled` with `Retry-After`.
-//! 4. The library: the scope again, its throttle by address and account, the
-//!    nonce drawn and stored.
+//! 3. The limit (`auth::throttle::ChallengeLimit`, 30 per minute) of the
+//!    session, or of the device for a token: `429 throttled` with
+//!    `Retry-After`.
+//! 4. The library: the scope again (the full one for a token), its throttle
+//!    by address and account, the nonce drawn and stored.
 //!
 //! The admin listener has no such route.
 
@@ -31,12 +44,16 @@ use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use ferret_core::OsRng;
-use ferret_server_auth::{AuthContext, ProfileRules, issue_challenge};
+use ferret_server_auth::{
+    AuthContext, ProfileRules, SessionBinding, SessionScope, issue_challenge,
+};
 
 use crate::auth::login::no_store;
 use crate::auth::throttle::caller_from;
 use crate::error::ApiError;
-use crate::http::extract::{ScopedSession, caps};
+use crate::http::extract::{ScopedSession, VaultCaller, caps};
+use crate::http::origin_guard::{TokenHeaders, token_headers};
+use crate::ids::AccountId;
 use crate::state::FerretState;
 use crate::wire::ChallengeRes;
 
@@ -57,25 +74,69 @@ fn profiles() -> &'static ProfileRules {
     RULES.get_or_init(ProfileRules::ferret_v1)
 }
 
+/// Who asks for the nonce, as far as the library and the limit care.
+struct Asker {
+    scope: SessionScope,
+    binding: SessionBinding,
+    account: AccountId,
+}
+
 async fn challenge(
     State(state): State<FerretState>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     mut parts: Parts,
+) -> Response {
+    // A token header (or one that reads several ways) takes the token path;
+    // `VaultCaller` refuses a token next to a cookie and an ambiguous one.
+    let token = token_headers(&parts.headers) != TokenHeaders::Absent;
+    let (asker, limited) = if token {
+        let caller = match VaultCaller::from_request_parts(&mut parts, &state).await {
+            Ok(caller) => caller,
+            Err(refused) => return refused,
+        };
+        let asker = Asker {
+            scope: SessionScope::Full,
+            binding: caller.binding(),
+            account: caller.account(),
+        };
+        (asker, Limited::Device(caller.device()))
+    } else {
+        let scoped =
+            match ScopedSession::<caps::Challenge>::from_request_parts(&mut parts, &state).await {
+                Ok(scoped) => scoped,
+                Err(refused) => return refused.into_response(),
+            };
+        let asker = Asker {
+            scope: scoped.scope(),
+            binding: scoped.binding(),
+            account: scoped.session().account(),
+        };
+        (asker, Limited::Session(scoped.session().sid()))
+    };
+    issue(&state, peer, &parts, &asker, limited).unwrap_or_else(IntoResponse::into_response)
+}
+
+/// Steps 2 to 4 of the module documentation, for a caller that passed step 1.
+fn issue(
+    state: &FerretState,
+    peer: SocketAddr,
+    parts: &Parts,
+    asker: &Asker,
+    limited: Limited,
 ) -> Result<Response, ApiError> {
-    let scoped = ScopedSession::<caps::Challenge>::from_request_parts(&mut parts, &state).await?;
     let now = state.clock.now_unix();
     if now == u64::MAX {
         tracing::error!("the clock failed; no nonce is issued");
         return Err(ApiError::internal());
     }
-    state
-        .challenges
-        .limit()
-        .admit(&scoped.session().sid(), now)
-        .map_err(|wait| ApiError::throttled(wait.secs()))?;
+    let limit = state.challenges.limit();
+    match limited {
+        Limited::Session(sid) => limit.admit(&sid, now),
+        Limited::Device(device) => limit.admit_device(&device, now),
+    }
+    .map_err(|wait| ApiError::throttled(wait.secs()))?;
 
     let caller = caller_from(&parts.headers, Some(peer));
-    let binding = scoped.binding();
     let policy = state
         .prelogin
         .read()
@@ -95,9 +156,9 @@ async fn challenge(
         state.challenges.store(),
         &mut OsRng,
         &caller,
-        scoped.scope(),
-        &binding,
-        &scoped.session().account(),
+        asker.scope,
+        &asker.binding,
+        &asker.account,
     )
     .map_err(|error| {
         // The reason is for this log only; the answer carries the public code.
@@ -112,4 +173,12 @@ async fn challenge(
         })
         .into_response(),
     ))
+}
+
+/// Whose limit a request for a nonce counts against.
+enum Limited {
+    /// The session's, by the hash of its id.
+    Session(crate::ids::SidHash),
+    /// The device's, for a token.
+    Device(crate::ids::DeviceId),
 }

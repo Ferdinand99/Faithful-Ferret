@@ -72,6 +72,7 @@
   "sync.item.error.not_found": "Dette elementet venter ikke på et valg lenger. Ingenting ble gjort.",
   "sync.item.error.not_offered": "Denne listen er utdatert. Åpne den igjen.",
   "sync.item.error.not_shown": "Se på begge versjonene igjen før du velger. Ingenting ble gjort.",
+  "sync.item.error.sharing_keys": "Elementet kan være delt, så denne versjonen beholdes under en ny nøkkel, og det trenger delingsnøklene dine. Den beholdes så snart de er åpne.",
   "sync.item.error.sync_not_running": "Synkroniseringen kjører ikke. Lås opp hvelvet først.",
   "sync.item.error.unknown": "Det virket ikke. Ingenting er endret på denne enheten.",
   "sync.item.error.vault_locked": "Hvelvet er låst. Lås det opp og prøv igjen.",
@@ -153,5 +154,6 @@
   "sync.warning.trash_copy_skipped": "Serveren slettet et element, og det ble ikke laget en kopi av det i papirkurven på denne enheten. Slettingen er likevel gjennomført her. Elementet kan ikke hentes tilbake fra papirkurven på denne enheten.",
   "sync.warning.unexpected_rev": "Serveren lagret en endring under et uventet versjonsnummer.",
   "sync.warning.unknown": "Synkroniseringen fant noe på serveren som ikke stemmer. Ingenting er slettet på denne enheten.",
-  "sync.warning.verify_deferred": "Kontrollen av sjekkpunkter er satt på pause. Et element som serveren skjulte, ble lastet opp på nytt fra denne enheten, så serverens sjekkpunkt kan ikke sammenlignes med det før elementet er endret forbi den gamle versjonen. Ingen sjekkpunkter lastes opp i mellomtiden. Ingenting er slettet."
+  "sync.warning.verify_deferred": "Kontrollen av sjekkpunkter er satt på pause. Et element som serveren skjulte, ble lastet opp på nytt fra denne enheten, så serverens sjekkpunkt kan ikke sammenlignes med det før elementet er endret forbi den gamle versjonen. Ingen sjekkpunkter lastes opp i mellomtiden. Ingenting er slettet.",
+  "sync.item.error.shared_read_only": "Dette elementet er delt med deg. Bare den som deler det, kan endre det."
 }

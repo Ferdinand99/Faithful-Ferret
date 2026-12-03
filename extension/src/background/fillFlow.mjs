@@ -21,6 +21,11 @@
 // Either kind can also open its item in the popup's edit form (the `edit` feature: editFlow.mjs reads `refs`; to edit
 // is not to fill), and the view of an item then says whether it may be edited (`editable`, `edit_reason`).
 //
+// The items another account shares with the user are in the same list (the sync's `items()`, after the own ones), with
+// their share id as the id: they fill, copy and give one-time codes like the user's own, and every handle and view of
+// one names who shares it (`shared_by`, the e-mail of the contact book). They are never editable (`edit_reason:
+// "shared"`): the edit form and every write of the background refuse them.
+//
 // "Fill" (`fill`): the reference must be a "fill" reference of this session for
 // this tab; the frames are fetched again and each must still be there with the
 // same origin and document and still match the item (the page matching, which
@@ -81,6 +86,15 @@
 import { EDIT_REASONS, FRAME_UNCHECKED, encode } from "../shared/protocol.mjs";
 import { confirmFrame } from "./frames.mjs";
 import { frameChainShown, injectFill } from "./inject.mjs";
+
+/**
+ * What sharing marks on an item's view (shareFlow.mjs `marks`): whether "Share" is offered, how many people an own item is shared
+ * with, and whose key changed, both ways.
+ * @typedef {{ shareable?: boolean, shared_out?: number, key_warnings?: Array<{ email: string, why: string }> }} ShareMarks
+ */
+
+/** The reasons of a key warning the item reply carries (protocol.mjs `item`). */
+const KEY_WARNING_WHY = Object.freeze(["changed", "refused", "unverified", "kept"]);
 
 /** What a reference was made for. */
 export const PURPOSES = Object.freeze(["fill", "copy"]);
@@ -284,6 +298,7 @@ const isWebAddress = (url) => typeof url === "string" && url.length <= 2048 && /
  *   resultTimeoutMs?: number,
  *   editableBy?: ((summary: any) => boolean) | null,
  *   editReasonOf?: ((summary: any) => string | null) | null,
+ *   shareMarks?: ((itemId: string) => ShareMarks | Promise<ShareMarks>) | null,
  * }} options `source` is the page matching (null: no page has candidates, so nothing can be filled); `fillContext`
  *   notes what was filled where (null: nothing is noted); `generator` holds the generated values (null: no generated
  *   fill); `offers` is given what was filled so it can hold an offer to save it (null: no offer is made);
@@ -318,6 +333,7 @@ export function createFillHost({
   resultTimeoutMs = RESULT_TIMEOUT_MS,
   editableBy = null,
   editReasonOf = null,
+  shareMarks = null,
 }) {
   const refs = createRefs({ random });
   /** The frames of the fill that runs now, by request id. @type {Map<string, Pending>} */
@@ -398,13 +414,24 @@ export function createFillHost({
     }
   }
 
+  /**
+   * Who shares an item with the user (the e-mail of the contact book), or null for an own item.
+   * @param {any} s
+   */
+  const sharedByOf = (s) => {
+    const by = s?.source === "shared" ? s?.shared?.by : null;
+    return typeof by === "string" && by !== "" && by.length <= 254 ? by : null;
+  };
+
   /** @param {Summary} s @param {string} ref @param {Record<string, unknown>} [extra] */
   const handleOf = (s, ref, extra = {}) => {
     const username = listText(s.username);
+    const by = sharedByOf(s);
     return {
       ref,
       name: listText(s.name),
       ...(username !== "" ? { username } : {}),
+      ...(by !== null ? { shared_by: by } : {}),
       favorite: s.favorite === true,
       // Whether the item holds a one-time code (the row's copy menu offers it); never the code.
       has_totp: s.hasTotp === true,
@@ -497,6 +524,8 @@ export function createFillHost({
   async function item({ session, ref }) {
     const entry = entryOf(sessionOf(session), ref, PURPOSES);
     if (entry === null) return { ok: false, reason: "not_offered" };
+    // The marks of sharing first: they read the book and the lists, and the item is not kept open while they do.
+    const shareMarks = await shareMarksOf(entry.itemId);
     return withItem(entry.itemId, async ({ view }) => {
       /** @type {any[]} */
       const fields = Array.isArray(view?.fields) ? view.fields : [];
@@ -509,15 +538,18 @@ export function createFillHost({
       /** @type {string[]} */
       const urls = (Array.isArray(view?.urls) ? view.urls : []).map((/** @type {any} */ u) => String(u?.url ?? "")).filter((/** @type {string} */ u) => u !== "" && u.length <= 2048).slice(0, 16);
       const username = typeof user?.value === "string" ? listText(user.value) : "";
+      const by = view?.shared === true ? sharedByOf(engine().list().find((s) => s.id === entry.itemId)) : null;
       return {
         ok: true,
         name: listText(view?.name),
         ...(username !== "" ? { username } : {}),
+        ...(by !== null ? { shared_by: by } : {}),
         type: typeOf(view?.item_type),
         favorite: view?.favorite === true,
         urls,
         copyable,
         ...editMarks(entry.itemId, view),
+        ...shareMarks,
       };
     });
   }
@@ -536,6 +568,32 @@ export function createFillHost({
     const reason = editReasonOf(summary) ?? (view?.read_only === true ? "read_only" : null);
     if (reason === null && editableBy(summary) === true) return { editable: true };
     return { editable: false, ...(typeof reason === "string" && EDIT_REASONS.includes(reason) ? { edit_reason: reason } : {}) };
+  }
+
+  /**
+   * Whether the popup may offer "Share" on an item and how many people the user shares it with now (sharing's marks,
+   * shareFlow.mjs); nothing while sharing does not run. A received item never offers it, and "Shared with N" comes from
+   * the outgoing list, never from a `shared` mark (that one is on received items only).
+   * @param {string} itemId
+   * @returns {Promise<ShareMarks>}
+   */
+  async function shareMarksOf(itemId) {
+    if (typeof shareMarks !== "function") return {};
+    /** @type {ShareMarks | null} */
+    let got = null;
+    try {
+      got = await shareMarks(itemId);
+    } catch {
+      got = null;
+    }
+    const warnings = Array.isArray(got?.key_warnings)
+      ? got.key_warnings.filter((w) => typeof w?.email === "string" && KEY_WARNING_WHY.includes(w.why)).slice(0, 10).map((w) => ({ email: w.email, why: w.why }))
+      : [];
+    return {
+      ...(typeof got?.shareable === "boolean" ? { shareable: got.shareable } : {}),
+      ...(Number.isSafeInteger(got?.shared_out) && /** @type {number} */ (got?.shared_out) >= 0 ? { shared_out: Math.min(/** @type {number} */ (got?.shared_out), 10) } : {}),
+      ...(warnings.length > 0 ? { key_warnings: warnings } : {}),
+    };
   }
 
   /** @param {{ session: string, ref: string, field: string }} args */
