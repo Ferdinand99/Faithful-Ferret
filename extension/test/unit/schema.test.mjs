@@ -401,7 +401,7 @@ test("every UI request and reply round-trips with a sample body", () => {
     sharing_remove: [{ contact_id: "ab".repeat(16) }, { ok: false, reason: "contacts_changed" }],
     sharing_dismiss: [{ ended_ref: "ab".repeat(16) }, { ok: true }],
     sharing_rotate: [{}, { ok: true, ended: ["per@example.test"] }],
-    sharing_accept_restore: [{ epoch: 3 }, { ok: false, reason: "offer_changed" }],
+    sharing_accept_restore: [{ epoch: Number.MAX_SAFE_INTEGER }, { ok: false, reason: "offer_changed" }],
     sync_older_preview: [{}, { ok: true, reupload: 3, conflicts: 1, manifest_older: false }],
     sync_accept_older: [{ confirmed: true }, { ok: true, reuploaded: 3, conflicts: 1, manifest_older: true, unreadable: 0 }],
     forget_preview: [{ server: "https://vault.example" }, { ok: true, pending: 2, shared: false }],

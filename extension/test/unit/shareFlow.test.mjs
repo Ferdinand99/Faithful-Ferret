@@ -633,6 +633,12 @@ test("a_restore_the_sync_took_by_itself_is_offered_and_accepted_only_on_the_user
   assert.deepEqual(await w.call("sharing_accept_restore", { epoch: 4 }), { ok: false, reason: "offer_changed" });
   assert.equal(/** @type {any} */ (w.state).accepted, undefined);
   assert.equal((await w.call("sharing_overview", {})).restore_offer, 5);
+  // An epoch is any whole number the sync protocol takes (as high as 2^53 - 1), in the overview and in the accept alike.
+  /** @type {any} */ (w.state).restoreOffer = Number.MAX_SAFE_INTEGER;
+  const high = await w.call("sharing_overview", {});
+  assert.equal(high.restore_offer, Number.MAX_SAFE_INTEGER);
+  assert.deepEqual(decode(encode("sharing_overview", high, { id: "a".repeat(16), reply: true }), UI_TYPES, { reply: true }).body, high);
+  /** @type {any} */ (w.state).restoreOffer = 5;
   // The user's "Accept the restored state" for the epoch shown now.
   assert.deepEqual(await w.call("sharing_accept_restore", { epoch: 5 }), { ok: true });
   assert.equal(/** @type {any} */ (w.state).accepted, 5);
