@@ -358,11 +358,11 @@ export function fakeSharingClient({ accountId }) {
 
   const vault = {
     sharing_record_open(/** @type {Uint8Array | null} */ stored, /** @type {number} */ restoreEpoch) {
-      if (stored === null) record = { bookFloor: null, ownPin: null, items: {}, contactPins: {} };
+      if (stored === null) record = { bookFloor: null, ownPin: null, items: {}, contactPins: {}, floors: {} };
       else {
         const text = dec.decode(stored);
         if (!text.startsWith("REC")) fail("decrypt");
-        record = JSON.parse(text.slice(3));
+        record = { floors: {}, ...JSON.parse(text.slice(3)) };
       }
       epoch = restoreEpoch;
       return { items: Object.keys(record.items).map((id) => ({ item_id: hex16.decode(id) })) };
@@ -661,10 +661,18 @@ export function fakeSharingClient({ accountId }) {
       if (row.row_sig === null) fail("shared_row_unsigned");
       if (!eq(row.row_sig, rowSig(s.sign, s.item, row.rev, row.ik_commit, row.envelope))) fail("shared_row_invalid");
       if (!eq(row.ik_commit, commitOf(s.ik))) fail("shared_row_invalid");
-      const bookFloor = book && book.floorsEpoch === epoch ? (book.floors[`${s.sharer}.${s.item}`] ?? 0) : 0;
-      if (row.rev < Math.max(bookFloor, deviceFloor ?? 0)) fail("shared_rev_lower");
+      const key = `${s.sharer}.${s.item}`;
+      const r = needRecord();
+      const bookFloor = book && epoch <= book.floorsEpoch ? (book.floors[key] ?? 0) : 0;
+      const kept = r.floors[key];
+      const recordFloor = kept && kept.epoch >= epoch ? kept.rev : 0;
+      if (row.rev < Math.max(bookFloor, recordFloor, deviceFloor ?? 0)) fail("shared_rev_lower");
       const env = JSON.parse(dec.decode(row.envelope));
       if (env.commit !== hex(commitOf(s.ik)) || env.rev !== row.rev || env.item !== s.item) fail("decrypt");
+      // The record's floor rises with the row (a floor of an older epoch is replaced, and older ones go).
+      for (const [k, f] of Object.entries(r.floors)) if (/** @type {any} */ (f).epoch < epoch) delete r.floors[k];
+      const was = r.floors[key];
+      if (!was || was.epoch === epoch) r.floors[key] = { rev: Math.max(was?.rev ?? 0, row.rev), epoch };
       const h = next++;
       handles.set(h, { share, view: { ...env.body, shared: true, read_only: true } });
       return h;
@@ -676,6 +684,19 @@ export function fakeSharingClient({ accountId }) {
     },
     close_item(/** @type {number} */ h) {
       handles.delete(h);
+    },
+    sharing_floors_fold() {
+      const r = needRecord();
+      if (!book) fail("invalid_state");
+      let gone = 0;
+      for (const [k, f] of Object.entries(r.floors)) {
+        const held = epoch <= book.floorsEpoch ? book.floors[k] : undefined;
+        if (/** @type {any} */ (f).epoch === epoch && held !== undefined && held >= /** @type {any} */ (f).rev) {
+          delete r.floors[k];
+          gone += 1;
+        }
+      }
+      return gone;
     },
     share_close(/** @type {number} */ share) {
       if (!opened.delete(share)) fail("invalid_handle");

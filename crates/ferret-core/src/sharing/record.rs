@@ -18,7 +18,9 @@
 //!              u64be restore epoch ],
 //!   "pins":  [ { "a": bytes(16), "g": u64, "s": bytes(32), "x": bytes(32),
 //!                "e": u64 restore epoch (absent: 0) } ],
-//!   "here":  [ { "a": bytes(16), "g": u64, "s": bytes(32), "x": bytes(32) } ] }
+//!   "here":  [ { "a": bytes(16), "g": u64, "s": bytes(32), "x": bytes(32) } ],
+//!   "floors": [ bytes(48): sharer account_id (16) ‖ item_id (16) ‖
+//!               u64be rev ‖ u64be restore epoch ]? }
 //! ```
 //!
 //! * `book`: the floor of the contact book: the highest `rev` this device
@@ -40,6 +42,13 @@
 //!   ([`SharingRecord::open_book`]).
 //! * `here`: the contacts confirmed on this device (the extension lists the
 //!   others as "confirmed elsewhere: compare again here").
+//! * `floors` (delivery 2, 2026-12-03): the recipient's floors this device
+//!   holds for a sharer's item until a contact book read back from the server
+//!   holds them: the highest revision it opened, with the restore epoch the
+//!   device had accepted then. Noted before the row is shown, whatever becomes
+//!   of the write of the book, so a share that disappears and comes back, or a
+//!   sign-out, never loses one (Fase 1 § 8.9, "The floor"). Written only when
+//!   it is not empty.
 //!
 //! Unknown keys at the top level are kept and written back after the known
 //! ones. The maps inside (`book`, `own`, the entries of `pins` and `here`)
@@ -66,6 +75,8 @@ pub const RECORD_SCHEMA: u64 = 1;
 const LABEL_RECORD: &str = "ferret/v1/sharing-record";
 /// Length of one entry of `items`.
 const ITEM_ENTRY_LEN: usize = 64;
+/// Length of one entry of `floors`.
+const FLOOR_ENTRY_LEN: usize = 48;
 
 const fn bad() -> Error {
     Error::Malformed(MalformedKind::SharingRecord)
@@ -90,6 +101,20 @@ pub struct RecordItem {
     /// The `ik_commit` of that revision.
     pub ik_commit: [u8; 32],
     /// The restore epoch the device had accepted when the entry was written.
+    pub restore_epoch: u64,
+}
+
+/// A recipient's floor for a sharer's item that this device holds until a
+/// contact book read back from the server holds it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct RecipientFloor {
+    /// The sharer.
+    pub sharer: AccountId,
+    /// The item.
+    pub item_id: ItemId,
+    /// The highest revision this device opened.
+    pub rev: u64,
+    /// The restore epoch the device had accepted then.
     pub restore_epoch: u64,
 }
 
@@ -120,6 +145,8 @@ pub struct SharingRecord {
     contact_pins: Vec<ContactPin>,
     /// The contacts (account and keys) confirmed on this device.
     confirmed_here: Vec<PinnedKeys>,
+    /// The recipient's floors the book does not hold yet.
+    floors: Vec<RecipientFloor>,
     /// Top-level keys this version does not know, in the order they were
     /// read.
     extra: Vec<(String, Value)>,
@@ -131,6 +158,7 @@ impl core::fmt::Debug for SharingRecord {
         f.debug_struct("SharingRecord")
             .field("items", &self.items.len())
             .field("contact_pins", &self.contact_pins.len())
+            .field("floors", &self.floors.len())
             .finish_non_exhaustive()
     }
 }
@@ -151,6 +179,7 @@ impl SharingRecord {
             items: Vec::new(),
             contact_pins: Vec::new(),
             confirmed_here: Vec::new(),
+            floors: Vec::new(),
             extra: Vec::new(),
         }
     }
@@ -449,6 +478,70 @@ impl SharingRecord {
         }
     }
 
+    /// The floor this device holds for a sharer's item while it has accepted
+    /// `restore_epoch`: one of that epoch, or of a newer one (then the
+    /// caller's epoch is behind, and the floor still holds). `None` for none.
+    pub fn recipient_floor(
+        &self,
+        sharer: &AccountId,
+        item_id: &ItemId,
+        restore_epoch: u64,
+    ) -> Option<u64> {
+        self.floors
+            .iter()
+            .find(|f| f.sharer == *sharer && f.item_id == *item_id)
+            .filter(|f| f.restore_epoch >= restore_epoch)
+            .map(|f| f.rev)
+    }
+
+    /// Notes a revision of a sharer's item this device opened, while it has
+    /// accepted `restore_epoch`. Within an epoch the floor only rises; a
+    /// floor of an older epoch is replaced (and every floor of an older epoch
+    /// goes: none of them holds any more); one of a newer epoch stays.
+    pub fn note_recipient_floor(
+        &mut self,
+        sharer: AccountId,
+        item_id: ItemId,
+        rev: u64,
+        restore_epoch: u64,
+    ) {
+        self.floors.retain(|f| f.restore_epoch >= restore_epoch);
+        match self
+            .floors
+            .iter_mut()
+            .find(|f| f.sharer == sharer && f.item_id == item_id)
+        {
+            Some(slot) if slot.restore_epoch > restore_epoch => {}
+            Some(slot) => slot.rev = slot.rev.max(rev),
+            None => self.floors.push(RecipientFloor {
+                sharer,
+                item_id,
+                rev,
+                restore_epoch,
+            }),
+        }
+    }
+
+    /// Lets go of the floors of `restore_epoch` that `book` holds at least as
+    /// high. Call it only with a book read back from the server: a book this
+    /// device wrote and the server acknowledged may never have been kept.
+    /// Returns how many went.
+    pub fn fold_recipient_floors(&mut self, book: &ContactBook, restore_epoch: u64) -> usize {
+        let before = self.floors.len();
+        self.floors.retain(|f| {
+            f.restore_epoch != restore_epoch
+                || book
+                    .floor(&f.sharer, &f.item_id, restore_epoch)
+                    .is_none_or(|held| held < f.rev)
+        });
+        before.saturating_sub(self.floors.len())
+    }
+
+    /// The recipient's floors this device holds outside the book.
+    pub fn recipient_floors(&self) -> &[RecipientFloor] {
+        &self.floors
+    }
+
     /// The revision and `ik_commit` this device holds for an item.
     pub fn item(&self, item_id: &ItemId) -> Option<(u64, [u8; 32])> {
         self.items
@@ -521,12 +614,39 @@ impl SharingRecord {
             .into_iter()
             .map(|p| p.keys)
             .collect();
+        let mut floors: Vec<RecipientFloor> = Vec::new();
+        if let Some(list) = e.take("floors") {
+            for v in list.into_array().map_err(|_| bad())? {
+                let b = v.into_bytes().map_err(|_| bad())?;
+                if b.len() != FLOOR_ENTRY_LEN {
+                    return Err(bad());
+                }
+                let (sharer, rest) = b.split_first_chunk::<16>().ok_or_else(bad)?;
+                let (item, rest) = rest.split_first_chunk::<16>().ok_or_else(bad)?;
+                let (rev, epoch) = rest.split_first_chunk::<8>().ok_or_else(bad)?;
+                let epoch: [u8; 8] = epoch.try_into().map_err(|_| bad())?;
+                let floor = RecipientFloor {
+                    sharer: AccountId::from_bytes(*sharer),
+                    item_id: ItemId::from_bytes(*item),
+                    rev: u64::from_be_bytes(*rev),
+                    restore_epoch: u64::from_be_bytes(epoch),
+                };
+                if floors
+                    .iter()
+                    .any(|f| f.sharer == floor.sharer && f.item_id == floor.item_id)
+                {
+                    return Err(bad());
+                }
+                floors.push(floor);
+            }
+        }
         Ok(Self {
             book_floor,
             own_keys,
             items,
             contact_pins,
             confirmed_here,
+            floors,
             extra: e.into_rest(),
         })
     }
@@ -574,6 +694,21 @@ impl SharingRecord {
             .map(|k| keys_value(k, 0))
             .collect();
         m.push(("here".to_owned(), Value::Array(here)));
+        if !self.floors.is_empty() {
+            let floors = self
+                .floors
+                .iter()
+                .map(|f| {
+                    let mut b = Vec::with_capacity(FLOOR_ENTRY_LEN);
+                    b.extend_from_slice(f.sharer.as_bytes());
+                    b.extend_from_slice(f.item_id.as_bytes());
+                    b.extend_from_slice(&f.rev.to_be_bytes());
+                    b.extend_from_slice(&f.restore_epoch.to_be_bytes());
+                    Value::Bytes(b)
+                })
+                .collect();
+            m.push(("floors".to_owned(), Value::Array(floors)));
+        }
         m.extend(self.extra.iter().cloned());
         Value::Map(m)
     }

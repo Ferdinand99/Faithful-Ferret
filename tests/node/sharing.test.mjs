@@ -306,10 +306,10 @@ test("a_shared_row_must_be_signed_under_the_grants_key_and_above_the_floor", () 
   const row2 = { rev: 2, envelope: edited.envelope, tag: edited.tag, ik_commit: sig.ik_commit, row_sig: sig.row_sig };
   const h2 = bob.vault.open_shared_item(opened, row2, null);
   assert.equal(bob.vault.item_view(h2).name, "Renamed");
-  // The floor: in the book (kept aside until the server has it) or on the device.
+  // The floor: in the device's record at once (the row raised it), and in the book (kept aside until the server has it).
+  assert.equal(code(() => bob.vault.open_shared_item(opened, row, null)), "shared_rev_lower", "the record holds the floor of the row it opened");
   const floor = bob.vault.contacts_floor(opened, 2);
   assert.equal(floor.rev, 2);
-  assert.ok(bob.vault.open_shared_item(opened, row, null) >= 0, "the book is not changed before the commit");
   bob.vault.contacts_commit(floor.rev);
   assert.equal(code(() => bob.vault.open_shared_item(opened, row, null)), "shared_rev_lower");
   assert.equal(bob.vault.contacts_floor(opened, 2), null, "the book holds that floor");
@@ -389,6 +389,22 @@ test("rekey_item_gives_a_new_ik_and_reseals_follow_it", () => {
   assert.ok(alice.vault.rekey_item(item.handle, [], false).item.rev > 0);
   // One recipient listed twice.
   assert.equal(code(() => alice.vault.rekey_item(item.handle, [{ share_id: s.share_id, recipient: bob.pub }, { share_id: s.share_id, recipient: bob.pub }], false)), "malformed_entries");
+});
+
+test("the_record_holds_the_floor_of_a_row_it_opened_across_a_seal_until_a_book_holds_it", () => {
+  const { alice, bob } = pair();
+  const item = aliceItem(alice);
+  const { opened, row } = share(alice, bob, item);
+  const edited = alice.vault.encrypt_item(item.id, 2, { name: "Renamed" }, item.handle, NOW + 1);
+  const sig = alice.vault.row_sign(item.handle, null);
+  bob.vault.close_item(bob.vault.open_shared_item(opened, { rev: 2, envelope: edited.envelope, tag: edited.tag, ik_commit: sig.ik_commit, row_sig: sig.row_sig }, null));
+  // The record is sealed and opened again (a sign-out keeps it): the floor of revision 2 holds, though the book has none.
+  bob.vault.sharing_record_open(bob.vault.sharing_record_seal(), 0);
+  assert.equal(code(() => bob.vault.open_shared_item(opened, row, null)), "shared_rev_lower");
+  assert.equal(bob.vault.sharing_floors_fold(), 0, "a book without the floor does not take it from the record");
+  bob.vault.contacts_commit(bob.vault.contacts_floor(opened, 2).rev);
+  assert.equal(bob.vault.sharing_floors_fold(), 1, "a book that holds it lets the record's go");
+  assert.equal(code(() => bob.vault.open_shared_item(opened, row, null)), "shared_rev_lower", "and the book's floor holds");
 });
 
 test("the_record_keeps_the_shares_across_a_seal", () => {

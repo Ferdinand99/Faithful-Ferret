@@ -1651,6 +1651,81 @@ fn an_item_goes_lower_only_through_the_restore_replace() {
     assert_eq!(back.items(), r.items());
 }
 
+#[test]
+fn the_record_keeps_a_recipients_floor_per_restore_epoch_until_a_book_holds_it() {
+    let mut r = SharingRecord::empty();
+    assert_eq!(r.recipient_floor(&sharer(1), &item(1), 3), None);
+    r.note_recipient_floor(sharer(1), item(1), 5, 3);
+    assert_eq!(r.recipient_floor(&sharer(1), &item(1), 3), Some(5));
+    // Within an epoch it only rises.
+    r.note_recipient_floor(sharer(1), item(1), 4, 3);
+    assert_eq!(r.recipient_floor(&sharer(1), &item(1), 3), Some(5));
+    r.note_recipient_floor(sharer(1), item(1), 7, 3);
+    assert_eq!(r.recipient_floor(&sharer(1), &item(1), 3), Some(7));
+    r.note_recipient_floor(sharer(2), item(1), 2, 3);
+    // A caller whose epoch is behind still meets the floor; a newer accepted
+    // epoch does not.
+    assert_eq!(r.recipient_floor(&sharer(1), &item(1), 2), Some(7));
+    assert_eq!(r.recipient_floor(&sharer(1), &item(1), 4), None);
+    // An older epoch's note never replaces a newer one.
+    r.note_recipient_floor(sharer(1), item(1), 9, 2);
+    assert_eq!(r.recipient_floor(&sharer(1), &item(1), 3), Some(7));
+    // Through the CBOR, and a record without floors writes no key for them.
+    let back = SharingRecord::from_cbor(&r.to_cbor().unwrap()).unwrap();
+    assert_eq!(back.recipient_floors(), r.recipient_floors());
+    let none = cbor::decode(&SharingRecord::empty().to_cbor().unwrap())
+        .unwrap()
+        .into_map()
+        .unwrap();
+    assert!(none.iter().all(|(k, _)| k != "floors"));
+    // The first note of a newer epoch replaces the floor, and every floor of
+    // an older epoch goes.
+    r.note_recipient_floor(sharer(1), item(1), 2, 4);
+    assert_eq!(r.recipient_floor(&sharer(1), &item(1), 4), Some(2));
+    assert_eq!(r.recipient_floors().len(), 1);
+    // A book that holds the floor at least as high lets it go; a lower one,
+    // or one of another epoch, does not.
+    let mut book = ContactBook::empty();
+    book.set_floor(sharer(1), item(1), 1, 4).unwrap();
+    assert_eq!(r.fold_recipient_floors(&book, 4), 0);
+    assert_eq!(r.fold_recipient_floors(&ContactBook::empty(), 4), 0);
+    book.set_floor(sharer(1), item(1), 2, 4).unwrap();
+    assert_eq!(r.fold_recipient_floors(&book, 5), 0);
+    assert_eq!(r.fold_recipient_floors(&book, 4), 1);
+    assert_eq!(r.recipient_floor(&sharer(1), &item(1), 4), None);
+}
+
+#[test]
+fn a_malformed_floor_of_the_record_is_refused() {
+    let bad = Error::Malformed(MalformedKind::SharingRecord);
+    let mut r = SharingRecord::empty();
+    r.note_recipient_floor(sharer(1), item(1), 5, 3);
+    let map = || {
+        cbor::decode(&r.to_cbor().unwrap())
+            .unwrap()
+            .into_map()
+            .unwrap()
+    };
+    record_from(map()).unwrap();
+    // An entry of another length, a duplicate, and a list that is not one.
+    let mut m = map();
+    let Some(Cbor::Bytes(entry)) = list_mut(&mut m, "floors").first_mut() else {
+        panic!()
+    };
+    entry.push(0);
+    assert_eq!(record_from(m).err(), Some(bad));
+    let mut m = map();
+    let first = list_mut(&mut m, "floors")[0].clone();
+    list_mut(&mut m, "floors").push(first);
+    assert_eq!(record_from(m).err(), Some(bad));
+    let mut m = map();
+    list_mut(&mut m, "floors").push(Cbor::uint(1));
+    assert_eq!(record_from(m).err(), Some(bad));
+    let mut m: Vec<(String, Cbor)> = map().into_iter().filter(|(k, _)| k != "floors").collect();
+    m.push(("floors".into(), Cbor::uint(1)));
+    assert_eq!(record_from(m).err(), Some(bad));
+}
+
 /// The CBOR of a record with every field, as a map to edit.
 fn full_record_map() -> Vec<(String, Cbor)> {
     let mut r = SharingRecord::empty();

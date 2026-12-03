@@ -12,10 +12,9 @@
 //               whose re-keys of the sharer's items are done (spec § 4.5), the highest restore epoch the user
 //               accepted in the restore flow on this device (the floors of shared items follow only that one, never
 //               an epoch the server raised by itself; absent until there is one), the book itself as the server
-//               gave it (sealed under K_contacts, so the feed opens offline), the floors this device holds until
-//               the book has them (`"<sharer_id>.<item_id>"` to `{ rev, epoch }`, the revision and the restore epoch
-//               it belongs to: the highest revision that opened, noted before it is shown and dropped once a write
-//               of the book holds it), and the own user keys as the server last showed
+//               gave it (sealed under K_contacts, so the feed opens offline), `floors` (always `{}` and not read:
+//               the floors the device holds outside the book are in its sealed sharing record), and the own user
+//               keys as the server last showed
 //               them (`GET /api/sharing/keys/self`: public keys, a signature and the seeds sealed under VK), so the
 //               keys open offline after an unlock and the cached shares with them
 //   "_record"   `{ sealed }`: the device's sharing record, sealed under K_record (spec § 4.5). It survives a
@@ -43,8 +42,7 @@ export const RECORD_KEY = "_record";
  *   engine's "Accept older state"); absent until there is one
  * @property {number} rekeyEpoch the restore epoch whose re-keys of the shared items are done
  * @property {{ rev: number, blob: Uint8Array } | null} [book] the book as the server last gave it (sealed)
- * @property {Record<string, { rev: number, epoch: number }>} [floors] floors this device holds until the book has them, by
- *   `"<sharer_id>.<item_id>"`: the revision and the restore epoch it belongs to (only the accepted epoch's floors hold)
+ * @property {Record<string, unknown>} [floors] always `{}`, not read (the device's floors are in its sealed sharing record)
  * @property {Record<string, any> | null} [ownKeys] the own user keys as the server last showed them (wire form, the seeds
  *   sealed under VK), or null
  *

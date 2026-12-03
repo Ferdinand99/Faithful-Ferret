@@ -43,7 +43,8 @@ pub use open::{
     verify_shared_row,
 };
 pub use record::{
-    BookFloor, RECORD_SCHEMA, RecordItem, SharingRecord, open_sharing_record, seal_sharing_record,
+    BookFloor, RECORD_SCHEMA, RecipientFloor, RecordItem, SharingRecord, open_sharing_record,
+    seal_sharing_record,
 };
 pub use share::{
     IK_COMMIT_LEN, IK_SEAL_LEN, ItemRow, RemainingShare, ShareGrant, ShareRekey, SharerKeys,

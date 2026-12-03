@@ -197,6 +197,12 @@ test("a_lower_rev_is_refused_and_the_last_good_version_stays", async () => {
   feed.stop();
 });
 
+/** The floor the device's sealed record holds for a sharer's item, as it is stored (the fake seals it as JSON). */
+async function storedFloor(w, key) {
+  const sealed = await shared.record(await w.store.open(), w.scope);
+  return sealed === null ? undefined : JSON.parse(new TextDecoder().decode(sealed).slice(3)).floors?.[key];
+}
+
 /** Ada's item at three signed revisions, and the rows Bea's server gave for the first two. */
 async function threeRevisions(w) {
   const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
@@ -243,7 +249,7 @@ test("a_device_floor_of_an_older_restore_epoch_does_not_hold_back_the_restored_i
   await feed.start();
   await feed.refresh();
   assert.equal(feed.list()[0].rev, 3);
-  assert.deepEqual((await shared.meta(await w.store.open(), w.scope)).floors[key], { rev: 3, epoch: 0 }, "the device's floor, with its restore epoch");
+  assert.deepEqual(await storedFloor(w, key), { rev: 3, epoch: 0 }, "the device's floor, with its restore epoch");
   // The device accepts a restore: the sharer's data is older now. The share is missing from one inbox, then listed again
   // at the restored revision 2, which is genuine and signed.
   const server = serveShare(w, shareId);
@@ -256,7 +262,7 @@ test("a_device_floor_of_an_older_restore_epoch_does_not_hold_back_the_restored_i
   assert.deepEqual(feed.health().refused, [], "the floor of the older epoch does not refuse the restored revision");
   assert.equal(feed.list()[0].rev, 2, "the first good row of the new epoch opens");
   assert.equal(feed.list()[0].name, "Netflix 2");
-  assert.deepEqual((await shared.meta(await w.store.open(), w.scope)).floors[key], { rev: 2, epoch: 1 }, "and is the new floor");
+  assert.deepEqual(await storedFloor(w, key), { rev: 2, epoch: 1 }, "and is the new floor");
   // An ordinary round never resets it: an older genuine row of the same epoch is refused.
   server.set({ listed: true, rev: 3, row: row1 });
   await feed.refresh();
@@ -311,7 +317,7 @@ test("a_floor_survives_a_share_that_disappears_before_the_book_took_it", async (
   await feed.refresh();
   assert.equal(feed.list()[0].rev, 2, "revision 2 is shown");
   assert.equal(w.server.account(w.bea).book.rev, bookRev, "the book did not take its floor");
-  assert.deepEqual((await shared.meta(await w.store.open(), w.scope)).floors[`${w.ada}.${item}`], { rev: 2, epoch: 0 }, "the device holds it before the row is shown");
+  assert.deepEqual(await storedFloor(w, `${w.ada}.${item}`), { rev: 2, epoch: 0 }, "the device's stored record holds it");
   // The share is missing from one inbox (it ends here), then listed again with the genuine, older revision 1.
   server.set({ listed: false, refuseBook: true });
   await feed.refresh();
@@ -325,8 +331,34 @@ test("a_floor_survives_a_share_that_disappears_before_the_book_took_it", async (
   await feed.refresh();
   assert.equal(feed.list()[0].rev, 2);
   assert.ok(w.server.account(w.bea).book.rev > bookRev, "the book took the floor");
-  assert.equal((await shared.meta(await w.store.open(), w.scope)).floors[`${w.ada}.${item}`], undefined, "folded into the book");
+  assert.equal(await storedFloor(w, `${w.ada}.${item}`), undefined, "folded into the book");
   feed.stop();
+});
+
+test("a_sign_out_keeps_the_floors_the_book_does_not_hold", async () => {
+  const w = await world();
+  // The book takes no floor (contacts_full): only the device holds them.
+  w.clients[w.bea].state.maxFloors = 0;
+  const { shareId, row1 } = await threeRevisions(w);
+  const client = w.clients[w.bea];
+  const env = () => ({ api: sharingApi(w.server, w.bea), client, store: w.store, scope: w.scope, record: { save: async () => {} } });
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  assert.equal(feed.list()[0].rev, 3);
+  feed.stop();
+  // Bea signs out (the shares and the meta record go; the device's sealed record stays) and signs in again.
+  await cache.clearAccount(await w.store.open(), w.bea);
+  client.lock();
+  const again = w.makeFeed();
+  await again.start();
+  await ensureUserKeys(env());
+  // The server lists the share again with the genuine, older revision 1.
+  serveShare(w, shareId).set({ listed: true, rev: 3, row: row1 });
+  await again.refresh();
+  assert.deepEqual(again.list(), [], "the older revision is never shown");
+  assert.deepEqual(again.health().refused, [{ shareId, code: "shared_rev_lower" }]);
+  again.stop();
 });
 
 test("a_changed_sharer_key_keeps_the_last_good_copy_marked_and_says_key_changed", async () => {

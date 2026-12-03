@@ -8,15 +8,17 @@
 //   1. the contact book (`flows/contacts.mjs`): who is confirmed, with which keys, and the floors
 //   2. GET /api/sharing/inbox: every active share to the account, with the item's newest signed revision
 //   3. a share that is not in the inbox any more is closed and removed from the list, the open handles and the
-//      store `shared` in that same round (only its floor stays: in the book, and on the device until the book has it)
+//      store `shared` in that same round (only its floor stays: in the book, and in the device's sealed record until
+//      the book has it)
 //   4. each listed share is opened (`share_open`): the sharer must be confirmed with exactly the keys the
 //      inbox shows, and the grant must verify. A refused grant is shown under Sharing with its code
 //      (`health().waiting`). A share that never opened is never in the list, and nothing of it is stored
 //   5. where the inbox names a revision above the last good one, GET /api/sharing/rows/{id} and
 //      `open_shared_item`: a row that is unsigned, badly signed, under another item key or below the floor is
-//      refused and the last good version stays (`health().refused`); a good one's floor is noted in the device's
-//      own meta record before the row is shown, the row is stored, and the floor goes into the book; the device's
-//      note goes once a write of the book holds it (it stays while the book is full or a write of it loses a race)
+//      refused and the last good version stays (`health().refused`); a good one raises the floor in the device's
+//      sharing record (sealed under K_record; it survives a sign-out), which is stored before the row is shown, the row
+//      is stored, and the floor goes into the book; the record lets go of it once the book holds it (it stays while the
+//      book is full or a write of it loses a race)
 //
 // A refusal never removes an item (§ 8.9 "Refuse, keep the last good"): a share that opened before and whose grant or
 // newest row stops checking out keeps its last good copy, open in memory (`kept`: the grant it opened from, its share
@@ -108,18 +110,6 @@ function usernameOf(view) {
   return typeof field?.value === "string" ? field.value : "";
 }
 
-/** The key of a floor the device keeps outside the book. @param {Record<string, any>} g */
-const floorKey = (g) => `${g.sharer_id}.${g.item_id}`;
-
-/**
- * A floor the device keeps, as stored: `{ rev, epoch }`, the revision and the restore epoch it belongs to; anything else
- * is no floor.
- * @param {unknown} f @returns {{ rev: number, epoch: number } | null}
- */
-function floorOf(f) {
-  const v = /** @type {any} */ (f);
-  return v !== null && typeof v === "object" && Number.isSafeInteger(v.rev) && Number.isSafeInteger(v.epoch) ? { rev: v.rev, epoch: v.epoch } : null;
-}
 
 /** @param {Record<string, any>} a @param {Record<string, any>} b */
 const sameKeys = (a, b) =>
@@ -370,37 +360,12 @@ export function createSharedFeed({
   }
 
   /**
-   * The device's floor for a share's item outside the book, or null. Only a floor of the restore epoch the device has
-   * accepted holds: after a restore the first good row of the new epoch sets the floor again (spec § 8.9, "The floor").
-   * @param {Record<string, any>} grant
-   */
-  async function deviceFloor(grant) {
-    const meta = await shared.meta(await store.open(), where);
-    const f = floorOf(meta.floors?.[floorKey(grant)]);
-    return f !== null && f.epoch >= epoch ? f.rev : null; // a newer epoch's floor holds too: this feed's epoch is behind
-  }
-
-  /**
-   * Keeps a floor on the device, for the restore epoch the device has accepted: raised within that epoch, never lowered;
-   * set anew by the first floor of a newer epoch; a floor of a newer epoch than this one is left as it is.
-   * @param {Record<string, any>} grant @param {number} rev
-   */
-  async function noteDeviceFloor(grant, rev) {
-    const key = floorKey(grant);
-    const at = epoch;
-    await shared.updateMeta(await store.open(), where, (meta) => {
-      const f = floorOf(meta.floors?.[key]);
-      if (f !== null && (f.epoch > at || (f.epoch === at && f.rev >= rev))) return null;
-      return { ...meta, floors: { ...meta.floors, [key]: { rev, epoch: at } } };
-    });
-  }
-
-  /**
-   * Opens a row through the share and reads its view; the handle is closed again.
+   * Opens a row through the share and reads its view; the handle is closed again. The floor is the book's and the one the
+   * device's sealed record holds (spec § 8.9, "The floor"); a row that opens raises the record's.
    * @param {Entry} entry @param {Record<string, any>} row
    */
   async function viewOf(entry, row) {
-    const handle = await client.vault.open_shared_item(entry.share, rowOf(row), await deviceFloor(entry.grant));
+    const handle = await client.vault.open_shared_item(entry.share, rowOf(row), null);
     try {
       return await client.vault.item_view(handle);
     } finally {
@@ -464,7 +429,11 @@ export function createSharedFeed({
     }
   }
 
-  /** Raises the floor of a share's item to the revision just opened: in the book, or on the device when the book is full. @param {Entry} entry @param {number} rev */
+  /**
+   * Raises the floor of a share's item in the book to the revision just opened. The device's record holds it already, and
+   * keeps it while the book is full or a write of it loses a race.
+   * @param {Entry} entry @param {number} rev
+   */
   async function raiseFloor(entry, rev) {
     if (entry.share === null) return;
     try {
@@ -474,31 +443,14 @@ export function createSharedFeed({
         if (up === null) return;
         if (await putBook(env, up)) {
           bookRev = up.rev;
-          await foldDeviceFloor(entry.grant, rev);
+          if ((await client.vault.sharing_floors_fold()) > 0) await saveRecord();
         } else {
           entry.floorPending = true; // a 409: the next round reads the book again and raises it then
         }
       });
     } catch (error) {
-      if (codeOf(error) !== "contacts_full") throw error;
-      await noteDeviceFloor(entry.grant, rev); // the book is full: the device keeps the floor
+      if (codeOf(error) !== "contacts_full") throw error; // the book is full: the device's record keeps the floor
     }
-  }
-
-  /**
-   * The book took a floor: the device's own copy of it goes, unless it is higher or of another restore epoch.
-   * @param {Record<string, any>} grant @param {number} rev
-   */
-  async function foldDeviceFloor(grant, rev) {
-    const key = floorKey(grant);
-    const at = epoch;
-    await shared.updateMeta(await store.open(), where, (meta) => {
-      const f = floorOf(meta.floors?.[key]);
-      if (f === null || f.epoch !== at || f.rev > rev) return null;
-      const floors = { ...meta.floors };
-      delete floors[key];
-      return { ...meta, floors };
-    });
   }
 
   /**
@@ -532,9 +484,9 @@ export function createSharedFeed({
       entry.rowCode = codeOf(error); // shared_rev_lower, shared_row_invalid, shared_row_unsigned, decrypt
       return;
     }
-    // The floor is on the device before the row is shown, whatever becomes of the write of the book: a share that
-    // disappears and comes back before the book took it still opens only at or above it (spec § 8.9, "The floor").
-    await noteDeviceFloor(entry.grant, row.rev);
+    // The row raised the floor in the device's record: it is stored sealed before the row is shown, whatever becomes of
+    // the write of the book, so a share that disappears and comes back, or a sign-out, never loses it (spec § 8.9).
+    await saveRecord();
     entry.view = view;
     entry.row = row;
     entry.rowCode = null;
@@ -880,7 +832,7 @@ export function createSharedFeed({
       if (!running || copy === null || !byAccount.has(copy.grant.sharer_id)) {
         throw Object.assign(new Error("not_found"), { code: "not_found" });
       }
-      const handle = await client.vault.open_shared_item(copy.share, rowOf(copy.row), await deviceFloor(copy.grant));
+      const handle = await client.vault.open_shared_item(copy.share, rowOf(copy.row), null);
       handles.add(handle);
       const close = async () => {
         if (!handles.delete(handle)) return;

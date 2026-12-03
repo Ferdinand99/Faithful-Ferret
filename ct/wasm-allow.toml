@@ -1089,8 +1089,8 @@ reason = "APPROVED: The export shim of share_open, with the opening of the grant
 [[allow]]
 function = "^vault_sharing_record_seal multivalue shim$"
 instruction = "i32\\.div_u"
-max = 4
-reason = "APPROVED: The export shim of sharing_record_seal: element-size divisions (96 and 88 bytes) of the list of contact pins it converts and writes. The pins are account ids, public keys and generations; the record is sealed under K_record by the AEAD. The count is exact, so one more hit fails the scan."
+max = 7
+reason = "APPROVED: The export shim of sharing_record_seal: element-size divisions of the lists of the record it converts and writes, the contact pins (96 and 88 bytes) and the recipient's floors (48 bytes: sharer, item, revision, restore epoch). These are counts; the pins are account ids, public keys and generations, the floors ids and revision numbers, no secret, and the record is sealed under K_record by the AEAD. The count is exact, so one more hit fails the scan."
 
 [[allow]]
 function = "^vault_totp_code multivalue shim$"
