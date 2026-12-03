@@ -72,7 +72,7 @@ test("exports_list_is_exactly_the_documented_one", () => {
     "Vault.contacts_list", "Vault.contact_candidate", "Vault.contact_confirm", "Vault.contact_remove",
     "Vault.contacts_floor", "Vault.contacts_rebase", "Vault.contacts_seal", "Vault.contacts_commit", "Vault.contacts_rollback",
     "Vault.share_seal", "Vault.row_sign", "Vault.rekey_item", "Vault.share_open", "Vault.open_shared_item",
-    "Vault.share_close",
+    "Vault.share_close", "Vault.sharing_record_seal_floor", "Vault.sharing_floor_commit",
   ];
   assert.deepEqual([...exportsOf.keys()].sort(), [...documented].sort());
   // A new recovery key returns the public request values, never the key itself.
@@ -155,6 +155,8 @@ const BYTES_ALLOWED = {
     "K_exp: wraps the content key of one export file; it crosses between the job worker and the vault worker once and is wiped; it is not a vault key",
   "Vault.sharing_record_seal":
     "the device's sharing record sealed under K_record (a key derived from VK): ciphertext, stored at rest on the device",
+  "Vault.sharing_record_seal_floor":
+    "the same sealed record with a shared item's floor raised: ciphertext, stored at rest on the device",
 };
 
 test("no_export_returns_key_bytes", () => {

@@ -1321,10 +1321,11 @@ impl Vault {
     /// sharer and item, and `device_floor` (a number, or `null`), whichever is
     /// highest. A row without a signature is `shared_row_unsigned`, one with a
     /// wrong signature or under another item key `shared_row_invalid`, one
-    /// below the floor `shared_rev_lower`: keep the last good version. A row
-    /// that opens raises the record's floor to its revision, for good: seal
-    /// the record (`sharing_record_seal`) and store it before the row is
-    /// shown, then raise the book's floor with `contacts_floor`.
+    /// below the floor `shared_rev_lower`: keep the last good version. The
+    /// record is not changed: before a new row is shown, store
+    /// `sharing_record_seal_floor(share, rev)` and then call
+    /// `sharing_floor_commit(share, rev)`; then raise the book's floor with
+    /// `contacts_floor`.
     pub fn open_shared_item(
         &mut self,
         share: u32,
@@ -1367,12 +1368,6 @@ impl Vault {
                 },
                 &floor,
             )?;
-            // The record keeps the highest revision it opened for good (in the accepted epoch): a
-            // book is no proof, since two devices can seal two books of one revision.
-            inner
-                .sharing
-                .record_mut()?
-                .note_recipient_floor(sharer, item_id, r.rev, epoch);
             inner.open(OpenItem {
                 item_id,
                 envelope: r.envelope,
@@ -1381,6 +1376,47 @@ impl Vault {
                 tag: r.tag,
                 shared: Some(share),
             })
+        })
+    }
+
+    /// The device's record sealed with the floor of an opened share's item
+    /// raised to `rev` (in the restore epoch the device has accepted), as
+    /// `sharing_record_seal` seals it, without changing the record: store it,
+    /// and only then call `sharing_floor_commit(share, rev)`. A record that
+    /// would not fit is `too_large`, and nothing changes. A floor is never
+    /// lowered.
+    pub fn sharing_record_seal_floor(&self, share: u32, rev: f64) -> Result<Vec<u8>, JsValue> {
+        run(|| {
+            let rev = js_u64(rev)?;
+            let inner = self.inner()?;
+            let sharing = &inner.sharing;
+            let opened = sharing.shares.get(&share).ok_or(Fail::Handle)?;
+            let mut next = sharing.record_ref()?.clone();
+            next.note_recipient_floor(
+                opened.sharer().account_id,
+                opened.item_id(),
+                rev,
+                sharing.restore_epoch,
+            );
+            Ok(seal_sharing_record(&mut OsRng, &inner.vault, &next)?)
+        })
+    }
+
+    /// Raises the record's floor of an opened share's item to `rev` (it
+    /// keeps it for good in the restore epoch the device has accepted), once
+    /// the record that `sharing_record_seal_floor(share, rev)` sealed is
+    /// stored. A floor is never lowered.
+    pub fn sharing_floor_commit(&mut self, share: u32, rev: f64) -> Result<(), JsValue> {
+        run(|| {
+            let rev = js_u64(rev)?;
+            let sharing = &mut self.inner_mut()?.sharing;
+            let epoch = sharing.restore_epoch;
+            let opened = sharing.shares.get(&share).ok_or(Fail::Handle)?;
+            let (sharer, item_id) = (opened.sharer().account_id, opened.item_id());
+            sharing
+                .record_mut()?
+                .note_recipient_floor(sharer, item_id, rev, epoch);
+            Ok(())
         })
     }
 

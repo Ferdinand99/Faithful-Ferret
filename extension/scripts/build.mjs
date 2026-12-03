@@ -257,7 +257,7 @@ export const PASSKEY_WASM_EXPORTS = Object.freeze({
 export const SHARING_WASM_EXPORTS = Object.freeze({
   "pkg-web/ferret_core_wasm.js": Object.freeze(["contact_candidate", "contact_confirm", "contact_remove", "contacts_commit",
     "contacts_floor", "contacts_list", "contacts_open", "contacts_rebase", "contacts_rollback", "contacts_seal", "open_shared_item",
-    "rekey_item", "row_sign", "share_close", "share_open", "share_seal", "sharing_record_open",
+    "rekey_item", "row_sign", "share_close", "share_open", "share_seal", "sharing_floor_commit", "sharing_record_open", "sharing_record_seal_floor",
     "sharing_record_seal", "user_keys_action", "user_keys_commit", "user_keys_new", "user_keys_open", "user_keys_rotate"]),
   "js/protocol.mjs": Object.freeze(["sharing_record_open", "contacts_floor"]),
 });

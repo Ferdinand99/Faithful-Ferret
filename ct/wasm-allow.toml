@@ -631,6 +631,12 @@ max = 2
 reason = "APPROVED: Opening the device's sharing record after the AEAD under K_record has accepted it. The two divisions are element sizes (96 and 88 bytes) of the list of contact pins while the CBOR is read into it: a count of pins. The record holds pins of contacts (account ids, public keys, generations), no secret key."
 
 [[allow]]
+function = "^ferret_core::sharing::record::seal_sharing_record$"
+instruction = "i32\\.div_u"
+max = 7
+reason = "APPROVED: Sealing the device's sharing record under K_record, now a function of its own (sharing_record_seal and sharing_record_seal_floor both call it), so the divisions the shim of sharing_record_seal held are counted here: element sizes of the lists of the record as its CBOR is written, the contact pins (96 and 88 bytes) and the recipient's floors (48 bytes). These are counts of public ids, keys, generations and revision numbers; K_record goes into the AEAD as bytes and is never an index or a divisor."
+
+[[allow]]
 function = "^ferret_core::sharing::share::seal_grant$"
 instruction = "br_table"
 max = 3
@@ -1085,12 +1091,6 @@ function = "^vault_share_open externref shim multivalue shim$"
 instruction = "br_table"
 max = 7
 reason = "APPROVED: The export shim of share_open, with the opening of the grant inlined: jump tables on the serde match of the argument's field names, on a result tag, on the kind of an error, and three on one byte at a fixed address in .rodata (1134044 in the build reviewed; another address than the one in seal_grant): a zero-filled gap that memory packing left out of the data segments, never stored to, so constant 0. The item key that the grant opens to comes out of the hpke crate and is copied into the share, not used as an index. The count is exact, so one more hit fails the scan."
-
-[[allow]]
-function = "^vault_sharing_record_seal multivalue shim$"
-instruction = "i32\\.div_u"
-max = 7
-reason = "APPROVED: The export shim of sharing_record_seal: element-size divisions of the lists of the record it converts and writes, the contact pins (96 and 88 bytes) and the recipient's floors (48 bytes: sharer, item, revision, restore epoch). These are counts; the pins are account ids, public keys and generations, the floors ids and revision numbers, no secret, and the record is sealed under K_record by the AEAD. The count is exact, so one more hit fails the scan."
 
 [[allow]]
 function = "^vault_totp_code multivalue shim$"

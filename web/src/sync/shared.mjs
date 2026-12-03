@@ -234,6 +234,26 @@ export function createSharedFeed({
       return false;
     }
   }
+  /**
+   * Stores the device's record with the floor of a share's item raised to `rev`, and only then raises it in the record the
+   * binding holds. A record too large to seal changes nothing (`record_full`, said in `health().recordFull`). Answers
+   * whether the floor is stored.
+   * @param {Entry} entry @param {number} rev @returns {Promise<boolean>}
+   */
+  async function storeFloor(entry, rev) {
+    let sealed;
+    try {
+      sealed = await client.vault.sharing_record_seal_floor(entry.share, rev);
+    } catch (error) {
+      if (codeOf(error) !== "too_large") throw error;
+      recordFull = true;
+      return false;
+    }
+    await shared.setRecord(await store.open(), where, sealed);
+    await client.vault.sharing_floor_commit(entry.share, rev);
+    recordFull = false;
+    return true;
+  }
   /** Opens the device's record again from what is stored (a change that could not be kept is undone). */
   async function reloadRecord() {
     recordItems = (await client.vault.sharing_record_open(await shared.record(await store.open(), where), epoch)).items;
@@ -496,11 +516,11 @@ export function createSharedFeed({
       entry.rowCode = codeOf(error); // shared_rev_lower, shared_row_invalid, shared_row_unsigned, decrypt
       return;
     }
-    // The row raised the floor in the device's record. A row is shown and kept only once its floor is durable in this
-    // device's sealed record, whatever becomes of the write of the book, so a share that disappears and comes back, or a
-    // sign-out, never loses it (spec § 8.9). The book is no proof (two devices of the user can seal two books of one
-    // revision): a record too full to seal (`record_full`) keeps the last copy that checked out, and health() says so.
-    if (!(await saveRecord())) {
+    // A row is shown and kept only once its floor is durable in this device's sealed record, whatever becomes of the write
+    // of the book, so a share that disappears and comes back, or a sign-out, never loses it (spec § 8.9). The book is no
+    // proof (two devices of the user can seal two books of one revision): a record too full to seal (`record_full`) keeps
+    // the last copy that checked out, and health() says so; the record's floor then stays where it was, so that copy opens.
+    if (!(await storeFloor(entry, row.rev))) {
       entry.rowCode = "record_full";
       return;
     }

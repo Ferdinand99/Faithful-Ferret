@@ -428,6 +428,11 @@ test("a_row_whose_floor_cannot_be_kept_is_not_shown_and_the_last_good_copy_stays
   assert.equal(feed.health().recordFull, true, "the page says the record is full");
   assert.deepEqual(feed.health().refused, [{ shareId, code: "record_full" }]);
   assert.equal((await shared.get(await w.store.open(), w.scope, shareId)).row.rev, 1, "nor kept in the store");
+  // The kept copy still opens: the check of the newer row raised no floor that was not stored.
+  const kept = await feed.open(shareId);
+  assert.equal(kept.view.name, "Netflix");
+  await kept.close();
+  assert.deepEqual(await storedFloor(w, `${w.ada}.${item}`), { rev: 1, epoch: 0 });
   // Room again: the next round shows it.
   w.clients[w.bea].state.recordTooLarge = false;
   await feed.refresh();

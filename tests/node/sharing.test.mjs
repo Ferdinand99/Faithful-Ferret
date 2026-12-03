@@ -306,8 +306,12 @@ test("a_shared_row_must_be_signed_under_the_grants_key_and_above_the_floor", () 
   const row2 = { rev: 2, envelope: edited.envelope, tag: edited.tag, ik_commit: sig.ik_commit, row_sig: sig.row_sig };
   const h2 = bob.vault.open_shared_item(opened, row2, null);
   assert.equal(bob.vault.item_view(h2).name, "Renamed");
-  // The floor: in the device's record at once (the row raised it), and in the book (kept aside until the server has it).
-  assert.equal(code(() => bob.vault.open_shared_item(opened, row, null)), "shared_rev_lower", "the record holds the floor of the row it opened");
+  // Opening a row changes no floor; the record's rises once stored, and the book's once the server has it.
+  assert.ok(bob.vault.open_shared_item(opened, row, null) >= 0, "nothing raised the floor yet");
+  bob.vault.sharing_record_seal_floor(opened, 2);
+  assert.ok(bob.vault.open_shared_item(opened, row, null) >= 0, "sealing with the floor changes nothing by itself");
+  bob.vault.sharing_floor_commit(opened, 2);
+  assert.equal(code(() => bob.vault.open_shared_item(opened, row, null)), "shared_rev_lower", "the record holds the committed floor");
   const floor = bob.vault.contacts_floor(opened, 2);
   assert.equal(floor.rev, 2);
   bob.vault.contacts_commit(floor.rev);
@@ -398,8 +402,11 @@ test("the_record_holds_the_floor_of_a_row_it_opened_across_a_seal_whatever_the_b
   const edited = alice.vault.encrypt_item(item.id, 2, { name: "Renamed" }, item.handle, NOW + 1);
   const sig = alice.vault.row_sign(item.handle, null);
   bob.vault.close_item(bob.vault.open_shared_item(opened, { rev: 2, envelope: edited.envelope, tag: edited.tag, ik_commit: sig.ik_commit, row_sig: sig.row_sig }, null));
-  // The record is sealed and opened again (a sign-out keeps it): the floor of revision 2 holds, though the book has none.
-  bob.vault.sharing_record_open(bob.vault.sharing_record_seal(), 0);
+  // The record sealed with the floor is what is stored; it is opened again (a sign-out keeps it): the floor of revision 2
+  // holds, though the book has none.
+  const stored = bob.vault.sharing_record_seal_floor(opened, 2);
+  bob.vault.sharing_floor_commit(opened, 2);
+  bob.vault.sharing_record_open(stored, 0);
   assert.equal(code(() => bob.vault.open_shared_item(opened, row, null)), "shared_rev_lower");
   bob.vault.contacts_commit(bob.vault.contacts_floor(opened, 2).rev);
   assert.equal(code(() => bob.vault.open_shared_item(opened, row, null)), "shared_rev_lower");

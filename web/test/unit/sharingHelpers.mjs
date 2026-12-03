@@ -314,6 +314,13 @@ export function fakeSharingClient({ accountId }) {
     return JSON.parse(text.slice(head.length));
   };
   const needRecord = () => record ?? fail("invalid_state");
+  /** The record's floor of a sharer's item rises, for good (a floor of an older epoch is replaced, and older ones go). */
+  const noteFloor = (/** @type {string} */ key, /** @type {number} */ rev) => {
+    const r = needRecord();
+    for (const [k, f] of Object.entries(r.floors)) if (/** @type {any} */ (f).epoch < epoch) delete r.floors[k];
+    const was = r.floors[key];
+    if (!was || was.epoch === epoch) r.floors[key] = { rev: Math.max(was?.rev ?? 0, rev), epoch };
+  };
   const stage = (/** @type {any} */ b, /** @type {any} */ confirmed = null) => {
     const rev = book.rev + 1;
     pendingBook = { rev, book: b, confirmed };
@@ -669,10 +676,6 @@ export function fakeSharingClient({ accountId }) {
       if (row.rev < Math.max(bookFloor, recordFloor, deviceFloor ?? 0)) fail("shared_rev_lower");
       const env = JSON.parse(dec.decode(row.envelope));
       if (env.commit !== hex(commitOf(s.ik)) || env.rev !== row.rev || env.item !== s.item) fail("decrypt");
-      // The record's floor rises with the row, for good (a floor of an older epoch is replaced, and older ones go).
-      for (const [k, f] of Object.entries(r.floors)) if (/** @type {any} */ (f).epoch < epoch) delete r.floors[k];
-      const was = r.floors[key];
-      if (!was || was.epoch === epoch) r.floors[key] = { rev: Math.max(was?.rev ?? 0, row.rev), epoch };
       const h = next++;
       handles.set(h, { share, view: { ...env.body, shared: true, read_only: true } });
       return h;
@@ -684,6 +687,23 @@ export function fakeSharingClient({ accountId }) {
     },
     close_item(/** @type {number} */ h) {
       handles.delete(h);
+    },
+    sharing_record_seal_floor(/** @type {number} */ share, /** @type {number} */ rev) {
+      const s = opened.get(share);
+      if (!s) fail("invalid_handle");
+      const saved = record;
+      record = structuredClone(record);
+      try {
+        noteFloor(`${s.sharer}.${s.item}`, rev);
+        return vault.sharing_record_seal();
+      } finally {
+        record = saved; // the record itself is not changed
+      }
+    },
+    sharing_floor_commit(/** @type {number} */ share, /** @type {number} */ rev) {
+      const s = opened.get(share);
+      if (!s) fail("invalid_handle");
+      noteFloor(`${s.sharer}.${s.item}`, rev);
     },
     share_close(/** @type {number} */ share) {
       if (!opened.delete(share)) fail("invalid_handle");

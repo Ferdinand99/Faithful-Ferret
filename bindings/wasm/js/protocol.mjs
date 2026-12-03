@@ -339,6 +339,8 @@ export const U32_ARGS = {
   rekey_item: [[0, false], [5, true]],
   open_shared_item: [[0, false]],
   share_close: [[0, false]],
+  sharing_record_seal_floor: [[0, false]],
+  sharing_floor_commit: [[0, false]],
 };
 
 /** Throws `invalid_input` unless the `u32` arguments of a call are whole numbers in range. */
@@ -514,6 +516,8 @@ export const F64_ARGS = {
   contact_confirm: [[1, "millis"]],
   contacts_floor: [[1, "u64"]],
   contacts_commit: [[0, "u64"]],
+  sharing_record_seal_floor: [[1, "u64"]],
+  sharing_floor_commit: [[1, "u64"]],
 };
 
 /** Throws `invalid_input` unless the `f64` arguments of a call are numbers of their kind. */
