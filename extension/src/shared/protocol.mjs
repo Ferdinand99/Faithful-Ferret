@@ -1070,8 +1070,13 @@ export const UI_TYPES = defineTypes({
         overfull: boolean(),
         // The sync took a restore of the server by itself: the page asks the user to accept it for sharing.
         restore_offer: boolean(),
+        // The device's record of sharing is full: the people who use the most room on it (each with "Remove").
+        record_full: boolean(),
+        room_most: array(object({ contact_id: sharingRef, email }), { max: 3 }),
+        // The contacts whose room on this device is spent on shares that are all still shared: their new shares wait.
+        crowded: array(object({ contact_id: sharingRef, email }), { max: 100 }),
       },
-      { optional: ["reason", "contacts", "held", "ended", "unlock", "book_older", "book_unreadable", "overfull", "restore_offer"] },
+      { optional: ["reason", "contacts", "held", "ended", "unlock", "book_older", "book_unreadable", "overfull", "restore_offer", "record_full", "room_most", "crowded"] },
     ),
   },
   // "Remove" on a contact: the book without the person, uploaded (no share ends by it; their shares wait for a new

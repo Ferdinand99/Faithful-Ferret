@@ -624,6 +624,10 @@ export function createShareFlow({
       const book = await bookOf(env);
       const names = new Map(env.own().map((s) => [s?.id, s?.name]));
       const held = typeof env.held === "function" ? env.held() : [];
+      const health = env.health() ?? {};
+      /** A contact the page may name, with the reference "Remove" takes. @param {any} c */
+      const named = (c) => ({ contact_id: issue(session, { kind: "contact", accountId: c.accountId, email: c.email }, `${c.accountId} ${c.email}`), email: c.email });
+      const shown = book.filter((c) => emailOk(c.email));
       const ended = typeof env.ended === "function" ? env.ended() : [];
       return {
         ok: true,
@@ -651,7 +655,18 @@ export function createShareFlow({
         // An item the server lists with more than 10 shares was left as it is.
         overfull: (env.overfull?.() ?? 0) > 0,
         // The sync took a restore of the server by itself: the page asks the user to accept it for sharing.
-        restore_offer: Number.isSafeInteger(env.health()?.restoreOffer),
+        restore_offer: Number.isSafeInteger(health.restoreOffer),
+        // The device's record of sharing is full: the people who use the most room on it, each with "Remove".
+        record_full: health.recordFull === true,
+        room_most: health.recordFull === true
+          ? shown.filter((c) => (c.room ?? 0) > 0).sort((a, b) => (b.room ?? 0) - (a.room ?? 0)).slice(0, 3).map(named)
+          : [],
+        // The contacts whose room is spent on shares that are all still shared: their new shares wait.
+        crowded: (Array.isArray(health.crowded) ? health.crowded : [])
+          .map((/** @type {unknown} */ id) => shown.find((c) => c.accountId === id))
+          .filter((/** @type {any} */ c) => c !== undefined)
+          .slice(0, MAX_NOTED)
+          .map(named),
       };
     });
   }

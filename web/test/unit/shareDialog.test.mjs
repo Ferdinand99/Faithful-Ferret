@@ -143,7 +143,7 @@ test("each_refusal_of_the_share_has_its_text", async () => {
     assert.ok(texts.get("quota_exceeded").includes("at most 10 people"));
     // The core's refusal of older keys, and a full record: their own texts too.
     assert.ok(shareErrorText(t, coded("contact_key_older"), { email: "x@example.test" }).includes("older keys"));
-    assert.ok(shareErrorText(t, coded("record_full")).includes("about 900"));
+    assert.ok(shareErrorText(t, coded("record_full")).includes("record of sharing is full"));
     assert.ok(shareErrorText(t, coded("sync_pending")).startsWith("Sync first"));
     // An error the page does not know is a calm general text, never the error's own message.
     assert.equal(shareErrorText(t, new Error("ingrid@example.test secret")), t("sharing.error.unknown"));

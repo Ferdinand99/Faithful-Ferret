@@ -1,4 +1,8 @@
 {
+  "sharing.health.record_full_most": "Disse personene bruker mest plass på denne enheten. Fjerner du en av dem, frigjøres plassen vedkommende bruker; delingene deres venter da til dere sammenligner kodene igjen.",
+  "sharing.health.remove_named": "Fjern {email}",
+  "sharing.health.crowded": "{email} deler flere elementer med deg enn denne enheten kan holde oversikt over for én person, og alle er fortsatt delt. Nye delinger fra {email} venter til en av dem avsluttes. Fjerner du {email}, frigjøres plassen.",
+  "sharing.health.record_full": "Denne enhetens oversikt over deling er full. Nye versjoner av elementer som er delt med deg, og nye delinger, venter til det er plass igjen.",
   "sharing.add.email": "E-postadresse",
   "sharing.add.heading": "Legg til kontakt",
   "sharing.add.help": "Den nøyaktige e-postadressen til en konto på denne serveren.",
@@ -74,7 +78,7 @@
   "sharing.error.pair_quota_exceeded": "Du deler allerede 200 elementer med denne personen, det meste én konto kan dele med en annen. Stopp noen av delingene først.",
   "sharing.error.contacts_unreadable": "Kontaktboken din kunne ikke leses akkurat nå, så ingenting ble stoppet eller endret. Prøv igjen om litt.",
   "sharing.error.quota_exceeded": "En grense er nådd: et element kan deles med høyst 10 personer, og en konto kan ha høyst 1 000 delinger ut og 1 000 inn.",
-  "sharing.error.record_full": "Denne enheten holder rede på omtrent 900 delte elementer, og det er nådd. Slutt å dele noen elementer før du deler flere.",
+  "sharing.error.record_full": "Denne enhetens oversikt over deling er full. Fjern en person som bruker mye av den på siden Deling for å få plass.",
   "sharing.error.sender_gone": "Denne personen venter ikke lenger. Åpne siden på nytt.",
   "sharing.error.shared_read_only": "Dette elementet er delt med deg. Du kan se og bruke det, men ikke dele eller endre det.",
   "sharing.error.shares_changed": "Delingene av dette elementet ble endret i mellomtiden. Se igjen og prøv en gang til.",

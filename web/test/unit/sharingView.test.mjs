@@ -193,7 +193,7 @@ test("the_sharing_page_says_what_the_feed_and_the_keys_found", async () => {
     assert.ok(notes.includes("The data of per@example.test was restored."));
     assert.ok(notes.includes("older contact book"));
     assert.ok(notes.includes("older or other sharing keys"));
-    assert.ok(notes.includes("about 900 shared items"));
+    assert.ok(notes.includes("record of sharing is full"));
     assert.ok(notes.includes("did not check out"));
     assert.equal(find(root, "own-code"), null, "no code from keys the device refused");
   });
@@ -243,6 +243,31 @@ test("a_restore_the_sync_took_by_itself_is_offered_and_accepted_only_by_the_user
     await settle();
     assert.equal(accepted, 1);
     assert.equal(all(root, "sharing-note").filter((n) => n.getAttribute("data-note") === "restore_offer").length, 0);
+  });
+});
+
+test("a_full_record_names_who_uses_the_most_room_and_offers_removing_them", async () => {
+  await withDom(async () => {
+    const many = [
+      { accountId: "a1".repeat(16), email: "kari@example.test", keyGeneration: 1, verifiedAt: 1, code: KARI_CODE, here: true, refused: false, room: 12 },
+      { accountId: "b2".repeat(16), email: "ola@example.test", keyGeneration: 1, verifiedAt: 1, code: KARI_CODE, here: true, refused: false, room: 300 },
+      { accountId: "c3".repeat(16), email: "per@example.test", keyGeneration: 1, verifiedAt: 1, code: KARI_CODE, here: true, refused: false, room: 0 },
+    ];
+    const { root, data } = await page({
+      contacts: async () => many,
+      health: () => ({ restored: [], bookCode: null, recordUnreadable: false, recordFull: true, refused: 0, offline: false, ended: [], crowded: ["b2".repeat(16)] }),
+    });
+    const notes = all(root, "sharing-note");
+    const full = notes.find((n) => n.getAttribute("data-note") === "record_full");
+    assert.ok(textOf(full).includes("record of sharing is full"), textOf(full));
+    // The ones that use room, the most first; nobody who uses none.
+    assert.deepEqual(all(full, "contact-remove").map((b) => b.getAttribute("data-account")), ["b2".repeat(16), "a1".repeat(16)]);
+    assert.ok(!textOf(full).includes("Stop sharing"), "no advice that frees nothing");
+    // A contact whose room is spent on shares that are all still shared is named, with "Remove".
+    const crowded = notes.find((n) => n.getAttribute("data-note") === "crowded");
+    assert.ok(textOf(crowded).includes("ola@example.test shares more items with you"), textOf(crowded));
+    assert.equal(find(crowded, "contact-remove").getAttribute("data-account"), "b2".repeat(16));
+    assert.equal(data.calls.filter((c) => c.startsWith("remove")).length, 0, "nothing is removed without the user");
   });
 });
 

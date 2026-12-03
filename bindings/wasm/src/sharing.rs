@@ -51,11 +51,11 @@ use crate::convert::{
 use crate::error::{Fail, Res, run};
 use crate::vault::{Inner, MAX_OPEN, OpenItem, Vault};
 use ferret_core::sharing::{
-    ContactBook, ContactState, ItemRow, OpenedShare, OwnKeysAction, OwnShare, PinnedKeys,
-    RemainingShare, SealedUserKeys, ShareGrant, SharedFloor, SharedRow, SharerKeys, SharingRecord,
-    UserKeys, UserKeysPublic, decrypt_shared_item, new_user_keys, open_contacts, open_share,
-    open_sharing_record, rekey_shared_item, seal_contacts, seal_share, seal_sharing_record,
-    sharing_code, sign_shared_row,
+    ContactBook, ContactState, FLOORS_PER_CONTACT, ItemRow, OpenedShare, OwnKeysAction, OwnShare,
+    PinnedKeys, RemainingShare, SealedUserKeys, ShareGrant, SharedFloor, SharedRow, SharerKeys,
+    SharingRecord, UserKeys, UserKeysPublic, decrypt_shared_item, new_user_keys, open_contacts,
+    open_share, open_sharing_record, rekey_shared_item, seal_contacts, seal_share,
+    seal_sharing_record, sharing_code, sign_shared_row,
 };
 use ferret_core::{AccountId, Error, ItemId, OsRng, ShareId, UnlockedVault, VaultId};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -474,6 +474,11 @@ struct ContactDto<'a> {
     /// book a restore brought back. The contact is refused until a new
     /// comparison of all 30 digits: warn.
     refused: bool,
+    /// The room the contact uses on this device: the floors of the
+    /// contact's shares the record keeps, and the user's own shares with
+    /// the contact the book holds.
+    floors: usize,
+    own_shares: usize,
 }
 
 #[derive(Serialize)]
@@ -538,6 +543,41 @@ fn hold_keys(inner: &mut Inner, sealed: SealedUserKeys) -> Res<JsValue> {
     inner.sharing.keys = Some(HeldKeys { keys, sealed });
     inner.sharing.pending_keys = None;
     to_js(&CodeDto { code })
+}
+
+/// The shares the inbox lists (`sharer_id ‖ item_id`, 32 bytes each).
+fn active_pairs(bytes: &[u8]) -> Res<Vec<(AccountId, ItemId)>> {
+    let (pairs, rest) = bytes.as_chunks::<32>();
+    if !rest.is_empty() {
+        return Err(Fail::Input);
+    }
+    Ok(pairs
+        .iter()
+        .map(|p| {
+            let (sharer, item) = p.split_at(16);
+            (
+                AccountId::from_bytes(sharer.try_into().unwrap_or([0; 16])),
+                ItemId::from_bytes(item.try_into().unwrap_or([0; 16])),
+            )
+        })
+        .collect())
+}
+
+/// Raises the floor of an opened share's item in `record`, within the
+/// contact's budget (`contacts_full` when it does not fit).
+fn raise_floor(
+    record: &mut SharingRecord,
+    opened: &OpenedShare,
+    rev: u64,
+    epoch: u64,
+    active: &[(AccountId, ItemId)],
+) -> Res<()> {
+    let (sharer, item_id) = (opened.sharer().account_id, opened.item_id());
+    if !record.make_room_for(&sharer, &item_id, FLOORS_PER_CONTACT, active) {
+        return Err(Error::ContactsFull.into());
+    }
+    record.note_recipient_floor(sharer, item_id, rev, epoch);
+    Ok(())
 }
 
 #[wasm_bindgen]
@@ -748,9 +788,8 @@ impl Vault {
         run(|| {
             let sharing = &self.inner()?.sharing;
             let record = sharing.record_ref()?;
-            let list: Vec<ContactDto<'_>> = sharing
-                .book()?
-                .book
+            let book = &sharing.book()?.book;
+            let list: Vec<ContactDto<'_>> = book
                 .contacts()
                 .iter()
                 .map(|c| ContactDto {
@@ -763,6 +802,12 @@ impl Vault {
                     refused: record
                         .contact_pin(&c.keys.account_id)
                         .is_some_and(|pin| pin.refuses(&c.keys)),
+                    floors: record.recipient_floor_count(&c.keys.account_id),
+                    own_shares: book
+                        .own_shares()
+                        .iter()
+                        .filter(|s| s.recipient == c.keys.account_id)
+                        .count(),
                 })
                 .collect();
             to_js(&list)
@@ -1382,40 +1427,50 @@ impl Vault {
     /// The device's record sealed with the floor of an opened share's item
     /// raised to `rev` (in the restore epoch the device has accepted), as
     /// `sharing_record_seal` seals it, without changing the record: store it,
-    /// and only then call `sharing_floor_commit(share, rev)`. A record that
-    /// would not fit is `too_large`, and nothing changes. A floor is never
-    /// lowered.
-    pub fn sharing_record_seal_floor(&self, share: u32, rev: f64) -> Result<Vec<u8>, JsValue> {
+    /// and only then call `sharing_floor_commit(share, rev, active)` with the
+    /// same arguments. `active` is the shares the inbox lists now (`sharer_id ‖
+    /// item_id`, 32 bytes each): a contact keeps at most
+    /// `FLOORS_PER_CONTACT` floors, and at that budget the oldest floor of
+    /// the contact's ended shares makes room; with none ended the floor does
+    /// not fit (`contacts_full`). A record that would not fit is `too_large`.
+    /// Either way nothing changes. A floor is never lowered.
+    pub fn sharing_record_seal_floor(
+        &self,
+        share: u32,
+        rev: f64,
+        active: Vec<u8>,
+    ) -> Result<Vec<u8>, JsValue> {
         run(|| {
             let rev = js_u64(rev)?;
+            let active = active_pairs(&active)?;
             let inner = self.inner()?;
             let sharing = &inner.sharing;
             let opened = sharing.shares.get(&share).ok_or(Fail::Handle)?;
             let mut next = sharing.record_ref()?.clone();
-            next.note_recipient_floor(
-                opened.sharer().account_id,
-                opened.item_id(),
-                rev,
-                sharing.restore_epoch,
-            );
+            raise_floor(&mut next, opened, rev, sharing.restore_epoch, &active)?;
             Ok(seal_sharing_record(&mut OsRng, &inner.vault, &next)?)
         })
     }
 
     /// Raises the record's floor of an opened share's item to `rev` (it
     /// keeps it for good in the restore epoch the device has accepted), once
-    /// the record that `sharing_record_seal_floor(share, rev)` sealed is
-    /// stored. A floor is never lowered.
-    pub fn sharing_floor_commit(&mut self, share: u32, rev: f64) -> Result<(), JsValue> {
+    /// the record that `sharing_record_seal_floor(share, rev, active)` sealed
+    /// is stored: the same change, made to the record this vault holds.
+    pub fn sharing_floor_commit(
+        &mut self,
+        share: u32,
+        rev: f64,
+        active: Vec<u8>,
+    ) -> Result<(), JsValue> {
         run(|| {
             let rev = js_u64(rev)?;
+            let active = active_pairs(&active)?;
             let sharing = &mut self.inner_mut()?.sharing;
             let epoch = sharing.restore_epoch;
             let opened = sharing.shares.get(&share).ok_or(Fail::Handle)?;
-            let (sharer, item_id) = (opened.sharer().account_id, opened.item_id());
-            sharing
-                .record_mut()?
-                .note_recipient_floor(sharer, item_id, rev, epoch);
+            let mut next = sharing.record_ref()?.clone();
+            raise_floor(&mut next, opened, rev, epoch, &active)?;
+            *sharing.record_mut()? = next;
             Ok(())
         })
     }

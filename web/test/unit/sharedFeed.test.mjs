@@ -506,6 +506,56 @@ test("a_record_write_of_another_flow_and_the_floor_of_a_shown_row_both_survive",
   feed.stop();
 });
 
+test("a_contact_that_shares_and_stops_over_and_over_fills_only_its_own_room", async () => {
+  const w = await world();
+  // The budget of floors per contact, small for the test (300 in the core).
+  w.clients[w.bea].state.floorBudget = 3;
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  const cid = await stranger(w);
+  const beaEnv = { api: sharingApi(w.server, w.bea), client: w.clients[w.bea], store: w.store, scope: w.scope, now: () => 1, record: { save: () => feed.saveRecord() } };
+  await confirmContact(beaEnv, (await lookupContact(beaEnv, "cid@example.test")).pending);
+  /** Cid shares a new item of theirs with Bea. */
+  const cidShares = async (/** @type {string} */ name) => {
+    const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+    w.server.writeRow(cid.id, item, cid.client.write(item, { item_type: "login", name }));
+    const handle = cid.client.openOwn(item);
+    const { shareId } = await shareItem({ ...cid.env, guard: cid.guard }, handle, item, { accountId: w.bea, keys: w.server.account(w.bea).keys });
+    cid.client.vault.close_item(handle);
+    return { item, shareId };
+  };
+  const first = [];
+  for (const n of [1, 2, 3]) first.push(await cidShares(`Cid ${n}`));
+  await feed.refresh();
+  assert.equal(feed.list().length, 3);
+  // A fourth share while all three are active: Cid's room is spent, the share is refused and Cid is named.
+  const fourth = await cidShares("Cid 4");
+  await feed.refresh();
+  assert.equal(feed.list().length, 3, "Cid's fourth share is held back");
+  assert.deepEqual(feed.health().crowded, [cid.id]);
+  assert.ok(feed.health().refused.some((r) => r.shareId === fourth.shareId && r.code === "contact_full"));
+  // Another contact is not touched: Ada's share opens.
+  const ada = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(ada);
+  const adaShare = await w.share(ada);
+  await feed.refresh();
+  assert.ok(feed.list().some((i) => i.id === adaShare), "Ada's share opens");
+  // Cid stops a share: its floor is the one that makes room, and the fourth share opens.
+  await stopSharing({ ...cid.env, guard: cid.guard }, first[0].item, [first[0].shareId]);
+  await feed.refresh();
+  assert.ok(feed.list().some((i) => i.id === fourth.shareId), "an ended share's floor made room");
+  assert.deepEqual(feed.health().crowded, []);
+  // Removing Cid frees all of Cid's room on this device.
+  const before = (await w.clients[w.bea].vault.contacts_list()).find((c) => hex16.encode(c.account_id) === cid.id);
+  assert.equal(before.floors, 3);
+  await removeContact(beaEnv, cid.id);
+  const stored = JSON.parse(new TextDecoder().decode(await shared.record(await w.store.open(), w.scope)).slice(3));
+  assert.deepEqual(Object.keys(stored.floors).filter((k) => k.startsWith(`${cid.id}.`)), [], "Cid's floors are gone");
+  assert.ok(Object.keys(stored.floors).some((k) => k.startsWith(`${w.ada}.`)), "Ada's stay");
+  feed.stop();
+});
+
 test("a_sign_out_keeps_the_floors_the_book_does_not_hold", async () => {
   const w = await world();
   // The book takes no floor (contacts_full): only the device holds them.

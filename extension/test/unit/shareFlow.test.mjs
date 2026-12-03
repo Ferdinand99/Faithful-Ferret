@@ -634,6 +634,26 @@ test("a_restore_the_sync_took_by_itself_is_offered_and_accepted_only_on_the_user
   assert.equal((await w.call("sharing_overview", {})).restore_offer, false);
 });
 
+test("a_full_record_and_a_contact_out_of_room_are_named_with_a_reference_to_remove_them", async () => {
+  const w = await shareWorld();
+  const first = await w.call("sharing_overview", {});
+  assert.equal(first.record_full, false);
+  assert.deepEqual(first.room_most, []);
+  assert.deepEqual(first.crowded, []);
+  const someone = first.contacts[0];
+  const id = [...w.core.book.keys()].find((k) => w.core.book.get(k).email === someone.email);
+  /** @type {any} */ (w.core.book.get(id)).floors = 300;
+  /** @type {any} */ (w.state).recordFull = true;
+  /** @type {any} */ (w.state).crowded = [id];
+  const reply = await w.call("sharing_overview", { automatic: true });
+  assert.equal(reply.record_full, true);
+  assert.deepEqual(reply.room_most, [{ contact_id: someone.contact_id, email: someone.email }], "the same reference as the contact's");
+  assert.deepEqual(reply.crowded, [{ contact_id: someone.contact_id, email: someone.email }]);
+  const { load } = await (await import("./sessionHelpers.mjs")).pkg();
+  const { encode, decode, UI_TYPES } = await load("shared/protocol.mjs");
+  assert.deepEqual(decode(encode("sharing_overview", reply, { id: "a".repeat(16), reply: true }), UI_TYPES, { reply: true }).body, reply);
+});
+
 test("the_overview_says_when_the_server_showed_an_older_contact_book", async () => {
   const w = await shareWorld();
   assert.equal((await w.call("sharing_overview", {})).book_older, false);

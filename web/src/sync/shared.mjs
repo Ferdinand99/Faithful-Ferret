@@ -207,6 +207,8 @@ export function createSharedFeed({
    * @type {number | null}
    */
   let restoreOffer = null;
+  /** The contacts (sharer ids) whose budget of floors is spent on shares that are all active: their new shares are refused. */
+  const crowded = new Set();
   /** The book could not be taken (`contacts_older`): an attack warning. @type {string | null} */
   let bookCode = null;
   /** The items of the device's sharing record, as `sharing_record_open` named them. @type {{ item_id: Uint8Array, rev: number }[]} */
@@ -272,18 +274,35 @@ export function createSharedFeed({
   }
   /** `storeFloor` in the record's turn. @param {Entry} entry @param {number} rev @returns {Promise<boolean>} */
   async function storeFloorNow(entry, rev) {
+    // The shares the inbox lists now: at a contact's budget of floors, only the floor of an ended share makes room.
+    const active = listedPairs();
     let sealed;
     try {
-      sealed = await client.vault.sharing_record_seal_floor(entry.share, rev);
+      sealed = await client.vault.sharing_record_seal_floor(entry.share, rev, active);
     } catch (error) {
-      if (codeOf(error) !== "too_large") throw error;
+      const code = codeOf(error);
+      if (code === "contacts_full") {
+        crowded.add(entry.grant.sharer_id); // the contact's budget is spent on shares that are all active: said, by name
+        return false;
+      }
+      if (code !== "too_large") throw error;
       recordFull = true;
       return false;
     }
     await shared.setRecord(await store.open(), where, sealed);
-    await client.vault.sharing_floor_commit(entry.share, rev);
+    await client.vault.sharing_floor_commit(entry.share, rev, active);
     recordFull = false;
     return true;
+  }
+  /** The shares of the feed (the ones the inbox lists), `sharer_id ‖ item_id`, 32 bytes each. */
+  function listedPairs() {
+    const list = [...entries.values()];
+    const out = new Uint8Array(32 * list.length);
+    list.forEach((e, n) => {
+      out.set(hex16.decode(e.grant.sharer_id), 32 * n);
+      out.set(hex16.decode(e.grant.item_id), 32 * n + 16);
+    });
+    return out;
   }
   /** Opens the device's record again from what is stored (a change that could not be kept is undone). */
   function reloadRecord() {
@@ -570,7 +589,7 @@ export function createSharedFeed({
     // proof (two devices of the user can seal two books of one revision): a record too full to seal (`record_full`) keeps
     // the last copy that checked out, and health() says so; the record's floor then stays where it was, so that copy opens.
     if (!(await storeFloor(entry, row.rev))) {
-      entry.rowCode = "record_full";
+      entry.rowCode = crowded.has(entry.grant.sharer_id) ? "contact_full" : "record_full";
       return;
     }
     entry.view = view;
@@ -656,6 +675,7 @@ export function createSharedFeed({
     if (stale(mine)) return;
     /** @type {Map<string, Record<string, any>>} */
     const listed = new Map(inbox.shares.map((/** @type {any} */ g) => [g.share_id, g]));
+    crowded.clear(); // said again by this round's refusals
     // 3. Ended shares go in this round.
     for (const id of [...entries.keys()]) if (!listed.has(id)) await end(id);
     for (const kept of await shared.list(await store.open(), where)) if (!listed.has(kept.shareId)) await end(kept.shareId);
@@ -953,7 +973,7 @@ export function createSharedFeed({
         if (entry.state !== "open") waiting.push({ shareId: id, sharerId: entry.grant.sharer_id, sharerEmail: entry.grant.sharer_email, state: entry.state, code: entry.code, kept: (entry.kept ?? null) !== null });
         else if (entry.rowCode !== null) refused.push({ shareId: id, code: entry.rowCode });
       }
-      return { offline, restored, recordUnreadable, recordFull, bookCode, lastRound, waiting, refused, restoreOffer };
+      return { offline, restored, recordUnreadable, recordFull, bookCode, lastRound, waiting, refused, restoreOffer, crowded: [...crowded] };
     },
 
     /**
@@ -978,14 +998,7 @@ export function createSharedFeed({
      * @returns {Uint8Array | null}
      */
     activeShares() {
-      if (lastRound === null) return null;
-      const list = [...entries.values()];
-      const out = new Uint8Array(32 * list.length);
-      list.forEach((e, n) => {
-        out.set(hex16.decode(e.grant.sharer_id), 32 * n);
-        out.set(hex16.decode(e.grant.item_id), 32 * n + 16);
-      });
-      return out;
+      return lastRound === null ? null : listedPairs();
     },
 
     /** The items of the device's sharing record and the restore epoch it was opened with (for the sharer's re-keys). */

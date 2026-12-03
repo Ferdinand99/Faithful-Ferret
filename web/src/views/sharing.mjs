@@ -56,7 +56,9 @@ import { compareStep, sharingCodeView } from "./sharingCode.mjs";
  * @property {() => {
  *   restored: string[], bookCode: string | null, recordUnreadable: boolean, recordFull: boolean, refused: number, offline: boolean,
  *   ended: Array<{ shareId: string, email: string, name: string | null, why?: "unknown" }>, overfull?: number, restoreOffer?: boolean,
- * }} health `restoreOffer`: the sync took a restore of the server by itself, and the page asks the user to accept it for sharing
+ *   crowded?: string[],
+ * }} health `crowded`: the contacts (account ids) whose room on this device is spent on shares that are all still shared: their
+ *   new shares wait `restoreOffer`: the sync took a restore of the server by itself, and the page asks the user to accept it for sharing
  * @property {() => Promise<unknown>} [acceptRestore] the user accepts that restore for sharing
  * @property {() => boolean} online
  * @property {() => Promise<unknown>} refresh reads the feed again (after a confirmation)
@@ -129,7 +131,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
   function renderNotes() {
     const health = data.health();
     const own = data.own();
-    if (!changed("notes", [health, own.error])) return;
+    if (!changed("notes", [health, own.error, contacts])) return;
     /** @type {HTMLElement[]} */
     const out = [];
     /** @param {string} kind @param {string} text */
@@ -158,7 +160,20 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
         el("p", null, t("sharing.health.restore_offer")), el("div", { class: "actions" }, accept)));
     }
     if (health.recordUnreadable) note("info", t("sharing.health.record_unreadable"));
-    if (health.recordFull) note("info", t("sharing.health.record_full"));
+    // The record is full: the people who use the most room on this device are named, each with "Remove".
+    if (health.recordFull) {
+      const most = contacts.filter((c) => (c.room ?? 0) > 0).sort((a, b) => (b.room ?? 0) - (a.room ?? 0)).slice(0, 3);
+      out.push(el("div", { class: "notice notice-warning", role: "status", "data-role": "sharing-note", "data-note": "record_full" },
+        el("p", null, t("sharing.health.record_full")),
+        ...(most.length > 0 ? [el("p", null, t("sharing.health.record_full_most")), el("div", { class: "actions" }, ...most.map((c) => removeButton(c, "sharing.health.remove_named")))] : [])));
+    }
+    // A contact whose room is spent on shares that are all still shared: their new shares wait. Named, with "Remove".
+    for (const id of health.crowded ?? []) {
+      const contact = contacts.find((c) => c.accountId === id);
+      if (!contact) continue;
+      out.push(el("div", { class: "notice notice-warning", role: "status", "data-role": "sharing-note", "data-note": "crowded" },
+        el("p", null, t("sharing.health.crowded", { email: contact.email })), el("div", { class: "actions" }, removeButton(contact, "sharing.health.remove_named"))));
+    }
     if (health.refused > 0) note("info", t("sharing.health.refused"));
     if (health.offline) note("info", t("sharing.health.offline"));
     // A share a re-key ended: said until the user dismisses it.
@@ -282,6 +297,35 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     mount(where, el("div", { class: "notice notice-warning", "data-role": "contact-forget" }, el("p", null, t("sharing.contacts.forget_here", { email })), el("div", { class: "actions" }, button)));
   }
 
+  /**
+   * "Remove" on a contact (asked first): the contact goes from the book, with the room it used on this device; the
+   * person's shares wait for a new comparison.
+   * @param {import("../flows/contacts.mjs").Contact} contact @param {string} label the text of the button
+   */
+  function removeButton(contact, label) {
+    const remove = el("button", { type: "button", class: "btn btn-secondary btn-sm", "aria-label": t("sharing.contacts.remove_label", { email: contact.email }), "data-role": "contact-remove", "data-account": contact.accountId }, t(label, { email: contact.email }));
+    remove.addEventListener("click", async () => {
+      if (!touch()) return;
+      const yes = await askConfirm({
+        t, host, title: "sharing.contacts.remove_title", body: "sharing.contacts.remove_body", confirm: "sharing.contacts.remove_confirm", cancel: "sharing.dialog.cancel", vars: { email: contact.email },
+      });
+      if (!yes) {
+        /** @type {any} */ (remove).focus?.();
+        return;
+      }
+      try {
+        await data.remove(contact.accountId);
+        say(t("sharing.contacts.removed", { email: contact.email }));
+        // The shares of that person wait for a new comparison from now on.
+        void data.refresh();
+      } catch (error) {
+        say(shareErrorText(t, error, { email: contact.email }));
+      }
+      await reload();
+    });
+    return remove;
+  }
+
   // ------------------------------------------------------------- contacts
   function renderContacts() {
     if (!changed("contacts", [contacts, states])) return;
@@ -293,26 +337,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
       const slot = el("div", { "data-role": "contact-compare" });
       const again = el("button", { type: "button", class: "btn btn-secondary btn-sm", "aria-label": t("sharing.contacts.compare_label", { email: contact.email }), "data-role": "contact-compare-again" }, t("sharing.contacts.compare_again"));
       again.addEventListener("click", () => void compareWith(contact.email, slot, again));
-      const remove = el("button", { type: "button", class: "btn btn-secondary btn-sm", "aria-label": t("sharing.contacts.remove_label", { email: contact.email }), "data-role": "contact-remove" }, t("sharing.contacts.remove"));
-      remove.addEventListener("click", async () => {
-        if (!touch()) return;
-        const yes = await askConfirm({
-          t, host, title: "sharing.contacts.remove_title", body: "sharing.contacts.remove_body", confirm: "sharing.contacts.remove_confirm", cancel: "sharing.dialog.cancel", vars: { email: contact.email },
-        });
-        if (!yes) {
-          /** @type {any} */ (remove).focus?.();
-          return;
-        }
-        try {
-          await data.remove(contact.accountId);
-          say(t("sharing.contacts.removed", { email: contact.email }));
-          // The shares of that person wait for a new comparison from now on.
-          void data.refresh();
-        } catch (error) {
-          say(shareErrorText(t, error, { email: contact.email }));
-        }
-        await reload();
-      });
+      const remove = removeButton(contact, "sharing.contacts.remove");
       const since = formatMoment(contact.verifiedAt, locale);
       const state = contact.refused || states.get(contact.accountId) === "refused" ? "refused" : states.get(contact.accountId) === "changed" ? "changed" : "verified";
       const mark = { refused: ["mark-blocked", "sharing.contacts.refused_mark"], changed: ["mark-blocked", "sharing.contacts.changed_mark"], verified: ["mark-verified", "sharing.contacts.verified"] }[state];
@@ -502,6 +527,7 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
       outgoingError = out.reason;
     }
     if (!comparing) renderContacts();
+    renderNotes(); // the notes of a full record and of a contact out of room name contacts
     renderOutgoing();
     seenOutgoing();
     // How each contact stands against the keys the server shows now: a contact who replaced their keys is "Key changed". Once

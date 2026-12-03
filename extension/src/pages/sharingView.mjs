@@ -384,10 +384,13 @@ export function createSharingSection(flow, texts, options = {}) {
     bookUnreadable: overview.book_unreadable === true,
     overfull: overview.overfull === true,
     restoreOffer: overview.restore_offer === true,
+    recordFull: overview.record_full === true,
+    roomMost: /** @type {Array<{ contact_id: string, email: string }>} */ (overview.room_most ?? []),
+    crowded: /** @type {Array<{ contact_id: string, email: string }>} */ (overview.crowded ?? []),
   });
 
   /** @param {ReturnType<typeof notesOf>} notesNow */
-  function drawNotes({ ended, bookOlder, bookUnreadable, overfull, restoreOffer }) {
+  function drawNotes({ ended, bookOlder, bookUnreadable, overfull, restoreOffer, recordFull, roomMost, crowded }) {
     // The server showed an older contact book than this device has seen: refused, and said (an attack warning). A book that does
     // not open is never taken as an empty one, and is said too.
     const book = [
@@ -395,6 +398,7 @@ export function createSharingSection(flow, texts, options = {}) {
       ...(bookUnreadable ? [el("p", { class: "ff-sharing-note ff-sharing-warn", role: "alert", "data-role": "sharing-note", "data-note": "book_unreadable" }, t("sharing.health.book_unreadable"))] : []),
       ...(overfull ? [el("p", { class: "ff-sharing-note ff-sharing-warn", role: "alert", "data-role": "sharing-note", "data-note": "overfull" }, t("sharing.health.overfull"))] : []),
       ...(restoreOffer ? [restoreNote()] : []),
+      ...roomNotes(recordFull, roomMost, crowded),
     ];
     mount(notes, ...book, ...ended.map((e) => {
       const name = e.item_name === "" ? t("sharing.out.unnamed_item") : e.item_name;
@@ -417,6 +421,32 @@ export function createSharingSection(flow, texts, options = {}) {
         el("div", { class: "ff-sharing-actions" }, dismiss),
       );
     }));
+  }
+
+  /**
+   * The device's record of sharing is full (the people who use the most room on it are named), and the contacts whose room is
+   * spent on shares that are all still shared: each named person has "Remove", which frees the room they use.
+   * @param {boolean} recordFull @param {Array<{ contact_id: string, email: string }>} roomMost
+   * @param {Array<{ contact_id: string, email: string }>} crowded
+   */
+  function roomNotes(recordFull, roomMost, crowded) {
+    /** @param {{ contact_id: string, email: string }} c */
+    const removeButton = (c) => {
+      const button = el("button", { type: "button", class: "ff-button ff-small", "aria-label": t("sharing.contacts.remove_label", { email: c.email }), "data-role": "contact-remove", "data-contact": c.contact_id }, t("sharing.health.remove_named", { email: c.email }));
+      button.addEventListener("click", () => void removeContact(c.email, c.contact_id, button));
+      return button;
+    };
+    const out = [];
+    if (recordFull) {
+      out.push(el("div", { class: "ff-sharing-note ff-sharing-warn", role: "status", "data-role": "sharing-note", "data-note": "record_full" },
+        el("p", null, t("sharing.health.record_full")),
+        ...(roomMost.length > 0 ? [el("p", null, t("sharing.health.record_full_most")), el("div", { class: "ff-sharing-actions" }, ...roomMost.map(removeButton))] : [])));
+    }
+    for (const c of crowded) {
+      out.push(el("div", { class: "ff-sharing-note ff-sharing-warn", role: "status", "data-role": "sharing-note", "data-note": "crowded" },
+        el("p", null, t("sharing.health.crowded", { email: c.email })), el("div", { class: "ff-sharing-actions" }, removeButton(c))));
+    }
+    return out;
   }
 
   /**

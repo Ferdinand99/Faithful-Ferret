@@ -272,6 +272,8 @@ export function sharingData({ sync, engine, source = sharedSourceOf(sync) }) {
         overfull: env()?.overfull ?? 0,
         // The sync took a restore of the server by itself (nothing of the user's own vault was lower): the page asks the user.
         restoreOffer: Number.isSafeInteger(health?.restoreOffer),
+        // The contacts (account ids) whose room on this device is spent on shares that are all still shared.
+        crowded: Array.isArray(health?.crowded) ? health.crowded.map(String) : [],
         ended: (env()?.ended ?? []).map((/** @type {any} */ e) => ({ shareId: e.shareId, email: e.email, name: nameOf(e.itemId), ...(e.why === "unknown" ? { why: "unknown" } : {}) })),
       };
     },

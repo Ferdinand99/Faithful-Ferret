@@ -303,7 +303,7 @@ export function fakeSharingClient({ accountId }) {
   /** The own items of the vault: id -> { rev, ik, body }. @type {Map<string, any>} */
   const own = new Map();
   let next = 1;
-  const state = { recordTooLarge: false, maxFloors: Infinity, sealedRecords: 0, /** @type {any[]} */ rekeys: [] };
+  const state = { recordTooLarge: false, maxFloors: Infinity, floorBudget: 300, sealedRecords: 0, /** @type {any[]} */ rekeys: [] };
 
   const recordBytes = () => enc.encode(`REC${JSON.stringify(record)}`);
   const bookBlob = (/** @type {any} */ b, /** @type {number} */ rev) => enc.encode(`BOOK${rev}:${JSON.stringify(b)}`);
@@ -314,6 +314,24 @@ export function fakeSharingClient({ accountId }) {
     return JSON.parse(text.slice(head.length));
   };
   const needRecord = () => record ?? fail("invalid_state");
+  /**
+   * The record's floor of an opened share's item rises, within the sharer's budget (`state.floorBudget`): at the budget the
+   * oldest floor of the sharer's ended shares (not in `active`, sharer ‖ item, 32 bytes each) makes room; with none,
+   * `contacts_full`.
+   */
+  const raiseFloor = (/** @type {any} */ s, /** @type {number} */ rev, /** @type {Uint8Array} */ active) => {
+    if (!(active instanceof Uint8Array) || active.length % 32 !== 0) fail("invalid_input");
+    const r = needRecord();
+    const key = `${s.sharer}.${s.item}`;
+    const listed = new Set(Array.from({ length: active.length / 32 }, (_, n) => `${hex16.encode(active.subarray(32 * n, 32 * n + 16))}.${hex16.encode(active.subarray(32 * n + 16, 32 * n + 32))}`));
+    const mine = Object.keys(r.floors).filter((k) => k.startsWith(`${s.sharer}.`));
+    if (!(key in r.floors) && mine.length >= state.floorBudget) {
+      const ended = mine.find((k) => !listed.has(k));
+      if (ended === undefined) fail("contacts_full");
+      delete r.floors[/** @type {string} */ (ended)];
+    }
+    noteFloor(key, rev);
+  };
   /** The record's floor of a sharer's item rises, for good (a floor of an older epoch is replaced, and older ones go). */
   const noteFloor = (/** @type {string} */ key, /** @type {number} */ rev) => {
     const r = needRecord();
@@ -444,6 +462,8 @@ export function fakeSharingClient({ accountId }) {
         return {
           account_id: hex16.decode(account), email: /** @type {any} */ (c).email, key_generation: /** @type {any} */ (c).keys.key_generation,
           verified_at: /** @type {any} */ (c).at, code: codeOf(account, /** @type {any} */ (c).keys), here: true, refused: pin ? pinRefuses(pin, /** @type {any} */ (c).keys) : false,
+          floors: Object.keys(record.floors ?? {}).filter((k) => k.startsWith(`${account}.`)).length,
+          own_shares: Object.values(book.shares ?? {}).filter((e) => /** @type {any} */ (e).recipient === account).length,
         };
       });
     },
@@ -475,7 +495,12 @@ export function fakeSharingClient({ accountId }) {
       }
       const b = structuredClone({ contacts: book.contacts, floors: book.floors, floorsEpoch: book.floorsEpoch, shares: book.shares ?? {} });
       delete b.contacts[id];
-      return stage(b);
+      // The person's floors and the user's own shares with the person go with them.
+      for (const key of Object.keys(b.floors)) if (key.startsWith(`${id}.`)) delete b.floors[key];
+      for (const [sid, e] of Object.entries(b.shares)) if (/** @type {any} */ (e).recipient === id) delete b.shares[sid];
+      const up = stage(b);
+      /** @type {any} */ (pendingBook).removed = id;
+      return up;
     },
     contacts_floor(/** @type {number} */ share, /** @type {number} */ rev) {
       const s = opened.get(share);
@@ -513,6 +538,12 @@ export function fakeSharingClient({ accountId }) {
       if (pendingBook.confirmed) {
         const account = Object.entries(pendingBook.book.contacts).find(([, c]) => /** @type {any} */ (c).keys === pendingBook.confirmed)?.[0];
         if (account) record.contactPins[account] = pendingBook.confirmed;
+      }
+      const removed = /** @type {any} */ (pendingBook).removed;
+      if (typeof removed === "string") {
+        // The record forgets the person: the pin, and the floors it kept for the person's shares.
+        delete record.contactPins[removed];
+        for (const key of Object.keys(record.floors ?? {})) if (key.startsWith(`${removed}.`)) delete record.floors[key];
       }
       book = { rev, ...pendingBook.book };
       pendingBook = null;
@@ -688,22 +719,30 @@ export function fakeSharingClient({ accountId }) {
     close_item(/** @type {number} */ h) {
       handles.delete(h);
     },
-    sharing_record_seal_floor(/** @type {number} */ share, /** @type {number} */ rev) {
+    sharing_record_seal_floor(/** @type {number} */ share, /** @type {number} */ rev, /** @type {Uint8Array} */ active) {
       const s = opened.get(share);
       if (!s) fail("invalid_handle");
       const saved = record;
       record = structuredClone(record);
       try {
-        noteFloor(`${s.sharer}.${s.item}`, rev);
+        raiseFloor(s, rev, active);
         return vault.sharing_record_seal();
       } finally {
         record = saved; // the record itself is not changed
       }
     },
-    sharing_floor_commit(/** @type {number} */ share, /** @type {number} */ rev) {
+    sharing_floor_commit(/** @type {number} */ share, /** @type {number} */ rev, /** @type {Uint8Array} */ active) {
       const s = opened.get(share);
       if (!s) fail("invalid_handle");
-      noteFloor(`${s.sharer}.${s.item}`, rev);
+      const next = structuredClone(record);
+      const saved = record;
+      record = next;
+      try {
+        raiseFloor(s, rev, active);
+      } catch (error) {
+        record = saved;
+        throw error;
+      }
     },
     share_close(/** @type {number} */ share) {
       if (!opened.delete(share)) fail("invalid_handle");

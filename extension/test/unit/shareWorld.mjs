@@ -202,6 +202,7 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
     contacts_list: () =>
       [...core.book.entries()].map(([id, c]) => ({
         account_id: bytesOf(id), email: c.email, key_generation: c.keys.key_generation, verified_at: 1, code: codeOf(id, c.keys), here: c.here, refused: c.refused === true,
+        floors: /** @type {any} */ (c).floors ?? 0, own_shares: 0,
       })),
     share_seal: (/** @type {number} */ handle, /** @type {any} */ pub, /** @type {Uint8Array} */ shareId) => {
       core.calls.push(["share_seal", handle, hexOf(pub.account_id), hexOf(shareId)]);
@@ -260,7 +261,10 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
     keys: () => ({ ...state.keys }),
     online: () => state.online,
     active: () => new Uint8Array(0),
-    health: () => ({ offline: !state.online, waiting: state.waiting, refused: [], bookCode: /** @type {any} */ (state).bookCode ?? null, restoreOffer: /** @type {any} */ (state).restoreOffer ?? null }),
+    health: () => ({
+      offline: !state.online, waiting: state.waiting, refused: [], bookCode: /** @type {any} */ (state).bookCode ?? null, restoreOffer: /** @type {any} */ (state).restoreOffer ?? null,
+      recordFull: /** @type {any} */ (state).recordFull === true, crowded: /** @type {any} */ (state).crowded ?? [],
+    }),
     // The user's accept of a restore the sync took by itself (the feed's): what it was called with is kept.
     acceptRestore: async () => {
       const offered = /** @type {any} */ (state).restoreOffer ?? null;

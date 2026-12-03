@@ -11,11 +11,12 @@ mod common;
 use common::{account, ctx, he, hex, hexn, label, t, u64s, vault, vectors_dir, vk};
 use ferret_core::cbor::{self, Value as Cbor};
 use ferret_core::sharing::{
-    BookFloor, ContactBook, ContactState, KEYS_WRAP_LEN, MAX_CONTACTS, MAX_EMAIL_BYTES, MAX_FLOORS,
-    MAX_KEY_GENERATION, MAX_OWN_SHARES, MAX_SHARES_PER_ITEM, OwnKeysAction, OwnKeysPin, OwnShare,
-    PinnedKeys, SealedUserKeys, ShareGrant, SharingRecord, UserKeys, UserKeysPublic, new_user_keys,
-    open_contacts, open_sharing_record, open_user_keys, own_keys_action, seal_contacts,
-    seal_sharing_record, sharing_code, user_key_fingerprint, verify_user_keys_public,
+    BookFloor, ContactBook, ContactState, FLOORS_PER_CONTACT, KEYS_WRAP_LEN, MAX_CONTACTS,
+    MAX_EMAIL_BYTES, MAX_FLOORS, MAX_KEY_GENERATION, MAX_OWN_SHARES, MAX_SHARES_PER_ITEM,
+    OwnKeysAction, OwnKeysPin, OwnShare, PinnedKeys, SealedUserKeys, ShareGrant, SharingRecord,
+    UserKeys, UserKeysPublic, new_user_keys, open_contacts, open_sharing_record, open_user_keys,
+    own_keys_action, seal_contacts, seal_sharing_record, sharing_code, user_key_fingerprint,
+    verify_user_keys_public,
 };
 use ferret_core::testing::keys::derived_keys;
 use ferret_core::testing::vector::{self, Case, Outcome};
@@ -1683,6 +1684,52 @@ fn the_record_keeps_a_recipients_floor_per_restore_epoch() {
     r.note_recipient_floor(sharer(1), item(1), 2, 4);
     assert_eq!(r.recipient_floor(&sharer(1), &item(1), 4), Some(2));
     assert_eq!(r.recipient_floors().len(), 1);
+}
+
+#[test]
+fn a_contact_keeps_at_most_its_budget_of_floors_and_only_ended_shares_make_room() {
+    let mut r = SharingRecord::empty();
+    let active: Vec<(AccountId, ItemId)> = (0..3).map(|n| (sharer(1), item(n))).collect();
+    for n in 0..3 {
+        assert!(r.make_room_for(&sharer(1), &item(n), 3, &active));
+        r.note_recipient_floor(sharer(1), item(n), 1, 0);
+    }
+    assert_eq!(r.recipient_floor_count(&sharer(1)), 3);
+    // At the budget, with every share active: no room, and nothing changes.
+    let before = r.clone();
+    assert!(!r.make_room_for(&sharer(1), &item(9), 3, &active));
+    assert_eq!(r, before);
+    // A floor the record holds can always rise, and another contact is not touched.
+    assert!(r.make_room_for(&sharer(1), &item(1), 3, &active));
+    assert!(r.make_room_for(&sharer(2), &item(9), 3, &active));
+    // Once a share ended, its floor (the oldest ended one) makes room.
+    let now: Vec<(AccountId, ItemId)> = vec![(sharer(1), item(0)), (sharer(1), item(2))];
+    assert!(r.make_room_for(&sharer(1), &item(9), 3, &now));
+    assert_eq!(r.recipient_floor(&sharer(1), &item(1), 0), None);
+    assert_eq!(r.recipient_floor(&sharer(1), &item(0), 0), Some(1));
+    assert_eq!(r.recipient_floor_count(&sharer(1)), 2);
+    assert_eq!(FLOORS_PER_CONTACT, 300);
+}
+
+#[test]
+fn removing_a_contact_frees_the_room_it_uses() {
+    let mut r = SharingRecord::empty();
+    r.note_recipient_floor(sharer(1), item(1), 5, 0);
+    r.note_recipient_floor(sharer(2), item(1), 5, 0);
+    r.forget_contact(&sharer(1));
+    assert_eq!(r.recipient_floor_count(&sharer(1)), 0);
+    assert_eq!(r.recipient_floor(&sharer(2), &item(1), 0), Some(5));
+    // The book: the person's floors and the user's own shares with the person go with them.
+    let mut book = ContactBook::empty();
+    book.confirm("a@example.test", keys_for(sharer(1), "a", 1), 1)
+        .unwrap();
+    book.confirm("b@example.test", keys_for(sharer(2), "b", 1), 1)
+        .unwrap();
+    book.set_floor(sharer(1), item(1), 5, 0).unwrap();
+    book.set_floor(sharer(2), item(1), 5, 0).unwrap();
+    assert!(book.remove(&sharer(1)));
+    assert_eq!(book.floor(&sharer(1), &item(1), 0), None);
+    assert_eq!(book.floor(&sharer(2), &item(1), 0), Some(5));
 }
 
 #[test]

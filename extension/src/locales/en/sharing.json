@@ -1,4 +1,8 @@
 {
+  "sharing.health.record_full_most": "These people use the most room on this device. Removing one of them frees the room they use; their shares then wait until you compare codes again.",
+  "sharing.health.remove_named": "Remove {email}",
+  "sharing.health.crowded": "{email} shares more items with you than this device can keep track of for one person, and all of them are still shared. New shares from {email} wait until one of them ends. Removing {email} frees the room.",
+  "sharing.health.record_full": "This device's record of sharing is full. New versions of items shared with you, and new shares, wait until there is room again.",
   "sharing.add.email": "E-mail address",
   "sharing.add.heading": "Add contact",
   "sharing.add.help": "The exact e-mail address of an account on this server.",
@@ -74,7 +78,7 @@
   "sharing.error.pair_quota_exceeded": "You already share 200 items with this person, the most one account can share with another. Stop sharing some of them first.",
   "sharing.error.contacts_unreadable": "Your contact book could not be read just now, so nothing was stopped or changed. Try again in a moment.",
   "sharing.error.quota_exceeded": "A limit was reached: an item can be shared with at most 10 people, and an account can have at most 1 000 shares out and 1 000 in.",
-  "sharing.error.record_full": "This device keeps track of about 900 shared items, and that is reached. Stop sharing some items before you share more.",
+  "sharing.error.record_full": "This device's record of sharing is full. On the Sharing page, remove a person who uses much of it to make room.",
   "sharing.error.sender_gone": "This person is not waiting any more. Open the page again.",
   "sharing.error.shared_read_only": "This item is shared with you. You can see and use it, but not share or change it.",
   "sharing.error.shares_changed": "The shares of this item changed meanwhile. Look again and try once more.",

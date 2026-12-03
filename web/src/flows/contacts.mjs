@@ -37,6 +37,8 @@ export const LOOKUP_PATH = "/api/sharing/lookup";
  * @property {string} code the 30-digit sharing code of the pinned keys
  * @property {boolean} here the keys were confirmed on this device
  * @property {boolean} refused the device's pin refuses the book's keys: warn; the contact is refused until a new comparison
+ * @property {number} [room] the room the contact uses in this device's sharing record and book: the floors of the
+ *   contact's shares and the user's own shares with the contact
  *
  * @typedef {object} PendingContact a contact shown for a comparison (pass it back to `confirmContact`)
  * @property {number} number the binding's candidate
@@ -88,6 +90,7 @@ async function listOf(client) {
     code: c.code,
     here: c.here === true,
     refused: c.refused === true,
+    room: (Number.isSafeInteger(c.floors) ? c.floors : 0) + (Number.isSafeInteger(c.own_shares) ? c.own_shares : 0),
   }));
 }
 
