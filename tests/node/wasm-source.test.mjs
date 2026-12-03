@@ -40,7 +40,7 @@ test("ci_takes_the_locked_wasm_package", () => {
   assert.match(job(workflow("web.yml"), "e2e"), /run: node scripts\/build\.mjs\n/);
   assert.match(job(workflow("extension-firefox.yml"), "firefox"), /jq -r \.url web\/wasm\.lock\.json/);
   // The release variant of the extension is refused, on purpose, while the lock names a package from before the release that has
-  // the passkey functions (GATE_LOCK_VERSION in extension/scripts/release-build.sh): the CI jobs and scripts/lanbox-ext.sh say
+  // the calls a release needs (GATE_LOCK_VERSION in extension/scripts/release-build.sh): the CI jobs and scripts/lanbox-ext.sh say
   // so with a warning and skip what needs a release package, and the signing workflow builds the release itself and so fails.
   // Once the lock is at that release or a later one, the pin change has removed the rule, and the release variant is built and
   // linted in full, with no way to skip it.
@@ -65,7 +65,7 @@ test("ci_takes_the_locked_wasm_package", () => {
     // Signing never takes the old lock: its build job runs the build itself, which refuses.
     assert.match(read(".github/workflows/extension-sign-release.yml"), /node scripts\/build\.mjs --browser firefox --manifest mv2 --variant release/);
   } else {
-    assert.equal(gate, null, "the lock is at the release with the passkey functions: the pin change removes release-build.sh and lint-release.sh");
+    assert.equal(gate, null, "the lock is at the release with the calls a release needs: the pin change removes release-build.sh and lint-release.sh");
     assert.match(unit, /--variant "\$variant" --wasm lock/);
     assert.match(lint, /--variant release\n\s+npm exec --no -- web-ext lint[^\n]*--warnings-as-errors/);
     assert.match(lint, /run: bash scripts\/check-ext-release\.sh/);
