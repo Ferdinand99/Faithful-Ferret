@@ -409,6 +409,35 @@ test("a_floor_stays_on_the_device_until_a_book_read_back_from_the_server_holds_i
   feed.stop();
 });
 
+test("a_row_whose_floor_cannot_be_kept_is_not_shown_and_the_last_good_copy_stays", async () => {
+  const w = await world();
+  // The book takes no floor (contacts_full).
+  w.clients[w.bea].state.maxFloors = 0;
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const shareId = await w.share(item);
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  assert.equal(feed.list()[0].rev, 1);
+  // The device's record is full: it can no longer be sealed. Ada writes revision 2.
+  w.clients[w.bea].state.recordTooLarge = true;
+  w.write(item, { ...LOGIN, name: "Netflix 2" });
+  await w.sign(item);
+  await feed.refresh();
+  assert.equal(feed.list()[0].rev, 1, "a row whose floor is kept nowhere is not shown");
+  assert.equal(feed.list()[0].name, "Netflix");
+  assert.equal(feed.health().recordFull, true, "the page says the record is full");
+  assert.deepEqual(feed.health().refused, [{ shareId, code: "record_full" }]);
+  assert.equal((await shared.get(await w.store.open(), w.scope, shareId)).row.rev, 1, "nor kept in the store");
+  // Room again: the next round shows it.
+  w.clients[w.bea].state.recordTooLarge = false;
+  await feed.refresh();
+  assert.equal(feed.list()[0].rev, 2);
+  assert.equal(feed.health().recordFull, false);
+  feed.stop();
+});
+
 test("a_sign_out_keeps_the_floors_the_book_does_not_hold", async () => {
   const w = await world();
   // The book takes no floor (contacts_full): only the device holds them.

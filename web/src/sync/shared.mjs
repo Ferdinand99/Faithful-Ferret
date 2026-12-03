@@ -217,15 +217,21 @@ export function createSharedFeed({
     }
   }
 
-  /** Stores the device's sharing record sealed. A record too large to seal stays as it was stored last. */
+  /**
+   * Stores the device's sharing record sealed. A record too large to seal stays as it was stored last (`record_full`, said
+   * in `health().recordFull`). Answers whether it was stored.
+   * @returns {Promise<boolean>}
+   */
   async function saveRecord() {
     try {
       const sealed = await client.vault.sharing_record_seal();
       await shared.setRecord(await store.open(), where, sealed);
       recordFull = false;
+      return true;
     } catch (error) {
-      if (codeOf(error) === "too_large") recordFull = true;
-      else throw error;
+      if (codeOf(error) !== "too_large") throw error;
+      recordFull = true;
+      return false;
     }
   }
   /** Opens the device's record again from what is stored (a change that could not be kept is undone). */
@@ -430,20 +436,25 @@ export function createSharedFeed({
 
   /**
    * Raises the floor of a share's item in the book to the revision just opened. The device's record holds it already, and
-   * keeps it while the book is full or a write of it loses a race.
-   * @param {Entry} entry @param {number} rev
+   * keeps it while the book is full or a write of it loses a race. Answers whether the book holds the floor now.
+   * @param {Entry} entry @param {number} rev @returns {Promise<boolean>}
    */
   async function raiseFloor(entry, rev) {
-    if (entry.share === null) return;
+    if (entry.share === null) return false;
+    let held = false;
     try {
       await bookTurn(env, async () => {
         const up = await client.vault.contacts_floor(entry.share, rev);
         entry.floorPending = false;
-        if (up === null) return;
+        if (up === null) {
+          held = true; // the book holds that floor already
+          return;
+        }
         // The record keeps the floor for good: neither the server's answer to the write nor a book read back is proof
         // (two devices of the user can seal two books of one revision).
         if (await putBook(env, up)) {
           bookRev = up.rev;
+          held = true;
         } else {
           entry.floorPending = true; // a 409: the next round reads the book again and raises it then
         }
@@ -451,6 +462,7 @@ export function createSharedFeed({
     } catch (error) {
       if (codeOf(error) !== "contacts_full") throw error; // the book is full: the device's record keeps the floor
     }
+    return held;
   }
 
   /**
@@ -484,15 +496,21 @@ export function createSharedFeed({
       entry.rowCode = codeOf(error); // shared_rev_lower, shared_row_invalid, shared_row_unsigned, decrypt
       return;
     }
-    // The row raised the floor in the device's record: it is stored sealed before the row is shown, whatever becomes of
-    // the write of the book, so a share that disappears and comes back, or a sign-out, never loses it (spec § 8.9).
-    await saveRecord();
+    // The row raised the floor in the device's record. A row is shown and kept only once its floor is durable: the record
+    // is stored sealed first, whatever becomes of the write of the book, so a share that disappears and comes back, or a
+    // sign-out, never loses it (spec § 8.9). A record too full to seal (`record_full`) leaves the book: when it cannot take
+    // the floor either, the last copy that checked out stays, and health() says the record is full.
+    const sealed = await saveRecord();
+    if (!sealed && !(await raiseFloor(entry, row.rev))) {
+      entry.rowCode = "record_full";
+      return;
+    }
     entry.view = view;
     entry.row = row;
     entry.rowCode = null;
     dropKept(entry); // the new copy checked out: it replaces the kept one
     await shared.put(await store.open(), where, { shareId: entry.grant.share_id, grant: entry.grant, row });
-    await raiseFloor(entry, row.rev);
+    if (sealed) await raiseFloor(entry, row.rev);
   }
 
   /** Opens what the store holds, without the network: the book the device last had, then each kept share. @param {number} mine */

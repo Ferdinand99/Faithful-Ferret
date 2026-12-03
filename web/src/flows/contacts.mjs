@@ -25,7 +25,7 @@ export const LOOKUP_PATH = "/api/sharing/lookup";
  * @typedef {{
  *   api: any, client: any, store: { open(): Promise<any> },
  *   scope: import("../store/shared.mjs").SharedScope,
- *   record?: { save(): Promise<void> },
+ *   record?: { save(): Promise<unknown> },
  *   now?: () => number,
  * }} ContactsEnv
  *
