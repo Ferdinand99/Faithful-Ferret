@@ -28,7 +28,7 @@ async function world({ clock = fakeClock(), page = fakePageEvents() } = {}) {
   const store = storeService(db);
   const scope = { serverUrl: SERVER, accountId: bea };
   const timers = { set: (fn, ms) => clock.setTimeout(fn, ms), clear: (id) => clock.clearTimeout(id) };
-  const makeFeed = (client = clients[bea]) => createSharedFeed({ api: sharingApi(server, bea), client, store, scope, timers, win: page, now: clock.now });
+  const makeFeed = (client = clients[bea], extra = {}) => createSharedFeed({ api: sharingApi(server, bea), client, store, scope, timers, win: page, now: clock.now, ...extra });
   const sharer = fakeOwn(clients[ada]);
   const adaEnv = { api: sharingApi(server, ada), client: clients[ada], guard: sharer.guard, store: storeService(await freshStore()), scope: { serverUrl: SERVER, accountId: ada } };
   /** Ada writes an item (an ordinary write, as her engine makes it). */
@@ -194,6 +194,71 @@ test("a_lower_rev_is_refused_and_the_last_good_version_stays", async () => {
   await feed.refresh();
   assert.equal(feed.list()[0].rev, 3);
   assert.deepEqual(feed.health().refused, []);
+  feed.stop();
+});
+
+/** Ada's item at three signed revisions, and the rows Bea's server gave for the first two. */
+async function threeRevisions(w) {
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const shareId = await w.share(item);
+  const rowAt = () => w.server.handle(w.bea, "GET", `/api/sharing/rows/${shareId}`).body;
+  const row1 = rowAt();
+  w.write(item, { ...LOGIN, name: "Netflix 2" });
+  await w.sign(item);
+  const row2 = rowAt();
+  w.write(item, { ...LOGIN, name: "Netflix 3" });
+  await w.sign(item);
+  return { item, shareId, row1, row2, key: `${w.ada}.${item}` };
+}
+
+/** Makes Bea's server answer the inbox and the row of one share as `serve` says; `serve` null is the honest server. */
+function serveShare(w, shareId) {
+  const real = w.server.handle.bind(w.server);
+  /** @type {{ listed: boolean, rev?: number, row?: any } | null} */
+  let serve = null;
+  w.server.handle = (who, method, path, body) => {
+    const answer = real(who, method, path, body);
+    if (serve === null || who !== w.bea) return answer;
+    if (method === "GET" && path === "/api/sharing/inbox") {
+      const shares = answer.body.shares.filter((s) => s.share_id !== shareId || serve.listed).map((s) => (s.share_id === shareId && serve.rev !== undefined ? { ...s, rev: serve.rev } : s));
+      return { ...answer, body: { shares } };
+    }
+    if (method === "GET" && path === `/api/sharing/rows/${shareId}` && serve.row !== undefined) return { status: 200, body: serve.row };
+    return answer;
+  };
+  return { set: (/** @type {typeof serve} */ s) => (serve = s) };
+}
+
+test("a_device_floor_of_an_older_restore_epoch_does_not_hold_back_the_restored_item", async () => {
+  const w = await world();
+  // The book takes no floor (contacts_full): the device keeps the floors itself.
+  w.clients[w.bea].state.maxFloors = 0;
+  const { shareId, row1, row2, key } = await threeRevisions(w);
+  let restoreEpoch = 0;
+  const feed = w.makeFeed(undefined, { restoreEpoch: async () => restoreEpoch });
+  await feed.start();
+  await feed.refresh();
+  assert.equal(feed.list()[0].rev, 3);
+  assert.deepEqual((await shared.meta(await w.store.open(), w.scope)).floors[key], { rev: 3, epoch: 0 }, "the device's floor, with its restore epoch");
+  // The device accepts a restore: the sharer's data is older now. The share is missing from one inbox, then listed again
+  // at the restored revision 2, which is genuine and signed.
+  const server = serveShare(w, shareId);
+  restoreEpoch = 1;
+  server.set({ listed: false });
+  await feed.refresh();
+  assert.deepEqual(feed.list(), []);
+  server.set({ listed: true, rev: 2, row: row2 });
+  await feed.refresh();
+  assert.deepEqual(feed.health().refused, [], "the floor of the older epoch does not refuse the restored revision");
+  assert.equal(feed.list()[0].rev, 2, "the first good row of the new epoch opens");
+  assert.equal(feed.list()[0].name, "Netflix 2");
+  assert.deepEqual((await shared.meta(await w.store.open(), w.scope)).floors[key], { rev: 2, epoch: 1 }, "and is the new floor");
+  // An ordinary round never resets it: an older genuine row of the same epoch is refused.
+  server.set({ listed: true, rev: 3, row: row1 });
+  await feed.refresh();
+  assert.deepEqual(feed.health().refused, [{ shareId, code: "shared_rev_lower" }]);
+  assert.equal(feed.list()[0].rev, 2, "the last good version stays");
   feed.stop();
 });
 

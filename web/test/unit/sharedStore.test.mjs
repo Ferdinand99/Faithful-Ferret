@@ -47,7 +47,7 @@ test("shares_meta_and_record_are_kept_per_server_and_account", async () => {
   assert.deepEqual(await shared.list(store, { ...SCOPE, serverUrl: "https://other.example" }), []);
   // The meta record and the device record are never listed as shares.
   assert.deepEqual(await shared.meta(store, SCOPE), { contactsRevMax: 0, restoreEpoch: 0, rekeyEpoch: 0, book: null, floors: {} });
-  await shared.setMeta(store, SCOPE, { contactsRevMax: 3, restoreEpoch: 1, rekeyEpoch: 1, book: { rev: 3, blob: new Uint8Array([1]) }, floors: { "a.b": 2 } });
+  await shared.setMeta(store, SCOPE, { contactsRevMax: 3, restoreEpoch: 1, rekeyEpoch: 1, book: { rev: 3, blob: new Uint8Array([1]) }, floors: { "a.b": { rev: 2, epoch: 1 } } });
   await shared.setRecord(store, SCOPE, new Uint8Array([9, 9]));
   assert.deepEqual((await shared.list(store, SCOPE)).map((r) => r.shareId), [SHARE]);
   assert.deepEqual(await shared.record(store, SCOPE), new Uint8Array([9, 9]));

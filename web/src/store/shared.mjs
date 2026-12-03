@@ -10,8 +10,9 @@
 //               contact book this device opened (shown, not enforced: the binding's record holds the floor that
 //               refuses a lower book), the restore epoch the feed last worked in, the restore epoch
 //               whose re-keys of the sharer's items are done (spec § 4.5), the book itself as the server
-//               gave it (sealed under K_contacts, so the feed opens offline), and the floors the book could
-//               not take (`"<sharer_id>.<item_id>"` to a revision), and the own user keys as the server last showed
+//               gave it (sealed under K_contacts, so the feed opens offline), the floors this device holds outside
+//               the book (`"<sharer_id>.<item_id>"` to `{ rev, epoch }`, the revision and the restore epoch it
+//               belongs to: the floors the book could not take), and the own user keys as the server last showed
 //               them (`GET /api/sharing/keys/self`: public keys, a signature and the seeds sealed under VK), so the
 //               keys open offline after an unlock and the cached shares with them
 //   "_record"   `{ sealed }`: the device's sharing record, sealed under K_record (spec § 4.5). It survives a
@@ -37,7 +38,8 @@ export const RECORD_KEY = "_record";
  * @property {number} restoreEpoch the restore epoch the feed last worked in
  * @property {number} rekeyEpoch the restore epoch whose re-keys of the shared items are done
  * @property {{ rev: number, blob: Uint8Array } | null} [book] the book as the server last gave it (sealed)
- * @property {Record<string, number>} [floors] floors the book could not take, by `"<sharer_id>.<item_id>"`
+ * @property {Record<string, { rev: number, epoch: number }>} [floors] floors this device holds outside the book, by
+ *   `"<sharer_id>.<item_id>"`: the revision and the restore epoch it belongs to (only the accepted epoch's floors hold)
  * @property {Record<string, any> | null} [ownKeys] the own user keys as the server last showed them (wire form, the seeds
  *   sealed under VK), or null
  *

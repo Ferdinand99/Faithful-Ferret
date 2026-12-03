@@ -110,6 +110,16 @@ function usernameOf(view) {
 /** The key of a floor the device keeps outside the book. @param {Record<string, any>} g */
 const floorKey = (g) => `${g.sharer_id}.${g.item_id}`;
 
+/**
+ * A floor the device keeps, as stored: `{ rev, epoch }`, the revision and the restore epoch it belongs to; anything else
+ * is no floor.
+ * @param {unknown} f @returns {{ rev: number, epoch: number } | null}
+ */
+function floorOf(f) {
+  const v = /** @type {any} */ (f);
+  return v !== null && typeof v === "object" && Number.isSafeInteger(v.rev) && Number.isSafeInteger(v.epoch) ? { rev: v.rev, epoch: v.epoch } : null;
+}
+
 /** @param {Record<string, any>} a @param {Record<string, any>} b */
 const sameKeys = (a, b) =>
   a.key_generation === b.key_generation && a.sign_public === b.sign_public && a.seal_public === b.seal_public && a.self_sig === b.self_sig;
@@ -330,11 +340,29 @@ export function createSharedFeed({
     await shared.remove(await store.open(), where, id);
   }
 
-  /** The device's floor for a share's item outside the book, or null. @param {Record<string, any>} grant */
+  /**
+   * The device's floor for a share's item outside the book, or null. Only a floor of the restore epoch the device has
+   * accepted holds: after a restore the first good row of the new epoch sets the floor again (spec § 8.9, "The floor").
+   * @param {Record<string, any>} grant
+   */
   async function deviceFloor(grant) {
     const meta = await shared.meta(await store.open(), where);
-    const f = meta.floors?.[floorKey(grant)];
-    return Number.isSafeInteger(f) ? f : null;
+    const f = floorOf(meta.floors?.[floorKey(grant)]);
+    return f !== null && f.epoch === epoch ? f.rev : null;
+  }
+
+  /**
+   * Keeps a floor on the device, for the restore epoch the device has accepted: raised within that epoch, never lowered;
+   * set anew by the first floor of a newer epoch; a floor of a newer epoch than this one is left as it is.
+   * @param {Record<string, any>} grant @param {number} rev
+   */
+  async function noteDeviceFloor(grant, rev) {
+    const db = await store.open();
+    const meta = await shared.meta(db, where);
+    const key = floorKey(grant);
+    const f = floorOf(meta.floors?.[key]);
+    if (f !== null && (f.epoch > epoch || (f.epoch === epoch && f.rev >= rev))) return;
+    await shared.setMeta(db, where, { ...meta, floors: { ...meta.floors, [key]: { rev, epoch } } });
   }
 
   /**
@@ -419,10 +447,7 @@ export function createSharedFeed({
       });
     } catch (error) {
       if (codeOf(error) !== "contacts_full") throw error;
-      const db = await store.open();
-      const meta = await shared.meta(db, where);
-      const key = floorKey(entry.grant);
-      await shared.setMeta(db, where, { ...meta, floors: { ...meta.floors, [key]: Math.max(meta.floors?.[key] ?? 0, rev) } });
+      await noteDeviceFloor(entry.grant, rev);
     }
   }
 
