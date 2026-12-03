@@ -8,14 +8,15 @@
 //   1. the contact book (`flows/contacts.mjs`): who is confirmed, with which keys, and the floors
 //   2. GET /api/sharing/inbox: every active share to the account, with the item's newest signed revision
 //   3. a share that is not in the inbox any more is closed and removed from the list, the open handles and the
-//      store `shared` in that same round (only its floor stays, in the book)
+//      store `shared` in that same round (only its floor stays: in the book, and on the device until the book has it)
 //   4. each listed share is opened (`share_open`): the sharer must be confirmed with exactly the keys the
 //      inbox shows, and the grant must verify. A refused grant is shown under Sharing with its code
 //      (`health().waiting`). A share that never opened is never in the list, and nothing of it is stored
 //   5. where the inbox names a revision above the last good one, GET /api/sharing/rows/{id} and
 //      `open_shared_item`: a row that is unsigned, badly signed, under another item key or below the floor is
-//      refused and the last good version stays (`health().refused`); a good one is stored, and its floor goes
-//      into the book (or, when the book is full, into the device's own meta record)
+//      refused and the last good version stays (`health().refused`); a good one's floor is noted in the device's
+//      own meta record before the row is shown, the row is stored, and the floor goes into the book; the device's
+//      note goes once a write of the book holds it (it stays while the book is full or a write of it loses a race)
 //
 // A refusal never removes an item (§ 8.9 "Refuse, keep the last good"): a share that opened before and whose grant or
 // newest row stops checking out keeps its last good copy, open in memory (`kept`: the grant it opened from, its share
@@ -329,7 +330,7 @@ export function createSharedFeed({
     return book.some((/** @type {any} */ c) => hex16.encode(c.account_id) === sharer);
   }
 
-  /** The share ends here: closed, out of the list and the store. Its floor stays in the book. @param {string} id */
+  /** The share ends here: closed, out of the list and the store. Its floor stays (in the book, or on the device). @param {string} id */
   async function end(id) {
     const entry = entries.get(id);
     if (entry) {
@@ -357,12 +358,13 @@ export function createSharedFeed({
    * @param {Record<string, any>} grant @param {number} rev
    */
   async function noteDeviceFloor(grant, rev) {
-    const db = await store.open();
-    const meta = await shared.meta(db, where);
     const key = floorKey(grant);
-    const f = floorOf(meta.floors?.[key]);
-    if (f !== null && (f.epoch > epoch || (f.epoch === epoch && f.rev >= rev))) return;
-    await shared.setMeta(db, where, { ...meta, floors: { ...meta.floors, [key]: { rev, epoch } } });
+    const at = epoch;
+    await shared.updateMeta(await store.open(), where, (meta) => {
+      const f = floorOf(meta.floors?.[key]);
+      if (f !== null && (f.epoch > at || (f.epoch === at && f.rev >= rev))) return null;
+      return { ...meta, floors: { ...meta.floors, [key]: { rev, epoch: at } } };
+    });
   }
 
   /**
@@ -442,13 +444,33 @@ export function createSharedFeed({
         const up = await client.vault.contacts_floor(entry.share, rev);
         entry.floorPending = false;
         if (up === null) return;
-        if (await putBook(env, up)) bookRev = up.rev;
-        else entry.floorPending = true; // a 409: the next round reads the book again and raises it then
+        if (await putBook(env, up)) {
+          bookRev = up.rev;
+          await foldDeviceFloor(entry.grant, rev);
+        } else {
+          entry.floorPending = true; // a 409: the next round reads the book again and raises it then
+        }
       });
     } catch (error) {
       if (codeOf(error) !== "contacts_full") throw error;
-      await noteDeviceFloor(entry.grant, rev);
+      await noteDeviceFloor(entry.grant, rev); // the book is full: the device keeps the floor
     }
+  }
+
+  /**
+   * The book took a floor: the device's own copy of it goes, unless it is higher or of another restore epoch.
+   * @param {Record<string, any>} grant @param {number} rev
+   */
+  async function foldDeviceFloor(grant, rev) {
+    const key = floorKey(grant);
+    const at = epoch;
+    await shared.updateMeta(await store.open(), where, (meta) => {
+      const f = floorOf(meta.floors?.[key]);
+      if (f === null || f.epoch !== at || f.rev > rev) return null;
+      const floors = { ...meta.floors };
+      delete floors[key];
+      return { ...meta, floors };
+    });
   }
 
   /**
@@ -473,13 +495,19 @@ export function createSharedFeed({
       entry.rowCode = "shared_row_invalid";
       return;
     }
+    /** @type {any} */
+    let view;
     try {
-      entry.view = await viewOf(entry, row);
+      view = await viewOf(entry, row);
     } catch (error) {
       if (isFatal(error)) throw error;
       entry.rowCode = codeOf(error); // shared_rev_lower, shared_row_invalid, shared_row_unsigned, decrypt
       return;
     }
+    // The floor is on the device before the row is shown, whatever becomes of the write of the book: a share that
+    // disappears and comes back before the book took it still opens only at or above it (spec § 8.9, "The floor").
+    await noteDeviceFloor(entry.grant, row.rev);
+    entry.view = view;
     entry.row = row;
     entry.rowCode = null;
     dropKept(entry); // the new copy checked out: it replaces the kept one

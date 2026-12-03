@@ -10,9 +10,10 @@
 //               contact book this device opened (shown, not enforced: the binding's record holds the floor that
 //               refuses a lower book), the restore epoch the feed last worked in, the restore epoch
 //               whose re-keys of the sharer's items are done (spec § 4.5), the book itself as the server
-//               gave it (sealed under K_contacts, so the feed opens offline), the floors this device holds outside
-//               the book (`"<sharer_id>.<item_id>"` to `{ rev, epoch }`, the revision and the restore epoch it
-//               belongs to: the floors the book could not take), and the own user keys as the server last showed
+//               gave it (sealed under K_contacts, so the feed opens offline), the floors this device holds until
+//               the book has them (`"<sharer_id>.<item_id>"` to `{ rev, epoch }`, the revision and the restore epoch
+//               it belongs to: the highest revision that opened, noted before it is shown and dropped once a write
+//               of the book holds it), and the own user keys as the server last showed
 //               them (`GET /api/sharing/keys/self`: public keys, a signature and the seeds sealed under VK), so the
 //               keys open offline after an unlock and the cached shares with them
 //   "_record"   `{ sealed }`: the device's sharing record, sealed under K_record (spec § 4.5). It survives a
@@ -38,7 +39,7 @@ export const RECORD_KEY = "_record";
  * @property {number} restoreEpoch the restore epoch the feed last worked in
  * @property {number} rekeyEpoch the restore epoch whose re-keys of the shared items are done
  * @property {{ rev: number, blob: Uint8Array } | null} [book] the book as the server last gave it (sealed)
- * @property {Record<string, { rev: number, epoch: number }>} [floors] floors this device holds outside the book, by
+ * @property {Record<string, { rev: number, epoch: number }>} [floors] floors this device holds until the book has them, by
  *   `"<sharer_id>.<item_id>"`: the revision and the restore epoch it belongs to (only the accepted epoch's floors hold)
  * @property {Record<string, any> | null} [ownKeys] the own user keys as the server last showed them (wire form, the seeds
  *   sealed under VK), or null
@@ -68,6 +69,27 @@ const rangeOf = (store, scope) => {
 
 /** @returns {SharedMeta} */
 const emptyMeta = () => ({ contactsRevMax: 0, restoreEpoch: 0, rekeyEpoch: 0, book: null, floors: {} });
+
+/** The meta record as stored, read into its fields. @param {any} found @returns {SharedMeta} */
+function metaOf(found) {
+  if (found === undefined) return emptyMeta();
+  return {
+    contactsRevMax: Number.isSafeInteger(found.contactsRevMax) ? found.contactsRevMax : 0,
+    restoreEpoch: Number.isSafeInteger(found.restoreEpoch) ? found.restoreEpoch : 0,
+    rekeyEpoch: Number.isSafeInteger(found.rekeyEpoch) ? found.rekeyEpoch : 0,
+    book: found.book ?? null,
+    floors: found.floors ?? {},
+    // Only on a record that has them (the field is left out otherwise, as in the records written before it).
+    ...(found.ownKeys ? { ownKeys: found.ownKeys } : {}),
+  };
+}
+
+/** The meta record as it is stored. @param {string} serverUrl @param {string} accountId @param {SharedMeta} meta */
+const metaRecord = (serverUrl, accountId, meta) => ({
+  serverUrl, accountId, shareId: META_KEY,
+  contactsRevMax: meta.contactsRevMax, restoreEpoch: meta.restoreEpoch, rekeyEpoch: meta.rekeyEpoch ?? 0,
+  book: meta.book ?? null, floors: meta.floors ?? {}, ...(meta.ownKeys ? { ownKeys: meta.ownKeys } : {}),
+});
 
 export const shared = Object.freeze({
   /**
@@ -121,28 +143,27 @@ export const shared = Object.freeze({
 
   /** @param {import("./idb.mjs").Store} store @param {SharedScope} scope @returns {Promise<SharedMeta>} */
   async meta(store, scope) {
-    const found = await run(store, ["shared"], "readonly", ([t]) => req(t.get([...prefix(scope), META_KEY])));
-    if (found === undefined) return emptyMeta();
-    return {
-      contactsRevMax: Number.isSafeInteger(found.contactsRevMax) ? found.contactsRevMax : 0,
-      restoreEpoch: Number.isSafeInteger(found.restoreEpoch) ? found.restoreEpoch : 0,
-      rekeyEpoch: Number.isSafeInteger(found.rekeyEpoch) ? found.rekeyEpoch : 0,
-      book: found.book ?? null,
-      floors: found.floors ?? {},
-      // Only on a record that has them (the field is left out otherwise, as in the records written before it).
-      ...(found.ownKeys ? { ownKeys: found.ownKeys } : {}),
-    };
+    return metaOf(await run(store, ["shared"], "readonly", ([t]) => req(t.get([...prefix(scope), META_KEY]))));
   },
 
   /** @param {import("./idb.mjs").Store} store @param {SharedScope} scope @param {SharedMeta} meta */
   async setMeta(store, scope, meta) {
     const [serverUrl, accountId] = prefix(scope);
     await run(store, ["shared"], "readwrite", async ([t]) => {
-      await req(t.put({
-        serverUrl, accountId, shareId: META_KEY,
-        contactsRevMax: meta.contactsRevMax, restoreEpoch: meta.restoreEpoch, rekeyEpoch: meta.rekeyEpoch ?? 0,
-        book: meta.book ?? null, floors: meta.floors ?? {}, ...(meta.ownKeys ? { ownKeys: meta.ownKeys } : {}),
-      }));
+      await req(t.put(metaRecord(serverUrl, accountId, meta)));
+    });
+  },
+
+  /**
+   * Changes the meta record in one transaction: `change` gets the record as it is stored and answers the new one, or
+   * null to leave it as it is. A writer in between (the feed's floors, a write of the book) is never undone.
+   * @param {import("./idb.mjs").Store} store @param {SharedScope} scope @param {(meta: SharedMeta) => SharedMeta | null} change
+   */
+  async updateMeta(store, scope, change) {
+    const [serverUrl, accountId] = prefix(scope);
+    await run(store, ["shared"], "readwrite", async ([t]) => {
+      const next = change(metaOf(await req(t.get([serverUrl, accountId, META_KEY]))));
+      if (next !== null) await req(t.put(metaRecord(serverUrl, accountId, next)));
     });
   },
 

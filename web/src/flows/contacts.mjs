@@ -110,9 +110,8 @@ export async function putBook(env, up) {
     throw error;
   }
   await client.vault.contacts_commit(up.rev);
-  const db = await store.open();
-  const meta = await shared.meta(db, scope);
-  await shared.setMeta(db, scope, { ...meta, contactsRevMax: Math.max(meta.contactsRevMax, up.rev), book: { rev: up.rev, blob: up.blob } });
+  // In one transaction with the read, so a floor the feed keeps meanwhile is not undone.
+  await shared.updateMeta(await store.open(), scope, (meta) => ({ ...meta, contactsRevMax: Math.max(meta.contactsRevMax, up.rev), book: { rev: up.rev, blob: up.blob } }));
   await env.record?.save();
   return true;
 }

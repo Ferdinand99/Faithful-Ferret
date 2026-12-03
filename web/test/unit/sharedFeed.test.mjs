@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { b64u, hex16 } from "../../src/b64.mjs";
-import { confirmContact, lookupContact, removeContact } from "../../src/flows/contacts.mjs";
+import { CONTACTS_PATH, confirmContact, lookupContact, removeContact } from "../../src/flows/contacts.mjs";
 import { shareItem, stopSharing } from "../../src/flows/share.mjs";
 import { ensureUserKeys, openUserKeys } from "../../src/flows/userKeys.mjs";
 import { cache } from "../../src/store/cache.mjs";
@@ -215,9 +215,12 @@ async function threeRevisions(w) {
 /** Makes Bea's server answer the inbox and the row of one share as `serve` says; `serve` null is the honest server. */
 function serveShare(w, shareId) {
   const real = w.server.handle.bind(w.server);
-  /** @type {{ listed: boolean, rev?: number, row?: any } | null} */
+  /** @type {{ listed: boolean, rev?: number, row?: any, refuseBook?: boolean } | null} */
   let serve = null;
   w.server.handle = (who, method, path, body) => {
+    if (serve?.refuseBook === true && who === w.bea && method === "PUT" && path === CONTACTS_PATH) {
+      return { status: 409, body: { current_rev: w.server.account(w.bea).book.rev } }; // every write of the book loses a race
+    }
     const answer = real(who, method, path, body);
     if (serve === null || who !== w.bea) return answer;
     if (method === "GET" && path === "/api/sharing/inbox") {
@@ -259,6 +262,43 @@ test("a_device_floor_of_an_older_restore_epoch_does_not_hold_back_the_restored_i
   await feed.refresh();
   assert.deepEqual(feed.health().refused, [{ shareId, code: "shared_rev_lower" }]);
   assert.equal(feed.list()[0].rev, 2, "the last good version stays");
+  feed.stop();
+});
+
+test("a_floor_survives_a_share_that_disappears_before_the_book_took_it", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const shareId = await w.share(item);
+  const row1 = w.server.handle(w.bea, "GET", `/api/sharing/rows/${shareId}`).body;
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  assert.equal(feed.list()[0].rev, 1);
+  const bookRev = w.server.account(w.bea).book.rev;
+  // Ada writes revision 2, and every write of Bea's book loses a race (409): the floor of revision 2 does not reach it.
+  w.write(item, { ...LOGIN, name: "Netflix 2" });
+  await w.sign(item);
+  const server = serveShare(w, shareId);
+  server.set({ listed: true, refuseBook: true });
+  await feed.refresh();
+  assert.equal(feed.list()[0].rev, 2, "revision 2 is shown");
+  assert.equal(w.server.account(w.bea).book.rev, bookRev, "the book did not take its floor");
+  assert.deepEqual((await shared.meta(await w.store.open(), w.scope)).floors[`${w.ada}.${item}`], { rev: 2, epoch: 0 }, "the device holds it before the row is shown");
+  // The share is missing from one inbox (it ends here), then listed again with the genuine, older revision 1.
+  server.set({ listed: false, refuseBook: true });
+  await feed.refresh();
+  assert.deepEqual(feed.list(), []);
+  server.set({ listed: true, rev: 2, row: row1, refuseBook: true });
+  await feed.refresh();
+  assert.deepEqual(feed.list(), [], "the older revision is never shown");
+  assert.deepEqual(feed.health().refused, [{ shareId, code: "shared_rev_lower" }]);
+  // Once a write of the book succeeds, the floor goes into the book and the device lets its own copy go.
+  server.set(null);
+  await feed.refresh();
+  assert.equal(feed.list()[0].rev, 2);
+  assert.ok(w.server.account(w.bea).book.rev > bookRev, "the book took the floor");
+  assert.equal((await shared.meta(await w.store.open(), w.scope)).floors[`${w.ada}.${item}`], undefined, "folded into the book");
   feed.stop();
 });
 
