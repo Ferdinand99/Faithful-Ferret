@@ -55,8 +55,9 @@ import { compareStep, sharingCodeView } from "./sharingCode.mjs";
  * @property {() => string[]} held the names of the choices that wait for the sharing keys
  * @property {() => {
  *   restored: string[], bookCode: string | null, recordUnreadable: boolean, recordFull: boolean, refused: number, offline: boolean,
- *   ended: Array<{ shareId: string, email: string, name: string | null, why?: "unknown" }>, overfull?: number,
- * }} health
+ *   ended: Array<{ shareId: string, email: string, name: string | null, why?: "unknown" }>, overfull?: number, restoreOffer?: boolean,
+ * }} health `restoreOffer`: the sync took a restore of the server by itself, and the page asks the user to accept it for sharing
+ * @property {() => Promise<unknown>} [acceptRestore] the user accepts that restore for sharing
  * @property {() => boolean} online
  * @property {() => Promise<unknown>} refresh reads the feed again (after a confirmation)
  * @property {(fn: () => void) => () => void} on calls `fn` when something above changed
@@ -140,6 +141,22 @@ export function sharingView({ t, data, go = () => {}, touch = () => true, scope,
     if (health.bookCode === "decrypt") note("warning", t("sharing.health.book_unreadable"));
     // An item the server lists with more than 10 shares is left as it is (the others are looked after).
     if ((health.overfull ?? 0) > 0) note("warning", t("sharing.health.overfull"));
+    // A restore of the server the sync took by itself: the items others share stay held back until the user accepts it here.
+    if (health.restoreOffer === true && typeof data.acceptRestore === "function") {
+      const accept = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "btn btn-primary btn-sm", "data-role": "restore-accept" }, t("sharing.health.restore_accept")));
+      accept.addEventListener("click", async () => {
+        if (!touch() || accept.disabled) return;
+        accept.disabled = true;
+        try {
+          await data.acceptRestore?.();
+        } finally {
+          accept.disabled = false;
+          renderNotes();
+        }
+      });
+      out.push(el("div", { class: "notice notice-warning", role: "status", "data-role": "sharing-note", "data-note": "restore_offer" },
+        el("p", null, t("sharing.health.restore_offer")), el("div", { class: "actions" }, accept)));
+    }
     if (health.recordUnreadable) note("info", t("sharing.health.record_unreadable"));
     if (health.recordFull) note("info", t("sharing.health.record_full"));
     if (health.refused > 0) note("info", t("sharing.health.refused"));

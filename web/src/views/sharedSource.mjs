@@ -270,11 +270,14 @@ export function sharingData({ sync, engine, source = sharedSourceOf(sync) }) {
         refused: Array.isArray(health?.refused) ? health.refused.length : 0,
         offline: health?.offline === true,
         overfull: env()?.overfull ?? 0,
+        // The sync took a restore of the server by itself (nothing of the user's own vault was lower): the page asks the user.
+        restoreOffer: Number.isSafeInteger(health?.restoreOffer),
         ended: (env()?.ended ?? []).map((/** @type {any} */ e) => ({ shareId: e.shareId, email: e.email, name: nameOf(e.itemId), ...(e.why === "unknown" ? { why: "unknown" } : {}) })),
       };
     },
     online: () => onlineNow(engine),
     refresh: () => Promise.resolve(sync.sharedFeed?.()?.refresh()),
+    acceptRestore: () => Promise.resolve(sync.sharedFeed?.()?.acceptRestore?.() ?? false),
     on: (fn) => source.on(fn),
   };
 }

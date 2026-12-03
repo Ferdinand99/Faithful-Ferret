@@ -94,6 +94,8 @@ export function createSharingFlow(request) {
     dismiss: (endedRef) => ask("sharing_dismiss", { ended_ref: endedRef }),
     /** "Replace my sharing keys" (the page asks first). */
     rotate: () => ask("sharing_rotate", {}),
+    /** "Accept the restored state": the user accepts, for sharing, a restore of the server the sync took by itself. */
+    acceptRestore: () => ask("sharing_accept_restore", {}),
     /** The share dialog of an own item, by the popup's reference of it. @param {string} ref */
     open: (ref) => ask("share_open", { ref }),
     /** @param {string} dialogId @param {string} contactId */

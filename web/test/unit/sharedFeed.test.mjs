@@ -309,10 +309,11 @@ test("a_restore_epoch_the_server_raised_by_itself_keeps_the_floors_until_the_use
   await feed.refresh();
   assert.deepEqual(feed.list(), [], "the older revision is not shown");
   assert.deepEqual(feed.health().refused, [{ shareId, code: "shared_rev_lower" }], "the floors of the epoch she accepted still hold");
-  // Bea accepts an older state of the server in the restore flow: the floors move to that epoch, and the first good row
-  // of it opens.
-  await noteAcceptedRestore({ store: w.store, scope: w.scope }, 1);
-  await feed.refresh();
+  // The Sharing page asks her (nothing of her own vault was older, so the engine never did); she accepts the restored state
+  // there: the floors move to that epoch, and the first good row of it opens.
+  assert.equal(feed.health().restoreOffer, 1);
+  assert.equal(await feed.acceptRestore(), true);
+  assert.equal(feed.health().restoreOffer, null);
   assert.equal(feed.list()[0].rev, 2);
   assert.deepEqual(feed.health().refused, []);
   feed.stop();

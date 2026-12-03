@@ -260,7 +260,15 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
     keys: () => ({ ...state.keys }),
     online: () => state.online,
     active: () => new Uint8Array(0),
-    health: () => ({ offline: !state.online, waiting: state.waiting, refused: [], bookCode: /** @type {any} */ (state).bookCode ?? null }),
+    health: () => ({ offline: !state.online, waiting: state.waiting, refused: [], bookCode: /** @type {any} */ (state).bookCode ?? null, restoreOffer: /** @type {any} */ (state).restoreOffer ?? null }),
+    // The user's accept of a restore the sync took by itself (the feed's): what it was called with is kept.
+    acceptRestore: async () => {
+      const offered = /** @type {any} */ (state).restoreOffer ?? null;
+      if (offered === null) return false;
+      /** @type {any} */ (state).accepted = offered;
+      /** @type {any} */ (state).restoreOffer = null;
+      return true;
+    },
     overfull: () => /** @type {any} */ (state).overfull ?? 0,
     received: () => received,
     own: () => own,

@@ -473,7 +473,7 @@ test("note_text_and_card_details_go_down_only_in_the_reply_of_item_edit_open", (
 /** The types of sharing from the extension's pages (spec Fase 1 § 10.1). */
 const SHARING_TYPES = [
   "sharing_codes", "sharing_lookup", "sharing_waiting", "sharing_compare", "sharing_confirm", "share_open", "share_create", "share_outgoing", "share_stop_preview",
-  "share_stop", "share_resume", "sharing_overview", "sharing_remove", "sharing_dismiss", "sharing_rotate",
+  "share_stop", "share_resume", "sharing_overview", "sharing_remove", "sharing_dismiss", "sharing_rotate", "sharing_accept_restore",
 ];
 const REF32 = "ab".repeat(16);
 const CODE30 = "12345 67890 12345 67890 12345 67890";
@@ -500,6 +500,7 @@ test("sharing_types_are_ui_only_and_refuse_unknown_keys", () => {
     sharing_remove: { contact_id: REF32 },
     sharing_dismiss: { ended_ref: REF32 },
     sharing_rotate: {},
+    sharing_accept_restore: {},
   };
   for (const [type, body] of Object.entries(requests)) {
     assert.deepEqual(decode(ui(type, body), UI_TYPES).body, body, type);

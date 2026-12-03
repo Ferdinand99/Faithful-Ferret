@@ -1068,8 +1068,10 @@ export const UI_TYPES = defineTypes({
         book_unreadable: boolean(),
         // An item the server lists with more than 10 shares was left as it is.
         overfull: boolean(),
+        // The sync took a restore of the server by itself: the page asks the user to accept it for sharing.
+        restore_offer: boolean(),
       },
-      { optional: ["reason", "contacts", "held", "ended", "unlock", "book_older", "book_unreadable", "overfull"] },
+      { optional: ["reason", "contacts", "held", "ended", "unlock", "book_older", "book_unreadable", "overfull", "restore_offer"] },
     ),
   },
   // "Remove" on a contact: the book without the person, uploaded (no share ends by it; their shares wait for a new
@@ -1081,6 +1083,12 @@ export const UI_TYPES = defineTypes({
   // "Dismiss" on the note of a share a re-key ended.
   sharing_dismiss: {
     request: object({ ended_ref: sharingRef }),
+    reply: okReply,
+  },
+  // "Accept the restored state" on the Sharing page: the user accepts, for sharing, a restore of the server the sync took by
+  // itself (nothing of the user's own vault was older); `nothing_to_accept` when there is none (any more).
+  sharing_accept_restore: {
+    request: empty,
     reply: okReply,
   },
   // "Replace my sharing keys" (asked first on the page): new keys, and every shared item re-keyed under them; `ended` names the

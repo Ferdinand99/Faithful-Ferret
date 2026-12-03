@@ -85,6 +85,8 @@
   "sharing.error.vault_locked": "The vault is locked. Unlock it and try again.",
   "sharing.health.book_unreadable": "The contact book the server holds could not be opened on this device. Nothing was changed: what was shared with you keeps the last version that checked out, and the book is read again at the next round.",
   "sharing.health.overfull": "The server lists more than 10 shares of an item of yours. That item was left as it is; your other items were kept up to date.",
+  "sharing.health.restore_offer": "The server was restored to an earlier state. Nothing of your own items was older, so you were not asked. Items other people share with you can show their restored versions only once you accept the restored state for sharing. Accept it only if you know that the server was restored, for example because the person who runs it told you.",
+  "sharing.health.restore_accept": "Accept the restored state",
   "sharing.health.contacts_older": "The server shows an older contact book than this device has seen. It was refused, and the newer one stays in use.",
   "sharing.health.dismiss": "Dismiss",
   "sharing.health.ended": "The share of “{name}” with {email} ended: their key has changed. Compare the codes again to share it again.",

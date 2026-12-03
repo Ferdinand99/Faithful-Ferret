@@ -281,6 +281,7 @@ export class SyncHostError extends Error {
  *   list(): any[], open(id: string): Promise<any>, health(): any, onChange(fn: () => void): () => void,
  *   saveRecord(): Promise<void>,
  *   activeShares?(): Uint8Array | null, recordInfo?(): { items: Array<{ item_id: Uint8Array }>, restoreEpoch: number }, reloadRecord?(): Promise<void>,
+ *   acceptRestore?(): Promise<boolean>,
  * }} Feed the part of the shared feed (`sync/shared.mjs`) this module uses
  * @typedef {ReturnType<typeof createSharerSide>} SharerSide the sharer's side of a run (`flows/sharerSide.mjs`, the web vault's too)
  * @typedef {{ list(): any[], open(id: string): Promise<any> }} SharedReader what the writers and `items()` get of the feed
@@ -1493,6 +1494,8 @@ export function createSyncHost({
         online: () => !run.ended && run.engine.status() !== "offline" && feed.health()?.offline !== true,
         active: () => (typeof feed.activeShares === "function" ? feed.activeShares() : null),
         health: () => feed.health(),
+        // The user accepts, on the Sharing page, a restore of the server the sync took by itself.
+        acceptRestore: () => (typeof feed.acceptRestore === "function" ? feed.acceptRestore() : Promise.resolve(false)),
         received: () => feed.list(),
         own: () => listOf(run),
         refresh: () => feed.refresh(),

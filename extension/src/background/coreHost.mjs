@@ -54,7 +54,7 @@ export const LOCK_REASONS = Object.freeze(["timeout", "idle", "manual", "sign_ou
  * their messages with `not_available`.
  * The ops of sharing from the extension's pages (`sharing_lookup`, `sharing_waiting`, `sharing_compare`, `sharing_confirm`, `share_open`,
  * `share_create`, `share_outgoing`, `share_stop_preview`, `share_stop`, `share_resume`, `sharing_overview`, `sharing_remove`,
- * `sharing_dismiss`) are shareFlow.mjs's, in every build.
+ * `sharing_dismiss`, `sharing_rotate`, `sharing_accept_restore`) are shareFlow.mjs's, in every build.
  */
 export const CORE_OPS = Object.freeze([
   "ping",
@@ -89,6 +89,7 @@ export const CORE_OPS = Object.freeze([
   "sharing_remove",
   "sharing_dismiss",
   "sharing_rotate",
+  "sharing_accept_restore",
   "page_origin",
   "same_site",
   "display_host",

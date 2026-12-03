@@ -87,6 +87,8 @@
   "sharing.health.record_unreadable": "This device could not open its sharing record after the vault keys were replaced. It works without one until it has made a new one.",
   "sharing.health.refused": "A newer version of a shared item did not check out and was refused. The last good version is shown.",
   "sharing.health.restored": "The data of {email} was restored.",
+  "sharing.health.restore_offer": "The server was restored to an earlier state. Nothing of your own items was older, so you were not asked. Items other people share with you can show their restored versions only once you accept the restored state for sharing. Accept it only if you know that the server was restored, for example because the person who runs it told you.",
+  "sharing.health.restore_accept": "Accept the restored state",
   "sharing.held.body": "These choices are kept and made as soon as your sharing keys open. If you close the vault before that, make them again.",
   "sharing.held.heading": "Waiting for the sharing keys",
   "sharing.held.unnamed": "An item from the trash",

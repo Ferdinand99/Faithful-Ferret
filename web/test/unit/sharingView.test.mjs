@@ -225,6 +225,27 @@ test("the_sharing_page_says_when_an_item_with_more_than_ten_shares_was_left_as_i
   });
 });
 
+test("a_restore_the_sync_took_by_itself_is_offered_and_accepted_only_by_the_user", async () => {
+  await withDom(async () => {
+    let offer = true;
+    let accepted = 0;
+    const { root } = await page({
+      health: () => ({ restored: [], bookCode: null, recordUnreadable: false, recordFull: false, refused: 0, offline: false, ended: [], restoreOffer: offer }),
+      acceptRestore: async () => {
+        accepted += 1;
+        offer = false;
+      },
+    });
+    const note = all(root, "sharing-note").find((n) => n.getAttribute("data-note") === "restore_offer");
+    assert.ok(textOf(note).includes("Accept it only if you know that the server was restored"), textOf(note));
+    assert.equal(accepted, 0, "nothing is accepted by itself");
+    await click(find(note, "restore-accept"));
+    await settle();
+    assert.equal(accepted, 1);
+    assert.equal(all(root, "sharing-note").filter((n) => n.getAttribute("data-note") === "restore_offer").length, 0);
+  });
+});
+
 test("the_sharing_route_needs_an_open_vault", async () => {
   assert.equal(route.path, "/sharing");
   assert.equal(route.menu, "account");

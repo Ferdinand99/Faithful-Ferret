@@ -616,6 +616,24 @@ test("the_overview_lists_contacts_with_references_held_choices_and_ended_shares"
   assert.equal(dialog.contacts.find((/** @type {any} */ c) => c.email === "per@example.test").contact_id, reply.contacts[1].contact_id);
 });
 
+test("a_restore_the_sync_took_by_itself_is_offered_and_accepted_only_on_the_users_request", async () => {
+  const w = await shareWorld();
+  assert.equal((await w.call("sharing_overview", {})).restore_offer, false);
+  assert.deepEqual(await w.call("sharing_accept_restore", {}), { ok: false, reason: "nothing_to_accept" });
+  // The sync stored a raised restore epoch by itself: the overview offers it, and nothing is accepted by reading it.
+  /** @type {any} */ (w.state).restoreOffer = 4;
+  const reply = await w.call("sharing_overview", { automatic: true });
+  assert.equal(reply.restore_offer, true);
+  assert.equal(/** @type {any} */ (w.state).accepted, undefined);
+  const { load } = await (await import("./sessionHelpers.mjs")).pkg();
+  const { encode, decode, UI_TYPES } = await load("shared/protocol.mjs");
+  assert.deepEqual(decode(encode("sharing_overview", reply, { id: "a".repeat(16), reply: true }), UI_TYPES, { reply: true }).body, reply);
+  // The user's "Accept the restored state".
+  assert.deepEqual(await w.call("sharing_accept_restore", {}), { ok: true });
+  assert.equal(/** @type {any} */ (w.state).accepted, 4);
+  assert.equal((await w.call("sharing_overview", {})).restore_offer, false);
+});
+
 test("the_overview_says_when_the_server_showed_an_older_contact_book", async () => {
   const w = await shareWorld();
   assert.equal((await w.call("sharing_overview", {})).book_older, false);

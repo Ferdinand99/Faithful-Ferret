@@ -85,6 +85,8 @@
   "sharing.error.vault_locked": "Hvelvet er låst. Lås det opp og prøv igjen.",
   "sharing.health.book_unreadable": "Kontaktboken som serveren har, kunne ikke åpnes på denne enheten. Ingenting ble endret: det som er delt med deg, beholder den siste versjonen som ble godkjent, og boken leses på nytt ved neste runde.",
   "sharing.health.overfull": "Serveren viser mer enn 10 delinger av et av elementene dine. Det elementet ble latt være som det er; de andre elementene dine ble holdt oppdatert.",
+  "sharing.health.restore_offer": "Serveren ble satt tilbake til en tidligere tilstand. Ingenting av dine egne elementer var eldre, så du ble ikke spurt. Elementer andre deler med deg kan vise de tilbakesatte versjonene først når du godtar den tilbakesatte tilstanden for deling. Godta det bare hvis du vet at serveren ble satt tilbake, for eksempel fordi den som drifter den har sagt det.",
+  "sharing.health.restore_accept": "Godta den tilbakesatte tilstanden",
   "sharing.health.contacts_older": "Serveren viser en eldre kontaktbok enn denne enheten har sett. Den ble avvist, og den nyere brukes fortsatt.",
   "sharing.health.dismiss": "Skjul",
   "sharing.health.ended": "Delingen av «{name}» med {email} er avsluttet: nøkkelen deres er endret. Sammenlign kodene på nytt for å dele den igjen.",

@@ -201,6 +201,12 @@ export function createSharedFeed({
   let offline = false;
   /** The device took a newer restore epoch in this run: the data of the sharers was restored. */
   let restored = false;
+  /**
+   * The sync's restore epoch when it is above the one the floors belong to, without the user's accept: the engine took a
+   * server restore by itself (nothing of the user's own vault was lower), and the Sharing page asks the user. Null otherwise.
+   * @type {number | null}
+   */
+  let restoreOffer = null;
   /** The book could not be taken (`contacts_older`): an attack warning. @type {string | null} */
   let bookCode = null;
   /** The items of the device's sharing record, as `sharing_record_open` named them. @type {{ item_id: Uint8Array, rev: number }[]} */
@@ -318,6 +324,14 @@ export function createSharedFeed({
       restored = meta.restoreEpoch !== 0 || meta.book !== null || recordItems.length > 0;
       return { ...meta, restoreEpoch: at, rekeyEpoch: restored ? meta.rekeyEpoch : at };
     });
+  }
+
+  /** The sync's restore epoch when it passed the one the floors belong to, else null (see `restoreOffer`). */
+  async function offerOf() {
+    if (restoreEpoch !== undefined || typeof store.loadSyncState !== "function") return null;
+    const state = await store.loadSyncState(await store.open(), scope.serverUrl, scope.accountId);
+    const synced = state?.restoreEpoch;
+    return Number.isSafeInteger(synced) && synced > epoch ? synced : null;
   }
 
   /** @param {number} share */
@@ -608,7 +622,7 @@ export function createSharedFeed({
       await openRecord();
       if (waitingEpoch || stale(mine)) return;
     }
-    // A restore accepted meanwhile (the engine's "Accept older state"): the record takes the newer epoch.
+    // A restore accepted meanwhile (the engine's "Accept older state", or the Sharing page's): the record takes the newer epoch.
     const known = await epochOf();
     if (known !== null && known !== epoch) {
       await saveRecord();
@@ -616,6 +630,7 @@ export function createSharedFeed({
       for (const entry of entries.values()) closeEntry(entry);
       bookRev = -1;
     }
+    restoreOffer = await offerOf();
     if (stale(mine)) return;
     /** @type {any} */
     let inbox;
@@ -938,7 +953,22 @@ export function createSharedFeed({
         if (entry.state !== "open") waiting.push({ shareId: id, sharerId: entry.grant.sharer_id, sharerEmail: entry.grant.sharer_email, state: entry.state, code: entry.code, kept: (entry.kept ?? null) !== null });
         else if (entry.rowCode !== null) refused.push({ shareId: id, code: entry.rowCode });
       }
-      return { offline, restored, recordUnreadable, recordFull, bookCode, lastRound, waiting, refused };
+      return { offline, restored, recordUnreadable, recordFull, bookCode, lastRound, waiting, refused, restoreOffer };
+    },
+
+    /**
+     * The user accepts, on the Sharing page, the restore of the server that the sync took by itself (`health().restoreOffer`):
+     * the floors of shared items move to its epoch, as after the engine's "Accept older state", and the feed reads again.
+     * Answers whether there was one to accept.
+     * @returns {Promise<boolean>}
+     */
+    async acceptRestore() {
+      const offered = restoreOffer;
+      if (offered === null) return false;
+      await noteAcceptedRestore({ store, scope: where }, offered);
+      restoreOffer = null;
+      await feed.refresh();
+      return true;
     },
 
     /**

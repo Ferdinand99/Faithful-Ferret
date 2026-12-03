@@ -17,6 +17,8 @@
 //   sharing_remove      "Remove" on a contact: also the way back when a person restored a backup and the server shows keys
 //                       older than the book's (after a removal a new comparison of all 30 digits takes them)
 //   sharing_dismiss     "Dismiss" on the note of a share a re-key ended
+//   sharing_accept_restore  "Accept the restored state" on the Sharing page: the user accepts, for sharing, a restore of the
+//                       server that the sync took by itself (nothing of the user's own vault was older)
 //   sharing_rotate      "Replace my sharing keys": new keys, uploaded with this device's proof, and every shared item re-keyed
 //                       under them (the sharer's side shared with the web vault); the e-mails of the shares that ended
 //
@@ -96,6 +98,7 @@ export const SHARE_REASONS = Object.freeze({
   sharing_overview: ["internal", "sync_not_running"],
   sharing_remove: ["contact_gone", "contacts_changed", "offline", "throttled", "internal", "sync_not_running"],
   sharing_dismiss: ["ended_gone", "internal", "sync_not_running"],
+  sharing_accept_restore: ["nothing_to_accept", "internal", "sync_not_running"],
   sharing_rotate: ["offline", "user_keys_missing", "keys_provisional", "throttled", "conflict", "internal", "sync_not_running"],
 });
 
@@ -131,6 +134,7 @@ export class ShareFlowError extends Error {
  *   online(): boolean,
  *   active(): Uint8Array | null,
  *   health(): any,
+ *   acceptRestore?: () => Promise<boolean>,
  *   received(): any[],
  *   own(): any[],
  *   refresh(): Promise<void>,
@@ -597,6 +601,17 @@ export function createShareFlow({
   // ------------------------------------------------------------------- the Sharing page: its own reads and "Remove"
 
   /**
+   * "Accept the restored state" on the Sharing page: the user's own act, for a restore of the server the sync took by itself
+   * (`health().restoreOffer`). The floors of shared items move to its epoch, and the feed reads again. Nothing else accepts it.
+   */
+  function sharingAcceptRestore() {
+    return run("sharing_accept_restore", { keys: false, online: false }, async (env) => {
+      const done = typeof env.acceptRestore === "function" ? await env.acceptRestore() : false;
+      return done ? { ok: true } : { ok: false, reason: "nothing_to_accept" };
+    });
+  }
+
+  /**
    * The Sharing page's contacts with a reference each (the same one the share dialog gives the same person), the choices the
    * engine holds until the sharing keys open, the shares a re-key ended, and whether the feed's last round refused an older
    * contact book from the server (`contacts_older`: an attack warning; the newer book stays in use). It reads what this device
@@ -635,6 +650,8 @@ export function createShareFlow({
         book_unreadable: env.health()?.bookCode === "decrypt",
         // An item the server lists with more than 10 shares was left as it is.
         overfull: (env.overfull?.() ?? 0) > 0,
+        // The sync took a restore of the server by itself: the page asks the user to accept it for sharing.
+        restore_offer: Number.isSafeInteger(env.health()?.restoreOffer),
       };
     });
   }
@@ -963,6 +980,7 @@ export function createShareFlow({
     sharing_remove: sharingRemove,
     sharing_dismiss: sharingDismiss,
     sharing_rotate: sharingRotate,
+    sharing_accept_restore: sharingAcceptRestore,
   };
   const ops = Object.freeze(
     Object.fromEntries(

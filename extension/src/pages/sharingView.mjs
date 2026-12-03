@@ -373,17 +373,28 @@ export function createSharingSection(flow, texts, options = {}) {
   }
 
   /**
-   * @param {Array<{ ended_ref: string, item_name: string, email: string, unknown?: boolean }>} ended @param {boolean} [bookOlder] the
-   * server showed an older contact book (refused) @param {boolean} [bookUnreadable] the server's book does not open on this device
-   * @param {boolean} [overfull] an item the server lists with more than 10 shares was left as it is
+   * What the notes of the page are drawn from (`sharing_overview`): the server showed an older contact book (refused), the
+   * server's book does not open here, an item the server lists with more than 10 shares was left as it is, and the sync took
+   * a restore of the server by itself (the user is asked to accept it for sharing).
+   * @param {any} overview
    */
-  function drawNotes(ended, bookOlder = false, bookUnreadable = false, overfull = false) {
+  const notesOf = (overview) => ({
+    ended: /** @type {Array<{ ended_ref: string, item_name: string, email: string, unknown?: boolean }>} */ (overview.ended ?? []),
+    bookOlder: overview.book_older === true,
+    bookUnreadable: overview.book_unreadable === true,
+    overfull: overview.overfull === true,
+    restoreOffer: overview.restore_offer === true,
+  });
+
+  /** @param {ReturnType<typeof notesOf>} notesNow */
+  function drawNotes({ ended, bookOlder, bookUnreadable, overfull, restoreOffer }) {
     // The server showed an older contact book than this device has seen: refused, and said (an attack warning). A book that does
     // not open is never taken as an empty one, and is said too.
     const book = [
       ...(bookOlder ? [el("p", { class: "ff-sharing-note ff-sharing-warn", role: "alert", "data-role": "sharing-note", "data-note": "contacts_older" }, t("sharing.health.contacts_older"))] : []),
       ...(bookUnreadable ? [el("p", { class: "ff-sharing-note ff-sharing-warn", role: "alert", "data-role": "sharing-note", "data-note": "book_unreadable" }, t("sharing.health.book_unreadable"))] : []),
       ...(overfull ? [el("p", { class: "ff-sharing-note ff-sharing-warn", role: "alert", "data-role": "sharing-note", "data-note": "overfull" }, t("sharing.health.overfull"))] : []),
+      ...(restoreOffer ? [restoreNote()] : []),
     ];
     mount(notes, ...book, ...ended.map((e) => {
       const name = e.item_name === "" ? t("sharing.out.unnamed_item") : e.item_name;
@@ -406,6 +417,31 @@ export function createSharingSection(flow, texts, options = {}) {
         el("div", { class: "ff-sharing-actions" }, dismiss),
       );
     }));
+  }
+
+  /**
+   * A restore of the server the sync took by itself (nothing of the user's own vault was older): the items others share stay
+   * held back until the user accepts the restored state here. Only the user's click accepts it.
+   */
+  function restoreNote() {
+    const accept = /** @type {HTMLButtonElement} */ (el("button", { type: "button", class: "ff-button ff-small", "data-role": "restore-accept" }, t("sharing.health.restore_accept")));
+    accept.addEventListener("click", async () => {
+      if (actions === null || accept.disabled) return;
+      accept.disabled = true;
+      const reply = await actions.acceptRestore();
+      accept.disabled = false;
+      if (!reply.ok && reply.reason === "vault_locked") {
+        lockedNow();
+        return;
+      }
+      await refresh();
+    });
+    return el(
+      "div",
+      { class: "ff-sharing-note ff-sharing-warn", role: "status", "data-role": "sharing-note", "data-note": "restore_offer" },
+      el("p", null, t("sharing.health.restore_offer")),
+      el("div", { class: "ff-sharing-actions" }, accept),
+    );
   }
 
   /** @param {any} reply */
@@ -540,7 +576,7 @@ export function createSharingSection(flow, texts, options = {}) {
       if (add.childNodes.length === 0) drawAdd();
     }
     if (overview !== null && overview.ok) {
-      drawNotes(overview.ended ?? [], overview.book_older === true, overview.book_unreadable === true, overview.overfull === true);
+      drawNotes(notesOf(overview));
       drawHeld(overview.held ?? []);
     }
     if (out !== null) drawOutgoing(out);
@@ -549,7 +585,7 @@ export function createSharingSection(flow, texts, options = {}) {
     if (count !== null) summary.textContent = t("settings.sharing.summary", { count });
     if (overview !== null && overview.ok) {
       drawnUnlock = typeof overview.unlock === "number" ? overview.unlock : null;
-      drawnFrom.set("notes", JSON.stringify([overview.ended ?? [], overview.book_older === true, overview.book_unreadable === true, overview.overfull === true]));
+      drawnFrom.set("notes", JSON.stringify(notesOf(overview)));
       drawnFrom.set("held", JSON.stringify(overview.held ?? []));
       drawnFrom.set("contacts", JSON.stringify((overview.contacts ?? []).map((/** @type {any} */ c) => ({ email: c.email, code: c.sharing_code, state: c.state, contactId: c.contact_id }))));
     }
@@ -582,8 +618,8 @@ export function createSharingSection(flow, texts, options = {}) {
       reopened();
       return;
     }
-    const notesNow = [overview.ended ?? [], overview.book_older === true, overview.book_unreadable === true, overview.overfull === true];
-    if (changedPart("notes", notesNow)) drawNotes(notesNow[0], notesNow[1], notesNow[2], notesNow[3]);
+    const notesNow = notesOf(overview);
+    if (changedPart("notes", notesNow)) drawNotes(notesNow);
     if (changedPart("held", overview.held ?? [])) drawHeld(overview.held ?? []);
     const list = (overview.contacts ?? []).map((/** @type {any} */ c) => ({ email: c.email, code: c.sharing_code, state: c.state, contactId: c.contact_id }));
     if (!comparing && changedPart("contacts", list)) drawContacts(list);

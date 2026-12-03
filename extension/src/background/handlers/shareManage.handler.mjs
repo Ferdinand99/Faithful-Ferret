@@ -19,6 +19,7 @@ import { isTopLevelExtensionPage } from "../../shared/origin.mjs";
 export const SHARE_TYPES = Object.freeze([
   "sharing_lookup", "sharing_waiting", "sharing_compare", "sharing_confirm", "share_open", "share_create", "share_outgoing", "share_stop_preview", "share_stop",
   "share_resume", "sharing_overview", "sharing_remove", "sharing_dismiss", "sharing_rotate",
+  "sharing_accept_restore",
 ]);
 
 /** What each type hands on of its request (the schema has checked it), besides the session. */
@@ -37,6 +38,7 @@ const REQUEST_KEYS = Object.freeze({
   sharing_remove: Object.freeze(["contact_id"]),
   sharing_dismiss: Object.freeze(["ended_ref"]),
   sharing_rotate: Object.freeze([]),
+  sharing_accept_restore: Object.freeze([]),
 });
 
 /** The session of a page's port: 16 bytes in lower-case hex (the router makes it). */

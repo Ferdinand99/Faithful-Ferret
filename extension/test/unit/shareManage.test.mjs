@@ -24,6 +24,7 @@ const SAMPLES = /** @type {const} */ ([
   ["sharing_remove", { contact_id: "ab".repeat(16) }],
   ["sharing_dismiss", { ended_ref: "ab".repeat(16) }],
   ["sharing_rotate", {}],
+  ["sharing_accept_restore", {}],
 ]);
 
 /** The background's router, lock and core host as main.mjs wires them for sharing, over the share world's flow. */

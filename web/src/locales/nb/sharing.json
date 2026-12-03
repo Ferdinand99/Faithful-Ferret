@@ -87,6 +87,8 @@
   "sharing.health.record_unreadable": "Denne enheten kunne ikke åpne delingsposten sin etter at hvelvnøklene ble byttet. Den virker uten til den har laget en ny.",
   "sharing.health.refused": "En nyere versjon av et delt element holdt ikke kontrollen og ble avvist. Den siste gode versjonen vises.",
   "sharing.health.restored": "Dataene til {email} ble gjenopprettet.",
+  "sharing.health.restore_offer": "Serveren ble satt tilbake til en tidligere tilstand. Ingenting av dine egne elementer var eldre, så du ble ikke spurt. Elementer andre deler med deg kan vise de tilbakesatte versjonene først når du godtar den tilbakesatte tilstanden for deling. Godta det bare hvis du vet at serveren ble satt tilbake, for eksempel fordi den som drifter den har sagt det.",
+  "sharing.health.restore_accept": "Godta den tilbakesatte tilstanden",
   "sharing.held.body": "Disse valgene tas vare på og gjøres så snart delingsnøklene dine åpnes. Lukker du hvelvet før det, må du gjøre dem på nytt.",
   "sharing.held.heading": "Venter på delingsnøklene",
   "sharing.held.unnamed": "Et element fra papirkurven",
