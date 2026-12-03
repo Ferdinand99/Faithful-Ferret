@@ -159,6 +159,9 @@ async function loadContactsNow(env) {
       if (tries >= 2) throw new ApiError(409, "conflict");
       continue; // the server's book moved meanwhile: read it again
     }
+    // The book was read back from the server: the floors the device's record holds that it holds as well can go (never
+    // on the server's answer to a write, which is no proof that the server keeps it).
+    await client.vault.sharing_floors_fold();
     // Written in one transaction with a fresh read, so a change another writer made since the read above stays.
     await shared.updateMeta(db, scope, (now) => ({
       ...now,

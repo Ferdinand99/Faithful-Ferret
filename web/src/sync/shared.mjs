@@ -441,9 +441,10 @@ export function createSharedFeed({
         const up = await client.vault.contacts_floor(entry.share, rev);
         entry.floorPending = false;
         if (up === null) return;
+        // The server's answer to the write is no proof that it keeps the book: the record keeps the floor until a book
+        // read back from the server holds it (`loadContacts`).
         if (await putBook(env, up)) {
           bookRev = up.rev;
-          if ((await client.vault.sharing_floors_fold()) > 0) await saveRecord();
         } else {
           entry.floorPending = true; // a 409: the next round reads the book again and raises it then
         }

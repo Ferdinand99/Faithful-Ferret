@@ -199,6 +199,8 @@ export async function shareWorld({ flows: overrides = {}, online = true, keys = 
     },
     // The book is the fake's own (`book`): opening the server's (revision 0) leaves it as it is.
     contacts_open: () => undefined,
+    // The fake holds no recipient's floors: a book read back lets none go.
+    sharing_floors_fold: () => 0,
     contacts_list: () =>
       [...core.book.entries()].map(([id, c]) => ({
         account_id: bytesOf(id), email: c.email, key_generation: c.keys.key_generation, verified_at: 1, code: codeOf(id, c.keys), here: c.here, refused: c.refused === true,

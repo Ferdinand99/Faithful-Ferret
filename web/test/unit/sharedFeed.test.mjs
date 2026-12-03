@@ -331,7 +331,50 @@ test("a_floor_survives_a_share_that_disappears_before_the_book_took_it", async (
   await feed.refresh();
   assert.equal(feed.list()[0].rev, 2);
   assert.ok(w.server.account(w.bea).book.rev > bookRev, "the book took the floor");
-  assert.equal(await storedFloor(w, `${w.ada}.${item}`), undefined, "folded into the book");
+  assert.deepEqual(await storedFloor(w, `${w.ada}.${item}`), { rev: 2, epoch: 0 }, "the server's answer to the write is not proof");
+  // The next round reads the book back from the server: it holds the floor, and the record lets go of it.
+  await feed.refresh();
+  assert.equal(await storedFloor(w, `${w.ada}.${item}`), undefined, "folded into the book read back");
+  feed.stop();
+});
+
+test("a_floor_stays_on_the_device_until_a_book_read_back_from_the_server_holds_it", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const shareId = await w.share(item);
+  const row1 = w.server.handle(w.bea, "GET", `/api/sharing/rows/${shareId}`).body;
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  assert.equal(feed.list()[0].rev, 1);
+  // Ada writes revision 2. Bea's server answers the write of her book that raises its floor, keeps it not, and keeps in
+  // its place a book of the same revision without that floor (what another device of Bea could have written).
+  w.write(item, { ...LOGIN, name: "Netflix 2" });
+  await w.sign(item);
+  const real = w.server.handle.bind(w.server);
+  let fork = true;
+  w.server.handle = (who, method, path, body) => {
+    if (fork && who === w.bea && method === "PUT" && path === CONTACTS_PATH) {
+      fork = false;
+      const book = w.server.account(w.bea).book;
+      const text = new TextDecoder().decode(b64u.decode(book.blob)).replace(`BOOK${book.rev}:`, `BOOK${body.base_rev + 1}:`);
+      w.server.account(w.bea).book = { rev: body.base_rev + 1, blob: b64u.encode(new TextEncoder().encode(text)) };
+      return { status: 200, body: { rev: body.base_rev + 1 } };
+    }
+    return real(who, method, path, body);
+  };
+  await feed.refresh();
+  assert.equal(feed.list()[0].rev, 2);
+  // The share is missing from one inbox, then listed again with the genuine, older revision 1.
+  const server = serveShare(w, shareId);
+  server.set({ listed: false });
+  await feed.refresh();
+  server.set({ listed: true, rev: 2, row: row1 });
+  await feed.refresh();
+  assert.deepEqual(feed.list(), [], "the older revision is never shown");
+  assert.deepEqual(feed.health().refused, [{ shareId, code: "shared_rev_lower" }]);
+  assert.deepEqual(await storedFloor(w, `${w.ada}.${item}`), { rev: 2, epoch: 0 }, "the device still holds the floor");
   feed.stop();
 });
 
