@@ -131,6 +131,35 @@ const sameGrant = (a, b) =>
   && a.key_generation === b.key_generation && a.ik_seal === b.ik_seal && a.grant_sig === b.grant_sig && sameKeys(a.sharer_keys, b.sharer_keys);
 
 /**
+ * The restore epoch the floors of shared items belong to on this device (spec § 4.5, § 8.9 "The floor"): the highest one
+ * the user accepted in the restore flow here ({@link noteAcceptedRestore}), or the one the feed worked in before. The sync
+ * state's epoch counts only at the first contact, when the device holds nothing of sharing yet (no record, no book, no
+ * epoch): it is the device's starting point, trusted on first use as the vault's is. Later the engine raises the sync
+ * state's epoch by itself whenever the server raises its own and the device's checkpoint verifies, without asking the user,
+ * so that epoch never moves the floors: a server cannot make an older genuine row open again by raising a number.
+ * @param {{ store: { open(): Promise<any>, loadSyncState?: (db: any, serverUrl: string, accountId: string) => Promise<any> }, scope: { serverUrl: string, accountId: string } }} env
+ * @returns {Promise<number>}
+ */
+export async function acceptedRestoreEpoch({ store, scope }) {
+  const db = await store.open();
+  const meta = await shared.meta(db, scope);
+  const held = Math.max(meta.restoreEpoch, meta.acceptedEpoch ?? 0);
+  if (held > 0 || meta.book !== null || (await shared.record(db, scope)) !== null) return held;
+  const state = typeof store.loadSyncState === "function" ? await store.loadSyncState(db, scope.serverUrl, scope.accountId) : null;
+  return Number.isSafeInteger(state?.restoreEpoch) ? state.restoreEpoch : 0;
+}
+
+/**
+ * The user accepted an older state of the server in the restore flow (the engine's "Accept older state"), at `epoch`: the
+ * floors of shared items move to it at the feed's next round.
+ * @param {{ store: { open(): Promise<any> }, scope: { serverUrl: string, accountId: string } }} env @param {number} epoch
+ */
+export async function noteAcceptedRestore({ store, scope }, epoch) {
+  if (!Number.isSafeInteger(epoch) || epoch <= 0) return;
+  await shared.updateMeta(await store.open(), scope, (meta) => ((meta.acceptedEpoch ?? 0) >= epoch ? null : { ...meta, acceptedEpoch: epoch }));
+}
+
+/**
  * The feed of one account's shared items.
  * @param {{
  *   api: any,
@@ -144,8 +173,8 @@ const sameGrant = (a, b) =>
  *   pollMs?: number,
  *   ownGeneration?: () => number | null,
  *   onNewerKeys?: (generation: number) => void,
- * }} options `restoreEpoch` is the restore epoch the device has accepted (by default from the sync state);
- *   `ownGeneration` the generation of the own keys that are open (null: not known), and `onNewerKeys` is told of a grant
+ * }} options `restoreEpoch` is the restore epoch the device has accepted (by default {@link acceptedRestoreEpoch}: one the
+ *   user accepted in the restore flow, never one the server raised by itself); `ownGeneration` the generation of the own keys that are open (null: not known), and `onNewerKeys` is told of a grant
  *   sealed to a newer generation than that (another device rotated): the share waits for the keys of that generation
  *   instead of being refused; `now`, `timers` and `win` are for tests
  */
@@ -153,10 +182,7 @@ export function createSharedFeed({
   api, client, store, scope, now = Date.now, timers = realTimers, win = globalThis, restoreEpoch, pollMs = POLL_MS, ownGeneration, onNewerKeys,
 }) {
   const where = { serverUrl: scope.serverUrl, accountId: scope.accountId };
-  const epochOf = restoreEpoch ?? (async () => {
-    const state = typeof store.loadSyncState === "function" ? await store.loadSyncState(await store.open(), scope.serverUrl, scope.accountId) : null;
-    return Number.isSafeInteger(state?.restoreEpoch) ? state.restoreEpoch : 0;
-  });
+  const epochOf = restoreEpoch ?? (() => acceptedRestoreEpoch({ store, scope: where }));
   /** @type {Map<string, Entry>} */
   const entries = new Map();
   /** Item handles that `open` gave out. @type {Set<number>} */
@@ -351,7 +377,7 @@ export function createSharedFeed({
   async function deviceFloor(grant) {
     const meta = await shared.meta(await store.open(), where);
     const f = floorOf(meta.floors?.[floorKey(grant)]);
-    return f !== null && f.epoch === epoch ? f.rev : null;
+    return f !== null && f.epoch >= epoch ? f.rev : null; // a newer epoch's floor holds too: this feed's epoch is behind
   }
 
   /**

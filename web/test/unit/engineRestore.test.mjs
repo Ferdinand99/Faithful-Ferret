@@ -39,14 +39,14 @@ const reload = (d) => syncDevice({ model: d.model, client: d.client, db: d.store
  * at rev 2, C is live at rev 3, D is gone, the counter is lower, the restore epoch is raised and `restore_seq` is 3 (no row has been
  * written since). One pass later the device has stopped with `server_restored`.
  */
-async function restoredWorld() {
+async function restoredWorld({ onRestoreAccepted } = {}) {
   const model = new Model();
   const client = createFakeClient();
   setRow(model, client, ID_A, 3, "A");
   setRow(model, client, ID_B, 3, "B");
   setTomb(model, client, ID_C, 4);
   setRow(model, client, ID_D, 1, "D");
-  const d = await syncDevice({ model, client });
+  const d = await syncDevice({ model, client, onRestoreAccepted });
   await d.engine.start();
   assert.deepEqual(d.engine.list().map((item) => item.id), [ID_A, ID_B, ID_D]);
   restoreServer(model, client);
@@ -326,6 +326,29 @@ test("restored_server_with_nothing_lower_only_stores_the_new_epoch_with_a_notice
   assert.equal((await stateOf(d)).restoreEpoch, 1);
   assert.deepEqual(d.engine.list().map((item) => item.id), [ID_A]);
   d.engine.stop();
+});
+
+test("only_an_older_state_the_user_accepts_is_told_to_the_sharing_side_never_an_epoch_the_server_raised", async () => {
+  /** @type {number[]} */
+  const told = [];
+  const onRestoreAccepted = (/** @type {number} */ epoch) => told.push(epoch);
+  // The server raises its restore epoch and has nothing lower: the engine stores the epoch by itself, with a notice.
+  const model = new Model();
+  const client = createFakeClient();
+  setRow(model, client, ID_A, 2, "A");
+  const d = await syncDevice({ model, client, onRestoreAccepted });
+  await d.engine.start();
+  model.restoreEpoch = 1;
+  await d.engine.syncNow();
+  assert.equal((await stateOf(d)).restoreEpoch, 1, "the engine stored the raised epoch");
+  assert.deepEqual(told, [], "and told nobody that the user accepted it");
+  d.engine.stop();
+  // A restore the user accepts in the restore flow is told, with its epoch, once it is stored.
+  const r = await restoredWorld({ onRestoreAccepted });
+  await r.engine.acceptOlderState();
+  assert.deepEqual(told, [1]);
+  assert.equal((await stateOf(r)).restoreEpoch, 1);
+  r.engine.stop();
 });
 
 test("a_raised_epoch_with_a_checkpoint_that_does_not_verify_gives_the_offer", async () => {

@@ -930,7 +930,7 @@ export async function createFakeStore({ order = [], db = null } = {}) {
  * One device: an engine over its own fake browser storage and a fake clock, as the checkpoint tests use it. `db` and `locks` are
  * shared by the engines that are meant to be the same browser (a reload, a second tab).
  */
-export async function syncDevice({ model, client = createFakeClient(), seed = 1, pollMs = 5_000, db = null, locks = new FakeLocks(), deviceName, win = null, freshKey } = {}) {
+export async function syncDevice({ model, client = createFakeClient(), seed = 1, pollMs = 5_000, db = null, locks = new FakeLocks(), deviceName, win = null, freshKey, onRestoreAccepted } = {}) {
   const store = await createFakeStore({ db });
   const api = createFakeApi(model, { order: store.spy.log }); // the writes to the server are in the log of the store, in order
   const timers = new FakeTimers();
@@ -938,7 +938,7 @@ export async function syncDevice({ model, client = createFakeClient(), seed = 1,
   const memory = fakeMemory({ store, client, locks });
   const engine = createSyncEngine({
     api, client: { vault: client.vault }, store, scope: scope(), memory, timers, rand: counterRand(seed), pollMs, win, deviceName,
-    now: () => 1_700_000_000_000 + timers.time, ...(freshKey ? { freshKey } : {}),
+    now: () => 1_700_000_000_000 + timers.time, ...(freshKey ? { freshKey } : {}), ...(onRestoreAccepted ? { onRestoreAccepted } : {}),
   });
   for (const name of Object.keys(events)) engine.on(name, (payload) => events[name].push(payload));
   return { model, client, store, api, timers, engine, events, memory, locks };

@@ -38,7 +38,7 @@ import { memoryStore, unavailableMemory } from "../sync/memory.mjs";
 import { createOwner, ownerName } from "../sync/owner.mjs";
 import { ensureUserKeys } from "../flows/userKeys.mjs";
 import { createSharerSide, freshKeySeam } from "../flows/sharerSide.mjs";
-import { createSharedFeed, mergedItems } from "../sync/shared.mjs";
+import { createSharedFeed, mergedItems, noteAcceptedRestore } from "../sync/shared.mjs";
 
 /** How long after a change of the vault the sharer's side is looked at (changes that come together share one look). */
 const MAINTAIN_DELAY_MS = 1_500;
@@ -536,6 +536,8 @@ export default {
         memory: memoryFor({ store, client, serverUrl, accountId: scope.accountId, locks }),
         deviceName: () => deviceNameFor(store, nav),
         ...(typeof client?.vault?.sharing_record_open === "function" ? { freshKey: freshKeyFor(() => made) } : {}),
+        // Only a restore the user accepted moves the floors of shared items (never an epoch the server raised by itself).
+        onRestoreAccepted: (/** @type {number} */ epoch) => noteAcceptedRestore({ store, scope: { serverUrl: serverKey(serverUrl), accountId: scope.accountId } }, epoch),
       });
       confirms.set(made, bound.confirm);
       engine = made;

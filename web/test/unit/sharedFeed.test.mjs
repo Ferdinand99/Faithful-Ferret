@@ -13,7 +13,7 @@ import { forgetServer } from "../../src/store/forget.mjs";
 import { STORES } from "../../src/store/idb.mjs";
 import { shared } from "../../src/store/shared.mjs";
 import { createLiveChannel } from "../../src/sync/events.mjs";
-import { createSharedFeed, mergedItems, POLL_MS } from "../../src/sync/shared.mjs";
+import { createSharedFeed, mergedItems, noteAcceptedRestore, POLL_MS } from "../../src/sync/shared.mjs";
 import { freshStore } from "./idbHelpers.mjs";
 import { fakePageEvents, fakeStreamApi } from "./liveHelpers.mjs";
 import { fakeClock, settle } from "./vaultHelpers.mjs";
@@ -262,6 +262,33 @@ test("a_device_floor_of_an_older_restore_epoch_does_not_hold_back_the_restored_i
   await feed.refresh();
   assert.deepEqual(feed.health().refused, [{ shareId, code: "shared_rev_lower" }]);
   assert.equal(feed.list()[0].rev, 2, "the last good version stays");
+  feed.stop();
+});
+
+test("a_restore_epoch_the_server_raised_by_itself_keeps_the_floors_until_the_user_accepts_a_restore", async () => {
+  const w = await world();
+  const { shareId, row2 } = await threeRevisions(w);
+  // The feed takes the epoch the floors belong to by itself (no `restoreEpoch` given), as in the clients.
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  assert.equal(feed.list()[0].rev, 3);
+  // A lying server raises its restore epoch and leaves Bea's own vault as it is: her checkpoint verifies, so her engine
+  // stores the epoch without asking her. The share is missing from one inbox, then listed again at the genuine revision 2.
+  const server = serveShare(w, shareId);
+  w.store.restoreEpoch = 1;
+  server.set({ listed: false });
+  await feed.refresh();
+  server.set({ listed: true, rev: 2, row: row2 });
+  await feed.refresh();
+  assert.deepEqual(feed.list(), [], "the older revision is not shown");
+  assert.deepEqual(feed.health().refused, [{ shareId, code: "shared_rev_lower" }], "the floors of the epoch she accepted still hold");
+  // Bea accepts an older state of the server in the restore flow: the floors move to that epoch, and the first good row
+  // of it opens.
+  await noteAcceptedRestore({ store: w.store, scope: w.scope }, 1);
+  await feed.refresh();
+  assert.equal(feed.list()[0].rev, 2);
+  assert.deepEqual(feed.health().refused, []);
   feed.stop();
 });
 

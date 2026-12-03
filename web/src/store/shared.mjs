@@ -6,10 +6,12 @@
 //
 //   a share     `{ grant, row }`: the grant as the inbox gave it and the last good row of the item, both as
 //               the wire has them (ciphertext, signatures and public keys); never an item key or plaintext
-//   "_meta"     `{ contactsRevMax, restoreEpoch, rekeyEpoch, book?, floors?, ownKeys? }`: the highest revision of the
+//   "_meta"     `{ contactsRevMax, restoreEpoch, rekeyEpoch, acceptedEpoch?, book?, floors?, ownKeys? }`: the highest revision of the
 //               contact book this device opened (shown, not enforced: the binding's record holds the floor that
 //               refuses a lower book), the restore epoch the feed last worked in, the restore epoch
-//               whose re-keys of the sharer's items are done (spec § 4.5), the book itself as the server
+//               whose re-keys of the sharer's items are done (spec § 4.5), the highest restore epoch the user
+//               accepted in the restore flow on this device (the floors of shared items follow only that one, never
+//               an epoch the server raised by itself; absent until there is one), the book itself as the server
 //               gave it (sealed under K_contacts, so the feed opens offline), the floors this device holds until
 //               the book has them (`"<sharer_id>.<item_id>"` to `{ rev, epoch }`, the revision and the restore epoch
 //               it belongs to: the highest revision that opened, noted before it is shown and dropped once a write
@@ -37,6 +39,8 @@ export const RECORD_KEY = "_record";
  * @typedef {object} SharedMeta
  * @property {number} contactsRevMax the highest revision of the contact book this device opened
  * @property {number} restoreEpoch the restore epoch the feed last worked in
+ * @property {number} [acceptedEpoch] the highest restore epoch the user accepted in the restore flow on this device (the
+ *   engine's "Accept older state"); absent until there is one
  * @property {number} rekeyEpoch the restore epoch whose re-keys of the shared items are done
  * @property {{ rev: number, blob: Uint8Array } | null} [book] the book as the server last gave it (sealed)
  * @property {Record<string, { rev: number, epoch: number }>} [floors] floors this device holds until the book has them, by
@@ -79,6 +83,8 @@ function metaOf(found) {
     rekeyEpoch: Number.isSafeInteger(found.rekeyEpoch) ? found.rekeyEpoch : 0,
     book: found.book ?? null,
     floors: found.floors ?? {},
+    // Only on a record that has one (written only when it is above 0).
+    ...(Number.isSafeInteger(found.acceptedEpoch) && found.acceptedEpoch > 0 ? { acceptedEpoch: found.acceptedEpoch } : {}),
     // Only on a record that has them (the field is left out otherwise, as in the records written before it).
     ...(found.ownKeys ? { ownKeys: found.ownKeys } : {}),
   };
@@ -88,7 +94,9 @@ function metaOf(found) {
 const metaRecord = (serverUrl, accountId, meta) => ({
   serverUrl, accountId, shareId: META_KEY,
   contactsRevMax: meta.contactsRevMax, restoreEpoch: meta.restoreEpoch, rekeyEpoch: meta.rekeyEpoch ?? 0,
-  book: meta.book ?? null, floors: meta.floors ?? {}, ...(meta.ownKeys ? { ownKeys: meta.ownKeys } : {}),
+  book: meta.book ?? null, floors: meta.floors ?? {},
+  ...(Number.isSafeInteger(meta.acceptedEpoch) && /** @type {number} */ (meta.acceptedEpoch) > 0 ? { acceptedEpoch: meta.acceptedEpoch } : {}),
+  ...(meta.ownKeys ? { ownKeys: meta.ownKeys } : {}),
 });
 
 export const shared = Object.freeze({
@@ -205,7 +213,7 @@ export const shared = Object.freeze({
 
 /**
  * The records of an account in an open `shared` table, on every server: what signing out removes (`all`
- * false: the device record stays, and the meta record keeps only its two restore epochs, so the next sign-in does
+ * false: the device record stays, and the meta record keeps only its restore epochs (and the one the user accepted), so the next sign-in does
  * not take the same restore for a new one) and what "Forget this server" removes (`server` given: only that one,
  * the device record too). Returns how many records went.
  * @param {IDBObjectStore} table
@@ -223,6 +231,7 @@ export async function removeOfAccount(table, accountId, { server, all = false } 
         serverUrl: key[0], accountId: key[1], shareId: META_KEY, contactsRevMax: 0,
         restoreEpoch: Number.isSafeInteger(meta?.restoreEpoch) ? meta.restoreEpoch : 0,
         rekeyEpoch: Number.isSafeInteger(meta?.rekeyEpoch) ? meta.rekeyEpoch : 0, book: null, floors: {},
+        ...(Number.isSafeInteger(meta?.acceptedEpoch) && meta.acceptedEpoch > 0 ? { acceptedEpoch: meta.acceptedEpoch } : {}),
       }));
       removed += 1;
       continue;

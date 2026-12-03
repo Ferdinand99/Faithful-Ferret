@@ -206,6 +206,7 @@ const realTimers = /** @type {Timers} */ ({
  *   timers?: Timers,
  *   win?: any,
  *   freshKey?: FreshKey,
+ *   onRestoreAccepted?: (epoch: number) => unknown,
  * }} options
  *   `store` is the store service (`open()`, `cache`, `outbox`, `getSetting`, ...);
  *   `client` the worker client (`client.vault.open_item(...)`); `memory` the sync
@@ -214,7 +215,10 @@ const realTimers = /** @type {Timers} */ ({
  *   changes (a function is called once, when the engine starts); `timers` and
  *   `win` are for tests (a fake clock; a target for the `focus` event).
  *   `freshKey` is the seam to sharing (see {@link FreshKey}): without it every
- *   version is written again under the item key it had.
+ *   version is written again under the item key it had. `onRestoreAccepted` is told the restore epoch of an older
+ *   state the user accepted ("Accept older state", also when an accept that was cut off is finished at the next start),
+ *   once the epoch is stored, and only then: the floors of shared items move with it (`sync/shared.mjs`), never with an
+ *   epoch the engine stores by itself when the server raises its own and the checkpoint verifies.
  */
 export function createSyncEngine({
   api,
@@ -229,6 +233,7 @@ export function createSyncEngine({
   timers = realTimers,
   win = globalThis,
   freshKey,
+  onRestoreAccepted,
 }) {
   if (!memory || typeof memory.withLock !== "function" || typeof memory.load !== "function") {
     throw new TypeError("the sync engine needs a sync memory");
@@ -3022,6 +3027,11 @@ export function createSyncEngine({
     cursor = inputs.asOf;
     relistFirst = false; // this listing is the one that was owed
     await memory.withLock(async (state) => ({ ...state, restoreEpoch: Math.max(state.restoreEpoch ?? 0, inputs.epoch), restore: null }));
+    try {
+      await onRestoreAccepted?.(inputs.epoch);
+    } catch {
+      // The floors of shared items stay at the epoch before: the side that refuses, never the side that lowers.
+    }
     alive();
     changed(new Set([...before, ...index.keys()]));
   }
