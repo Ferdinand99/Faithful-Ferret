@@ -622,7 +622,7 @@ reason = "APPROVED: The sharing code of a user's public keys. The fingerprint, S
 function = "^ferret_core::sharing::contacts::ContactBook>::to_value$"
 instruction = "i32\\.div_u"
 max = 12
-reason = "APPROVED: Writing the contact book as CBOR before it is sealed under K_contacts. All twelve hits are a pointer difference divided by an element size (120, 40 and 24 bytes): the number of contacts, floors and own shares, which the server sees as the size of the sealed book anyway. The book holds e-mail addresses, public keys, generations, revision floors and item-key commitments, no secret key; its bytes are copied, never used as an address or a divisor."
+reason = "APPROVED: Writing the contact book as CBOR before it is sealed under K_contacts. All twelve hits are a pointer difference divided by an element size (120, 40 and 24 bytes): the number of contacts, floors and own shares. The server does not learn these counts from the sealed book, which is padded (it sees a size bucket); the counts are not key material, and a division by a constant element size does not branch on them. The book holds e-mail addresses, public keys, generations, revision floors and item-key commitments, no secret key; its bytes are copied, never used as an address or a divisor."
 
 [[allow]]
 function = "^ferret_core::sharing::record::open_sharing_record$"
@@ -634,7 +634,7 @@ reason = "APPROVED: Opening the device's sharing record after the AEAD under K_r
 function = "^ferret_core::sharing::share::seal_grant$"
 instruction = "br_table"
 max = 3
-reason = "APPROVED: Sealing an item key to a confirmed recipient. The three jump tables read one constant byte of the data segment (no function writes it: a constant of the HPKE setup that wasm-opt left as a load) and jump on it; none reads the item key, the ephemeral key or the recipient's key. The item key goes into the hpke crate as bytes (X25519 and ChaCha20-Poly1305, third-party, TRIAGE.md R6), and the grant is signed by the signing key inside ed25519-dalek, also third-party."
+reason = "APPROVED: Sealing an item key to a confirmed recipient. The three jump tables read one byte at a fixed address in .rodata (1069816 in the build reviewed): a zero-filled gap that memory packing left out of the data segments, never stored to, so it is constant 0 by the linker layout, and jump on it; none reads the item key, the ephemeral key or the recipient's key. The item key goes into the hpke crate as bytes (X25519 and ChaCha20-Poly1305, third-party, TRIAGE.md R6), and the grant is signed by the signing key inside ed25519-dalek, also third-party."
 
 [[allow]]
 function = "^ferret_core::sheet::parse_server_address$"
@@ -964,7 +964,7 @@ reason = "APPROVED: The export shim of Vault.match_page, into which wasm-opt inl
 function = "^vault_open_shared_item externref shim multivalue shim$"
 instruction = "br_table"
 max = 1
-reason = "APPROVED: The export shim of open_shared_item: one jump table on an enum tag of the opened row's result (the kind of the outcome or of the error). The item key and the body are opened inside ferret_core (AEAD, signature check) and are not an index here. The count is exact, so one more hit fails the scan."
+reason = "APPROVED: The export shim of open_shared_item: one jump table, the serde match on the field names of the row argument (SharedRowDto: rev, envelope, tag, ik_commit, row_sig), which are public names of the JavaScript object. The item key and the body are opened inside ferret_core (AEAD, signature check) and are not an index here. The count is exact, so one more hit fails the scan."
 
 [[allow]]
 function = "^vault_passkey_candidates externref shim multivalue shim$"
@@ -1084,7 +1084,7 @@ reason = "APPROVED: The export shim of share_close: the indexed loads are the de
 function = "^vault_share_open externref shim multivalue shim$"
 instruction = "br_table"
 max = 7
-reason = "APPROVED: The export shim of share_open, with the opening of the grant inlined: jump tables on an enum tag of the argument, on the kind of an error, and three on a constant byte of the data segment (the same HPKE constant as in seal_grant; no function writes it). The item key that the grant opens to comes out of the hpke crate and is copied into the share, not used as an index. The count is exact, so one more hit fails the scan."
+reason = "APPROVED: The export shim of share_open, with the opening of the grant inlined: jump tables on the serde match of the argument's field names, on a result tag, on the kind of an error, and three on one byte at a fixed address in .rodata (1134044 in the build reviewed; another address than the one in seal_grant): a zero-filled gap that memory packing left out of the data segments, never stored to, so constant 0. The item key that the grant opens to comes out of the hpke crate and is copied into the share, not used as an index. The count is exact, so one more hit fails the scan."
 
 [[allow]]
 function = "^vault_sharing_record_seal multivalue shim$"
