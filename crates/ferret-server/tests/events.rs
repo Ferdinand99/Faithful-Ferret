@@ -191,12 +191,19 @@ async fn a_lagged_receiver_sends_sync() {
     // The runtime runs one thread: the stream's task does not run while this
     // loop does, so its receiver falls behind by more than the capacity, and
     // none of it was for this vault. It may have missed one, so it says sync.
+    // Both views of the channel (`sync` and `shared`) fell behind, and each
+    // counts as a hint of its kind, so a `shared` may come first: the order of
+    // the two is not fixed.
     for seq in 0..(CAPACITY * 3) {
         w.app
             .sync_events()
             .notify(other.vault, u64::try_from(seq).expect("a number"));
     }
-    let data = stream.event("sync", SECOND).await;
+    let data = match stream.next(SECOND).await {
+        Next::Frame(frame) if frame.is_event("sync") => frame.data(),
+        Next::Frame(frame) if frame.is_event("shared") => stream.event("sync", SECOND).await,
+        other => panic!("expected the event sync (or shared before it), got {other:?}"),
+    };
     assert_eq!(data, json!({"seq": 9}));
 }
 
