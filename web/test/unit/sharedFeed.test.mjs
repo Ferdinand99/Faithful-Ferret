@@ -332,9 +332,40 @@ test("a_floor_survives_a_share_that_disappears_before_the_book_took_it", async (
   assert.equal(feed.list()[0].rev, 2);
   assert.ok(w.server.account(w.bea).book.rev > bookRev, "the book took the floor");
   assert.deepEqual(await storedFloor(w, `${w.ada}.${item}`), { rev: 2, epoch: 0 }, "the server's answer to the write is not proof");
-  // The next round reads the book back from the server: it holds the floor, and the record lets go of it.
+  // The next round reads the book back from the server, which holds the floor: the record keeps its own all the same.
   await feed.refresh();
-  assert.equal(await storedFloor(w, `${w.ada}.${item}`), undefined, "folded into the book read back");
+  assert.deepEqual(await storedFloor(w, `${w.ada}.${item}`), { rev: 2, epoch: 0 }, "a floor the device recorded is never dropped");
+  feed.stop();
+});
+
+test("a_book_of_the_same_revision_without_the_floor_never_lets_an_older_row_open", async () => {
+  const w = await world();
+  const item = hex16.encode(crypto.getRandomValues(new Uint8Array(16)));
+  w.write(item);
+  const shareId = await w.share(item);
+  const row1 = w.server.handle(w.bea, "GET", `/api/sharing/rows/${shareId}`).body;
+  const feed = w.makeFeed();
+  await feed.start();
+  await feed.refresh();
+  const early = structuredClone(w.server.account(w.bea).book); // the book with the floor of revision 1
+  // Ada writes revision 2; Bea's book takes its floor, and a round reads that book back from the server.
+  w.write(item, { ...LOGIN, name: "Netflix 2" });
+  await w.sign(item);
+  await feed.refresh();
+  await feed.refresh();
+  assert.equal(feed.list()[0].rev, 2);
+  // The server swaps in another book of the same revision that holds only the older floor (another device of Bea could
+  // have sealed one), hides the share for one round, and lists it again with the genuine revision 1.
+  const now = w.server.account(w.bea).book;
+  const text = new TextDecoder().decode(b64u.decode(early.blob)).replace(`BOOK${early.rev}:`, `BOOK${now.rev}:`);
+  w.server.account(w.bea).book = { rev: now.rev, blob: b64u.encode(new TextEncoder().encode(text)) };
+  const server = serveShare(w, shareId);
+  server.set({ listed: false });
+  await feed.refresh();
+  server.set({ listed: true, rev: 2, row: row1 });
+  await feed.refresh();
+  assert.deepEqual(feed.list(), [], "the older revision is never shown");
+  assert.deepEqual(feed.health().refused, [{ shareId, code: "shared_rev_lower" }]);
   feed.stop();
 });
 

@@ -8,8 +8,7 @@
 //   1. the contact book (`flows/contacts.mjs`): who is confirmed, with which keys, and the floors
 //   2. GET /api/sharing/inbox: every active share to the account, with the item's newest signed revision
 //   3. a share that is not in the inbox any more is closed and removed from the list, the open handles and the
-//      store `shared` in that same round (only its floor stays: in the book, and in the device's sealed record until
-//      the book has it)
+//      store `shared` in that same round (only its floor stays: in the book, and in the device's sealed record)
 //   4. each listed share is opened (`share_open`): the sharer must be confirmed with exactly the keys the
 //      inbox shows, and the grant must verify. A refused grant is shown under Sharing with its code
 //      (`health().waiting`). A share that never opened is never in the list, and nothing of it is stored
@@ -17,8 +16,8 @@
 //      `open_shared_item`: a row that is unsigned, badly signed, under another item key or below the floor is
 //      refused and the last good version stays (`health().refused`); a good one raises the floor in the device's
 //      sharing record (sealed under K_record; it survives a sign-out), which is stored before the row is shown, the row
-//      is stored, and the floor goes into the book; the record lets go of it once the book holds it (it stays while the
-//      book is full or a write of it loses a race)
+//      is stored, and the floor goes into the book too; the record keeps it for good in that restore epoch (a book is
+//      no proof: two devices of the user can seal two books of one revision)
 //
 // A refusal never removes an item (§ 8.9 "Refuse, keep the last good"): a share that opened before and whose grant or
 // newest row stops checking out keeps its last good copy, open in memory (`kept`: the grant it opened from, its share
@@ -441,8 +440,8 @@ export function createSharedFeed({
         const up = await client.vault.contacts_floor(entry.share, rev);
         entry.floorPending = false;
         if (up === null) return;
-        // The server's answer to the write is no proof that it keeps the book: the record keeps the floor until a book
-        // read back from the server holds it (`loadContacts`).
+        // The record keeps the floor for good: neither the server's answer to the write nor a book read back is proof
+        // (two devices of the user can seal two books of one revision).
         if (await putBook(env, up)) {
           bookRev = up.rev;
         } else {

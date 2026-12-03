@@ -1322,9 +1322,9 @@ impl Vault {
     /// highest. A row without a signature is `shared_row_unsigned`, one with a
     /// wrong signature or under another item key `shared_row_invalid`, one
     /// below the floor `shared_rev_lower`: keep the last good version. A row
-    /// that opens above the open book's floor raises the record's floor to its
-    /// revision: seal the record (`sharing_record_seal`) and store it before
-    /// the row is shown, then raise the book's floor with `contacts_floor`.
+    /// that opens raises the record's floor to its revision, for good: seal
+    /// the record (`sharing_record_seal`) and store it before the row is
+    /// shown, then raise the book's floor with `contacts_floor`.
     pub fn open_shared_item(
         &mut self,
         share: u32,
@@ -1347,7 +1347,6 @@ impl Vault {
             let opened = sharing.shares.get(&share).ok_or(Fail::Handle)?;
             let (sharer, item_id) = (opened.sharer().account_id, opened.item_id());
             let mut floor = SharedFloor::of(opened, &sharing.book()?.book, epoch);
-            let in_book = floor.rev();
             if let Some(f) = sharing
                 .record_ref()?
                 .recipient_floor(&sharer, &item_id, epoch)
@@ -1368,14 +1367,12 @@ impl Vault {
                 },
                 &floor,
             )?;
-            // The record holds what the open book does not: a row the book's floor already covers
-            // (one opened again) adds nothing, so a floor the book took is not noted back.
-            if in_book.is_none_or(|b| b < r.rev) {
-                inner
-                    .sharing
-                    .record_mut()?
-                    .note_recipient_floor(sharer, item_id, r.rev, epoch);
-            }
+            // The record keeps the highest revision it opened for good (in the accepted epoch): a
+            // book is no proof, since two devices can seal two books of one revision.
+            inner
+                .sharing
+                .record_mut()?
+                .note_recipient_floor(sharer, item_id, r.rev, epoch);
             inner.open(OpenItem {
                 item_id,
                 envelope: r.envelope,
@@ -1384,20 +1381,6 @@ impl Vault {
                 tag: r.tag,
                 shared: Some(share),
             })
-        })
-    }
-
-    /// Lets go of the floors the device's record holds that the open book
-    /// holds at least as high (in the restore epoch the device has accepted).
-    /// Returns how many went; seal and store the record when any did.
-    pub fn sharing_floors_fold(&mut self) -> Result<u32, JsValue> {
-        run(|| {
-            let sharing = &mut self.inner_mut()?.sharing;
-            let epoch = sharing.restore_epoch;
-            let book = &sharing.book.as_ref().ok_or(Error::InvalidState)?.book;
-            let record = sharing.record.as_mut().ok_or(Error::InvalidState)?;
-            let gone = record.fold_recipient_floors(book, epoch);
-            Ok(u32::try_from(gone).unwrap_or(u32::MAX))
         })
     }
 

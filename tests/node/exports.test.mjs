@@ -72,7 +72,7 @@ test("exports_list_is_exactly_the_documented_one", () => {
     "Vault.contacts_list", "Vault.contact_candidate", "Vault.contact_confirm", "Vault.contact_remove",
     "Vault.contacts_floor", "Vault.contacts_rebase", "Vault.contacts_seal", "Vault.contacts_commit", "Vault.contacts_rollback",
     "Vault.share_seal", "Vault.row_sign", "Vault.rekey_item", "Vault.share_open", "Vault.open_shared_item",
-    "Vault.share_close", "Vault.sharing_floors_fold",
+    "Vault.share_close",
   ];
   assert.deepEqual([...exportsOf.keys()].sort(), [...documented].sort());
   // A new recovery key returns the public request values, never the key itself.

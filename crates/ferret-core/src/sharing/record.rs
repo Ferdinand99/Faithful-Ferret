@@ -43,12 +43,13 @@
 //! * `here`: the contacts confirmed on this device (the extension lists the
 //!   others as "confirmed elsewhere: compare again here").
 //! * `floors` (delivery 2, 2026-12-03): the recipient's floors this device
-//!   holds for a sharer's item until a contact book read back from the server
-//!   holds them: the highest revision it opened, with the restore epoch the
-//!   device had accepted then. Noted before the row is shown, whatever becomes
-//!   of the write of the book, so a share that disappears and comes back, or a
-//!   sign-out, never loses one (Fase 1 § 8.9, "The floor"). Written only when
-//!   it is not empty.
+//!   holds for a sharer's item: the highest revision it opened, with the
+//!   restore epoch the device had accepted then. Noted before the row is
+//!   shown, whatever becomes of the write of the book, and kept for good in
+//!   that epoch: a book is no proof (two devices of the user can seal two
+//!   books of one revision), so a share that disappears and comes back, or a
+//!   sign-out, never loses one (Fase 1 § 8.9, "The floor"). Only a newer
+//!   accepted epoch replaces them. Written only when it is not empty.
 //!
 //! Unknown keys at the top level are kept and written back after the known
 //! ones. The maps inside (`book`, `own`, the entries of `pins` and `here`)
@@ -104,8 +105,7 @@ pub struct RecordItem {
     pub restore_epoch: u64,
 }
 
-/// A recipient's floor for a sharer's item that this device holds until a
-/// contact book read back from the server holds it.
+/// A recipient's floor for a sharer's item that this device holds.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct RecipientFloor {
     /// The sharer.
@@ -145,7 +145,7 @@ pub struct SharingRecord {
     contact_pins: Vec<ContactPin>,
     /// The contacts (account and keys) confirmed on this device.
     confirmed_here: Vec<PinnedKeys>,
-    /// The recipient's floors the book does not hold yet.
+    /// The recipient's floors, one per sharer and item.
     floors: Vec<RecipientFloor>,
     /// Top-level keys this version does not know, in the order they were
     /// read.
@@ -522,22 +522,7 @@ impl SharingRecord {
         }
     }
 
-    /// Lets go of the floors of `restore_epoch` that `book` holds at least as
-    /// high. Call it only with a book read back from the server: a book this
-    /// device wrote and the server acknowledged may never have been kept.
-    /// Returns how many went.
-    pub fn fold_recipient_floors(&mut self, book: &ContactBook, restore_epoch: u64) -> usize {
-        let before = self.floors.len();
-        self.floors.retain(|f| {
-            f.restore_epoch != restore_epoch
-                || book
-                    .floor(&f.sharer, &f.item_id, restore_epoch)
-                    .is_none_or(|held| held < f.rev)
-        });
-        before.saturating_sub(self.floors.len())
-    }
-
-    /// The recipient's floors this device holds outside the book.
+    /// The recipient's floors this device holds.
     pub fn recipient_floors(&self) -> &[RecipientFloor] {
         &self.floors
     }

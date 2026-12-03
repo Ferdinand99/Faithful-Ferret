@@ -1652,7 +1652,7 @@ fn an_item_goes_lower_only_through_the_restore_replace() {
 }
 
 #[test]
-fn the_record_keeps_a_recipients_floor_per_restore_epoch_until_a_book_holds_it() {
+fn the_record_keeps_a_recipients_floor_per_restore_epoch() {
     let mut r = SharingRecord::empty();
     assert_eq!(r.recipient_floor(&sharer(1), &item(1), 3), None);
     r.note_recipient_floor(sharer(1), item(1), 5, 3);
@@ -1683,16 +1683,6 @@ fn the_record_keeps_a_recipients_floor_per_restore_epoch_until_a_book_holds_it()
     r.note_recipient_floor(sharer(1), item(1), 2, 4);
     assert_eq!(r.recipient_floor(&sharer(1), &item(1), 4), Some(2));
     assert_eq!(r.recipient_floors().len(), 1);
-    // A book that holds the floor at least as high lets it go; a lower one,
-    // or one of another epoch, does not.
-    let mut book = ContactBook::empty();
-    book.set_floor(sharer(1), item(1), 1, 4).unwrap();
-    assert_eq!(r.fold_recipient_floors(&book, 4), 0);
-    assert_eq!(r.fold_recipient_floors(&ContactBook::empty(), 4), 0);
-    book.set_floor(sharer(1), item(1), 2, 4).unwrap();
-    assert_eq!(r.fold_recipient_floors(&book, 5), 0);
-    assert_eq!(r.fold_recipient_floors(&book, 4), 1);
-    assert_eq!(r.recipient_floor(&sharer(1), &item(1), 4), None);
 }
 
 #[test]

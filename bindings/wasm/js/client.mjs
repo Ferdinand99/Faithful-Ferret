@@ -278,10 +278,9 @@
 // edit and `rekey_item(handle, remaining, afterRestore, drop, resumed, server)` for a stop
 // (only shares the book holds as the user's own are sealed to again); the
 // recipient `share_open(grant, sharer)`, `open_shared_item(share, row,
-// deviceFloor)` (which raises the floor the record holds for the sharer and
-// item: seal and store the record before the row is shown),
-// `sharing_floors_fold()` (the record lets go of the floors a book read back
-// from the server holds) and `share_close(share)`. An item shared with the account is
+// deviceFloor)` (which raises, for good, the floor the record holds for the
+// sharer and item: seal and store the record before the row is shown) and
+// `share_close(share)`. An item shared with the account is
 // read and used (a passkey in it signs) but every write of it is
 // `shared_read_only`; its `item_view` has `shared` and `read_only`.
 
