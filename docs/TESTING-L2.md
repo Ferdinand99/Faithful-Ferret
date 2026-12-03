@@ -34,11 +34,12 @@ start with `L2-test`, and do not share a real item until the checks are done.
 | The upgrade drill (UP) | The released image by digest and signature, data put in with it (two accounts, a device with tokens, a passkey method, a PIN rule, an open tab of the old web vault), a backup, then this build on the same data: nothing is lost, the two accounts share at once, and an old client of each side behaves as § 8.8 says | `scripts/lanbox-ferret-test.sh upgrade-drill v0.14.0` (and `v0.13.0`) |
 | The scripts | `shellcheck` on the gate, stack and drill scripts; the gate's list of extension tests matches specs 73 and 74 | `scripts/check-ferret-test-stack.sh`, `shellcheck` in a pinned container |
 
-**Which WASM package.** Until the WASM package of this release is published, the web vault's and the extension's runs, the
-end-to-end stacks and the drill build the package from the tree (`--wasm tree`, `FERRET_WASM_SOURCE=tree`,
-`FERRET_UPGRADE_WASM_TREE=1`). The lock (`web/wasm.lock.json`) still names the package of the previous release, which has
-none of the sharing calls. After the package release moves the lock, the web vault's suite, step `l2` and the drill run once
-more **on the lock** (none of those variables set); only that run is evidence for the released build. A drill run with
+**Which WASM package.** Until the WASM package of this release was published, the web vault's and the extension's runs, the
+end-to-end stacks and the drill built the package from the tree (`--wasm tree`, `FERRET_WASM_SOURCE=tree`,
+`FERRET_UPGRADE_WASM_TREE=1`), because the lock (`web/wasm.lock.json`) named the package of the previous release, which has
+none of the sharing calls. The lock now names the package of 0.15.0, which has them, so the extension's release build, its
+lint and its release check run in full; the web vault's suite, step `l2`, the extension's specs and the drill ran once more
+**on the lock** (none of those variables set), and only that run is evidence for the released build. A drill run with
 `FERRET_UPGRADE_WASM_TREE=1` says `NOT a gate result` on its last line.
 
 ### The core and binding tests
