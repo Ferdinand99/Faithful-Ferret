@@ -247,6 +247,21 @@ export const PASSKEY_WASM_EXPORTS = Object.freeze({
   "js/protocol.mjs": Object.freeze(["passkey_import", "passkey_site"]),
 });
 
+/**
+ * What sharing between accounts calls in the WASM package, by file. Sharing has no build flag: a release always has the
+ * Sharing page and the feed of shared items, so a release is built only from a package that has all of it (a package from
+ * before sharing has none of it, and every sharing call in a build made with it would fail at run time). The names are
+ * every `client.vault.*` sharing call of the shared modules and the background; the worker protocol of `js/protocol.mjs`
+ * names `sharing_record_open` and `contacts_floor` as methods it lets through (as keys of its tables).
+ */
+export const SHARING_WASM_EXPORTS = Object.freeze({
+  "pkg-web/ferret_core_wasm.js": Object.freeze(["contact_candidate", "contact_confirm", "contact_remove", "contacts_commit",
+    "contacts_floor", "contacts_list", "contacts_open", "contacts_rebase", "contacts_rollback", "contacts_seal", "open_shared_item",
+    "rekey_item", "row_sign", "share_close", "share_open", "share_seal", "sharing_floors_fold", "sharing_record_open",
+    "sharing_record_seal", "user_keys_action", "user_keys_commit", "user_keys_new", "user_keys_open", "user_keys_rotate"]),
+  "js/protocol.mjs": Object.freeze(["sharing_record_open", "contacts_floor"]),
+});
+
 /** The build refused the WASM package: it lacks what the feature needs. Exit status 3, so that a caller can tell it from any other failure. */
 export class WasmLacksUnlockError extends Error {
   /** @param {string} message */
@@ -263,6 +278,15 @@ export class WasmLacksPasskeysError extends WasmLacksUnlockError {
   constructor(message) {
     super(message);
     this.name = "WasmLacksPasskeysError";
+  }
+}
+
+/** The same refusal for sharing, which every release has (status 3 as well). */
+export class WasmLacksSharingError extends WasmLacksUnlockError {
+  /** @param {string} message */
+  constructor(message) {
+    super(message);
+    this.name = "WasmLacksSharingError";
   }
 }
 
@@ -304,6 +328,15 @@ export function wasmUnlockProblems(tar) {
  */
 export function wasmPasskeyProblems(tar) {
   return wasmMissing(tar, PASSKEY_WASM_EXPORTS, true);
+}
+
+/**
+ * The names of SHARING_WASM_EXPORTS that a WASM package does not have.
+ * @param {Map<string, Uint8Array>} tar
+ * @returns {string[]}
+ */
+export function wasmSharingProblems(tar) {
+  return wasmMissing(tar, SHARING_WASM_EXPORTS, true);
 }
 
 /** Where the WASM package can come from (see the top of this file). */
@@ -1271,6 +1304,9 @@ export function featureProblems(files) {
       const lacking = wasmPasskeyProblems(wasm);
       if (lacking.length > 0) problems.push(`wasm package: the package lacks what the passkeys feature calls (${lacking.join(", ")})`);
     }
+    // Sharing has no flag: every release has it.
+    const lackingSharing = wasmSharingProblems(wasm);
+    if (lackingSharing.length > 0) problems.push(`wasm package: the package lacks what sharing calls (${lackingSharing.join(", ")})`);
   }
   return problems;
 }
@@ -1397,6 +1433,13 @@ export async function build({
     const lacking = wasmPasskeyProblems(tar);
     if (lacking.length > 0) {
       throw new WasmLacksPasskeysError(`wasm package: a release with the passkeys feature on needs a package that has what it calls, and this one (${record.source} ${record.version ?? record.commit}) lacks ${lacking.join(", ")}; move web/wasm.lock.json to a release that has them`);
+    }
+  }
+  // Sharing has no flag, so every release needs a package that has the sharing calls (a package from before sharing has none).
+  if (variant === "release") {
+    const lacking = wasmSharingProblems(tar);
+    if (lacking.length > 0) {
+      throw new WasmLacksSharingError(`wasm package: a release has sharing, which needs a package that has what it calls, and this one (${record.source} ${record.version ?? record.commit}) lacks ${lacking.join(", ")}; move web/wasm.lock.json to a release that has them`);
     }
   }
 

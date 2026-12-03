@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
-import { PASSKEY_WASM_EXPORTS, sha256, UNLOCK_WASM_EXPORTS, WASM_FILES } from "../../scripts/build.mjs";
+import { PASSKEY_WASM_EXPORTS, sha256, SHARING_WASM_EXPORTS, UNLOCK_WASM_EXPORTS, WASM_FILES } from "../../scripts/build.mjs";
 
 /** The real extension folder. */
 export const extensionRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
@@ -97,13 +97,14 @@ export const WITHOUT_SHARED_IMPORTS = Object.freeze({
 
 /**
  * The files of a fake WASM package. With `unlock` (the default) the stand-ins hold what the build looks for in a package
- * that has the functions the unlock feature calls, and with `passkeys` (the default) what the passkey provider calls; without
- * either they are a package from before that feature (`unlock` without `passkeys` is the package of 0.11.0).
- * @param {{ unlock?: boolean, passkeys?: boolean }} [options]
+ * that has the functions the unlock feature calls, with `passkeys` (the default) what the passkey provider calls, and with
+ * `sharing` (the default) what sharing calls; without one they are a package from before it (`unlock` without `passkeys` is
+ * the package of 0.11.0, `sharing` off the package of 0.12.0 to 0.14.0).
+ * @param {{ unlock?: boolean, passkeys?: boolean, sharing?: boolean }} [options]
  * @returns {Record<string, string>}
  */
-export function wasmFiles({ unlock = true, passkeys = true } = {}) {
-  return Object.fromEntries(WASM_FILES.map((p) => [p, `// fake ${p}\n${unlock ? standInFor(p, UNLOCK_WASM_EXPORTS) : ""}${passkeys ? standInFor(p, PASSKEY_WASM_EXPORTS) : ""}`]));
+export function wasmFiles({ unlock = true, passkeys = true, sharing = true } = {}) {
+  return Object.fromEntries(WASM_FILES.map((p) => [p, `// fake ${p}\n${unlock ? standInFor(p, UNLOCK_WASM_EXPORTS) : ""}${passkeys ? standInFor(p, PASSKEY_WASM_EXPORTS) : ""}${sharing ? standInFor(p, SHARING_WASM_EXPORTS) : ""}`]));
 }
 
 /**

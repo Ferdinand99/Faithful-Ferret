@@ -31,7 +31,7 @@ import { readGraph } from "./importGraph.mjs";
 import {
   build, DEFAULT_FEATURES, EDIT_FILES, EDIT_GEN_EXPORTS, EDIT_GEN_FILE, EDIT_PAGES_GEN_FILE, editGenModule, FEATURE_FILES, FEATURE_NEEDS, FEATURES, FEATURES_FILE, featuresModule, featureProblems, isTestOnlyPath, PAGE_WORLD_PATTERN, PASSKEY_CLEANUP_FILE, PASSKEY_FILES,
   PASSKEY_SCRIPT_ID_PREFIX, PASSKEY_WASM_EXPORTS, parseFeatures, RELEASE_FEATURES, releaseProblems, readInternalHosts, SAVE_FILES, sha256, UNLOCK_FILES, UNLOCK_STORE_FILE, UNLOCK_WASM_EXPORTS, unlockStoreModule, WASM_FILES,
-  WasmLacksPasskeysError, WasmLacksUnlockError, wasmPasskeyProblems, wasmUnlockProblems,
+  SHARING_WASM_EXPORTS, WasmLacksPasskeysError, WasmLacksSharingError, WasmLacksUnlockError, wasmPasskeyProblems, wasmSharingProblems, wasmUnlockProblems,
 } from "../../scripts/build.mjs";
 import { boot } from "./bootBackground.mjs";
 import { extensionRoot, makeRoot, makeTar, wasmFiles } from "./buildHelpers.mjs";
@@ -1068,6 +1068,66 @@ test("a_release_with_passkeys_on_is_not_built_against_a_package_that_lacks_what_
     assert.deepEqual(wasmPasskeyProblems(keyed).filter((m) => m.startsWith("js/protocol.mjs")), []);
     keyed.set("js/protocol.mjs", Buffer.from("// passkey_site and passkey_import are said in a comment only\n"));
     assert.equal(wasmPasskeyProblems(keyed).filter((m) => m.startsWith("js/protocol.mjs")).length, 2);
+  } finally {
+    env.cleanup();
+  }
+});
+
+test("a_release_is_not_built_against_a_package_that_lacks_what_sharing_calls", async () => {
+  // Sharing has no build flag: every release has the Sharing page and the feed of shared items. A package from before
+  // sharing (0.12.0 to 0.14.0) has none of its calls, and a release built with it would fail at the first sharing call.
+  const tarOf = (/** @type {Record<string, string>} */ files) => new Map(Object.entries(files).map(([path, text]) => [path, Buffer.from(text)]));
+  const old = makeTar(wasmFiles({ sharing: false }));
+  const current = makeTar(wasmFiles());
+  const env = makeRoot();
+  try {
+    const lockFile = join(env.webRoot, "wasm.lock.json");
+    /** @param {Buffer} tar @param {string} [version] */
+    const pin = (tar, version = "0.12.0") => {
+      writeFileSync(join(env.dir, "wasm.tar.gz"), tar);
+      writeFileSync(lockFile, `${JSON.stringify({ version, url: "https://example.invalid/wasm.tar.gz", sha256: sha256(tar) })}\n`);
+    };
+    const options = { root: env.root, webRoot: env.webRoot, wasmTar: join(env.dir, "wasm.tar.gz") };
+
+    // The old package: a release is refused, naming every missing call, with the status a signing run or a CI job reads.
+    pin(old);
+    for (const manifest of ["mv2", "mv3"]) {
+      await assert.rejects(
+        build({ ...options, out: join(env.out, `old-${manifest}`), manifest, variant: "release" }),
+        (error) => {
+          assert.ok(error instanceof WasmLacksSharingError);
+          assert.ok(error instanceof WasmLacksUnlockError);
+          assert.equal(error.exitCode, 3);
+          for (const [file, names] of Object.entries(SHARING_WASM_EXPORTS)) {
+            for (const name of names) assert.ok(error.message.includes(`${file}: ${name}`), `${manifest}: ${file}: ${name}`);
+          }
+          assert.match(error.message, /move web\/wasm\.lock\.json/);
+          return true;
+        },
+      );
+    }
+    assert.equal(wasmSharingProblems(tarOf(wasmFiles({ sharing: false }))).length,
+      Object.values(SHARING_WASM_EXPORTS).reduce((sum, names) => sum + names.length, 0));
+    // That package has what unlock and passkeys call: only the sharing check refuses it.
+    assert.deepEqual(wasmUnlockProblems(tarOf(wasmFiles({ sharing: false }))), []);
+    assert.deepEqual(wasmPasskeyProblems(tarOf(wasmFiles({ sharing: false }))), []);
+    // The test variant takes it (a test build may take the package of the tree, or an older one).
+    await build({ ...options, out: join(env.out, "old-test"), manifest: "mv2", variant: "test" });
+
+    // A package that has them: the release is built, and its release check passes.
+    pin(current, "0.15.0");
+    const release = await build({ ...options, out: join(env.out, "current"), manifest: "mv2", variant: "release" });
+    const hosts = readInternalHosts(env.root);
+    assert.deepEqual(releaseProblems(release.files, hosts), []);
+    // The release check on a finished package says the same of one made some other way: one call missing is enough.
+    const files = new Map(release.files);
+    const glue = "pkg-web/ferret_core_wasm.js";
+    files.set(glue, Buffer.from(String(files.get(glue)).replace("export function share_open() {}\n", "")));
+    assert.ok(releaseProblems(files, hosts).some((p) => p === "wasm package: the package lacks what sharing calls (pkg-web/ferret_core_wasm.js: share_open)"));
+    // The protocol names a method as a key of its tables, which counts.
+    const keyed = tarOf(wasmFiles());
+    keyed.set("js/protocol.mjs", Buffer.from("// sharing_record_open and contacts_floor are said in a comment only\n"));
+    assert.equal(wasmSharingProblems(keyed).filter((m) => m.startsWith("js/protocol.mjs")).length, 2);
   } finally {
     env.cleanup();
   }
