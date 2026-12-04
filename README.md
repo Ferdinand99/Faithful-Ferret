@@ -33,7 +33,7 @@
 > account sees what was done to it on an Activity page. v0.14.0 lets the Firefox extension's popup edit items, make new
 > ones and move them to the trash with an Undo. v0.15.0 lets an account share single items with other accounts on the
 > same server, read only for the recipient, in the web vault and the Firefox extension 0.15.0, once the two people have
-> compared a 30-digit sharing code. The extension is not on the Firefox add-ons store. A health check is in progress.
+> compared a 30-digit sharing code. The extension is not on the Firefox add-ons store. A health check comes next.
 > Ferret is a single-author project and is **not for real passwords yet**. There is no external audit, and none is
 > planned.
 
@@ -560,7 +560,7 @@ The steps are the order of work, not cuts in scope, and there are no dates:
    fills. Version 0.8.0 of the extension (v0.10.0) also offers to save new and changed passwords and has a password
    generator in its popup, version 0.9.0 (v0.11.0) unlocks with a PIN or a passkey and fills one-time codes, and version 0.12.0
    (v0.12.0) is a passkey provider in Firefox, version 0.14.0 (v0.14.0) edits items, makes new ones and moves them to
-   the trash from its popup, and version 0.15.0 (v0.15.0) shares items and uses items shared with the account; the web vault shows one-time codes and passkeys and unlocks with a passkey too. A health check is in progress, and the rest of the 1.0 list follows. The apps are later.
+   the trash from its popup, and version 0.15.0 (v0.15.0) shares items and uses items shared with the account; the web vault shows one-time codes and passkeys and unlocks with a passkey too. A health check comes next, and the rest of the 1.0 list follows. The apps are later.
 6. Hardening and 1.0 (later).
 
 The same overview, with more detail, is on the [website](https://hedgerow.tools/Faithful-Ferret/).
