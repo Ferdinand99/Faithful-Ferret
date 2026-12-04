@@ -704,9 +704,9 @@ criteria = "safe-to-deploy"
 notes = "Exempted 2026-10-30; review by 2027-04-30. No audit from the imported sets (Mozilla, Google, Bytecode Alliance) covers this version."
 
 [[exemptions.zeroize]]
-version = "1.9.1"
+version = "1.9.2"
 criteria = "safe-to-deploy"
-notes = "Exempted 2026-10-30; review by 2027-04-30. No audit from the imported sets (Mozilla, Google, Bytecode Alliance) covers this version."
+notes = "Exempted 2026-12-04; review by 2027-06-04. No audit from the imported sets (Mozilla, Google, Bytecode Alliance) covers this version."
 
 [[exemptions.zeroize_derive]]
 version = "1.5.0"
