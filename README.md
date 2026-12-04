@@ -12,7 +12,7 @@
   <a href="https://hedgerow.tools/Faithful-Ferret/"><img src="https://img.shields.io/badge/website-hedgerow.tools%2FFaithful--Ferret-black.svg" alt="Website"></a>
 </p>
 
-> **Status: in development, pre-1.0 (v0.14.0).** The cryptographic core, the OPAQUE server library, the server and the
+> **Status: in development, pre-1.0 (v0.15.0).** The cryptographic core, the OPAQUE server library, the server and the
 > web vault work end to end in testing. Safe sync between devices and browser tabs came in v0.3.0, and v0.5.0 added
 > recovery with a printed emergency sheet, an encrypted export, import from other password managers, and automatic
 > backups with an encrypted copy off the machine. v0.6.0 added devices: clients other than the web vault sign in with
@@ -31,9 +31,11 @@
 > the extension's settings are grouped with clear switches. v0.13.0 lets one server hold
 > several accounts: an administrator invites a person with a link, and has a Users page for the accounts, while each
 > account sees what was done to it on an Activity page. v0.14.0 lets the Firefox extension's popup edit items, make new
-> ones and move them to the trash with an Undo. The extension is not on the Firefox add-ons store. A health check is
-> next. Sharing items between accounts is not released. Ferret is a single-author project and is **not for real
-> passwords yet**. There is no external audit, and none is planned.
+> ones and move them to the trash with an Undo. v0.15.0 lets an account share single items with other accounts on the
+> same server, read only for the recipient, in the web vault and the Firefox extension 0.15.0, once the two people have
+> compared a 30-digit sharing code. The extension is not on the Firefox add-ons store. A health check is in progress.
+> Ferret is a single-author project and is **not for real passwords yet**. There is no external audit, and none is
+> planned.
 
 Faithful Ferret ("Ferret") is a password manager you host yourself, planned as part of
 [Hedgerow](https://hedgerow.tools/), a family of small self-hosted apps. It is built around one rule: the server
@@ -42,7 +44,7 @@ its admin panel and its API only ever see ciphertext.
 
 ## What works today
 
-These are in v0.14.0 and are tested on a test instance. All of it is pre-1.0, and none of it has had an external review.
+These are in v0.15.0 and are tested on a test instance. All of it is pre-1.0, and none of it has had an external review.
 
 - **Web vault and sync.** Set up an account, sign in, unlock, and view and edit items in the browser. Changes sync
   between devices and browser tabs. If two devices change the same item, both versions are kept side by side and
@@ -157,7 +159,9 @@ These are in v0.14.0 and are tested on a test instance. All of it is pre-1.0, an
   devices, its number of items and the space they take. It never shows what is in a vault. An administrator can revoke
   or resend an invitation, make a sign-in code for an account, disable an account (this ends its sessions, devices and
   codes at once), enable it again, sign it out everywhere, and delete it. Deleting takes two steps: disable first, and
-  delete only after a good backup was made after the disable. A deleted account stays in the backup sets made before
+  delete only after a good backup was made after the disable. Since v0.15.0 the deletion step says how many items the
+  account shares with how many people and how many it has received, because deleting it ends those shares; the page shows
+  nothing else of shares. A deleted account stays in the backup sets made before
   the deletion until they run out, and a restore of such a set brings it back. No action works on your own account or on
   another administrator.
 - **Accounts are kept apart.** Each account has its own vault, devices, sessions and live updates. A test sends every
@@ -165,11 +169,48 @@ These are in v0.14.0 and are tested on a test instance. All of it is pre-1.0, an
   revoked or woken. The test suite also runs the web vault with two accounts in one browser profile and checks that
   they never see each other's items.
 - **Activity page.** What is done to an account is written to that account's log: that it was created, that a sign-in
-  code was made or used, that it was disabled or enabled, that it was signed out everywhere, and that the server was
-  restored from a backup. The person sees the log on the Activity page of the web vault (account menu) and, for a
+  code was made or used, that it was disabled or enabled, that it was signed out everywhere, that the server was
+  restored from a backup, and (since v0.15.0) that shares ended because an account it shared with was deleted. The person sees the log on the Activity page of the web vault (account menu) and, for a
   new event, as a notice at the next unlock. The log holds the kind of each event, its time and who caused it (an
   administrator, a command on the server, the server itself or the account), never a code or a token, and the server
   keeps the newest 1,000 events. A deletion takes the log with the account and leaves one line in the server's own log.
+- **Sharing single items between accounts (v0.15.0).** An account can share one item of its own vault with another
+  account on the same server, from the web vault (Share on the item's view) or from the Firefox extension 0.15.0 (Share in
+  the popup's item view). Before the first share the two people compare a 30-digit **sharing code** (six groups of five
+  digits, shown under Sharing), in person or on a call and never over a channel that the server carries, and press
+  "All 30 digits match" or "They don't match"; nothing is shared with a person who is not confirmed this way. Each
+  comparison is one direction: the recipient confirms the sharer too, or the share waits under Sharing ("Waiting for you").
+  - *What the recipient gets.* The item is read only: they see and use the password, the one-time code and the passkey
+    (filling and passkey sign-in work in the extension, offline with the PIN too), but cannot change, move or delete it.
+    It is listed as "Shared by" the sharer, and the web vault's side menu has a "Shared with me" filter. **Everything in the item is
+    shared**, also the notes, the earlier passwords, the folder names and the name of the device that wrote it; the
+    recipient's views hide the folders and the earlier passwords, but a changed client can show them. An edit by the sharer
+    reaches the recipients once a client of the sharer has signed the new version. A recipient cannot leave a share; they can
+    remove the sharer as a contact, and that person's shares then stay hidden.
+  - *Stop sharing.* The sharer can stop a share at any time, online, from either client. A stop gives the item a new item
+    key, and the item leaves the recipient's devices at their next contact with the server. What the recipient has already
+    seen cannot be taken back: after a stop the dialog says that the person has seen the password and offers "Change
+    password now"; a one-time code is set up again at the service, and a passkey is removed at the site and made again.
+    Stopping revokes nothing at a site.
+  - *Sharing keys.* Each account gets sharing keys (X25519 for sealing and Ed25519 for signing, with HPKE, RFC 9180) the
+    first time it opens its vault in the web vault or an extension of this version; until then nobody can share with it.
+    "Replace my sharing keys", in either client, makes new ones: the contacts then see "Key changed", and sharing stops
+    both ways until they have compared the new code. The client that replaces the keys also gives every item the person
+    shares a new item key.
+  - *Limits.* At most 10 recipients per item, 1,000 shares out and 1,000 in per account, 200 items from one account to
+    another, 100 contacts, and 20 look-ups of an e-mail address a minute per account. A device's record of sharing holds
+    about 900 items. Sharing, stopping, continuing and replacing the keys need a network.
+  - *After a restore* every share is paused, and the recipients do not see those items until the sharer opens Sharing and
+    chooses "Continue sharing" or "Stop sharing" for each; both give the item a new item key.
+- **What the server sees of sharing.** The item stays encrypted: the server stores the item key sealed to the recipient's
+  public key and the sharer's signatures, and it cannot open the item. It sees the public sharing keys of each account, who
+  shares which item with whom and when shares are made, stopped, paused or resumed, how many shares each account has, when a
+  recipient's client fetches a shared item, and the e-mail addresses an account looks up. It does not see the content of an item, the
+  contact book (whom a person has confirmed), the private keys or the item keys. The design's claims are that it cannot
+  swap a person's sharing keys without the sharing code changing, cannot forge or redirect a share, and cannot show a
+  recipient a version that the sharer did not sign; it **can** withhold new versions, a new share and a stop, and refuse to
+  make shares. These claims stop at the web vault's own trust limit (see [Honest limits](#honest-limits)). The sharing
+  code is not a secret. The administrator has no action on shares.
 - **Deployment.** The stack for real data publishes its two ports on the loopback address only and trusts exactly one
   proxy. Server images are built for amd64 and arm64 and signed with cosign, and the deploy script verifies the
   signature before it runs an image. The admin address is the entry point to the admin pages.
@@ -178,13 +219,13 @@ These are in v0.14.0 and are tested on a test instance. All of it is pre-1.0, an
 
 The first version of the Firefox extension came in v0.7.0. Version 0.8.0 of the extension, from v0.10.0 of the
 repository, was the first signed build with saving and the password generator, and version 0.9.0, from v0.11.0, adds unlock
-with a PIN or a passkey and one-time codes. From v0.12.0 the extension has the same version number as the server (server 0.14.0 comes with extension 0.14.0); the versions above are history. It needs Firefox 153 or newer and is early: it fills logins from its popup,
+with a PIN or a passkey and one-time codes. From v0.12.0 the extension has the same version number as the server (server 0.15.0 comes with extension 0.15.0); the versions above are history. It needs Firefox 153 or newer and is early: it fills logins from its popup,
 offers to save and update passwords, makes passwords and fills one-time codes, since 0.12.0 it can keep and use
-passkeys (see Passkey provider below), and since 0.14.0 it can edit items, make new ones and move them to the trash
-(see Editing below). It is **not on the Firefox add-ons store**. A build that Mozilla has
+passkeys (see Passkey provider below), since 0.14.0 it can edit items, make new ones and move them to the trash
+(see Editing below), and since 0.15.0 it can share items and use items shared with the account (see Sharing below). It is **not on the Firefox add-ons store**. A build that Mozilla has
 signed as an unlisted add-on is made by a manually started workflow, and the release downloads of v0.10.0 do not
 include it; the signed builds are on their own releases, named `extension-v` and the version (`extension-v0.8.0` for
-that one, `extension-v0.14.0` for the one that goes with v0.14.0). [`docs/EXTENSION-FIREFOX.md`](docs/EXTENSION-FIREFOX.md) describes how that build is made, and
+that one, `extension-v0.15.0` for the one that goes with v0.15.0). [`docs/EXTENSION-FIREFOX.md`](docs/EXTENSION-FIREFOX.md) describes how that build is made, and
 [`docs/TESTING-U1.md`](docs/TESTING-U1.md) lists the checks.
 
 - **Sign-in and unlock.** You sign in once, in a tab, with the address of your server (https only), your e-mail, the
@@ -254,6 +295,13 @@ that one, `extension-v0.14.0` for the one that goes with v0.14.0). [`docs/EXTENS
   checked by hand yet. See [`docs/TESTING-U6.md`](docs/TESTING-U6.md) for the tests.
 - **One account in an extension profile.** The extension signs in to one account at a time. A second account needs a
   Firefox profile of its own.
+- **Sharing (0.15.0).** The extension does everything the web vault does for sharing (see
+  [above](#what-works-today)), with its device token: the Sharing page in its settings (the own code, contacts, comparing
+  codes, "Waiting for you", "You share" with "Stop sharing" and "Continue sharing", and "Replace my sharing keys"), Share
+  in the popup's item view, and filling, copying and passkey sign-in with items shared with the account. It computes every
+  code in its own WebAssembly core from public keys it reads itself, so it is the place to compare codes if you do not
+  want to trust the server that serves the web vault (see [Honest limits](#honest-limits)). An extension older than
+  0.15.0 shows no shared items and nothing wrong. See [`docs/TESTING-L2.md`](docs/TESTING-L2.md) for the tests.
 - **Settings.** The settings page is grouped, with clear switches: the passkey group has the switch for Ferret as a passkey
   provider, "Count an unlock in the last 5 minutes" (on by default) and the list "Never on these sites", where you can take a site
   back.
@@ -346,6 +394,16 @@ that one, `extension-v0.14.0` for the one that goes with v0.14.0). [`docs/EXTENS
 How to run and operate a server is in [`docs/OPERATIONS.md`](docs/OPERATIONS.md), and the hand test for recovery, export and
 backup, which has to pass before real data goes in, is in [`docs/TESTING-M3.md`](docs/TESTING-M3.md).
 
+**Upgrading to v0.15.0.** Sharing is in every server build, with no setting to turn on. The server applies the database
+migration `0011_sharing.sql` when it starts: it adds four tables and an index and changes no existing row, and a server
+build older than the migrated database refuses to open it, so take a backup before the deploy. A backup set made before
+the upgrade restores into v0.15.0 with no shares. The web vault of this version raises the browser's database to version
+4, so a rollback to a build before sharing also needs the site data of the vault address cleared in each browser. If a
+sign-in layer sits in front of the vault address, it has to let `/api/sharing/*` and `/api/auth/challenge` through for the
+extension. Older extensions and open tabs of the old web vault keep working and show no shared items; ask everyone to
+update the extension and reload open vault tabs. The details are in [`docs/OPERATIONS.md`](docs/OPERATIONS.md)
+("Sharing between accounts", "Migrations and rolling back a deploy" and "Rolling back and the browser's database").
+
 ## Why
 
 Ferret aims to be a password manager that is light to run and gets the everyday details right:
@@ -375,7 +433,8 @@ Version 1.0 will not be released until all of this works and the security checks
 | Recovery key and an encrypted export that you keep | Self-hosting in one container with SQLite, for Docker and Unraid (planned) |
 
 **Later, after 1.0:** secure notes and payment cards as complete item types (the Firefox extension edits and makes both since v0.14.0), files and attachments, an SSH agent,
-Wi-Fi and custom item types, sharing, and e-mail aliases as an optional add-on. The core never depends on e-mail.
+Wi-Fi and custom item types, and e-mail aliases as an optional add-on. The core never depends on e-mail. Sharing single
+items between the accounts of one server is in since v0.15.0.
 
 ## Security approach
 
@@ -415,7 +474,34 @@ Security is the top priority of the project, and this is how the design handles 
   already taken. A restore of a backup brings the accounts back as that set holds them, so an account that was disabled
   or deleted after the set was made is back and active, and an administrator has to check the Users page after every
   restore. A deleted account stays in older backup sets and their encrypted copies until those run out. The server sends
-  no e-mail, accounts have no second factor, and items cannot be shared between accounts yet.
+  no e-mail, and accounts have no second factor.
+- **Sharing is new (v0.15.0).** The full list of its known limits is in the design document (§ 8.8, "Sharing"). The main
+  ones:
+  - *The comparison is yours.* A code compared over a channel that the server carries (a message sent through Ferret, a
+    page the server serves) proves nothing, and neither does comparing a few groups: compare all 30 digits, in person or
+    on a call.
+  - *The sharing code in the web vault is no stronger than the web vault's code.* A malicious operator who serves the web
+    vault can share any item, confirm any key and show matching codes on both screens, and sharing keys made in such a web
+    vault can be keys the operator knows. The extension computes the codes itself, but it protects only what it made or
+    confirmed: whoever does not trust the operator replaces the sharing keys from the extension, confirms each contact
+    again there, and does not unlock the web vault.
+  - *What a former recipient has seen, they keep.* A stop gives the item a new key for later versions, but it cannot take
+    back a password, a one-time code secret, a passkey's private key, notes or earlier passwords that the recipient has
+    seen. Change them at the service. A recipient who keeps the old item key can read versions written before the stop if
+    the server gives them, and the design names cases in which a server that lies can keep a newer version readable for a
+    former recipient (for example a device of the sharer that never learns of a stop, or the re-key after a restore).
+  - *The server can withhold.* It can hold back new versions, a new share and a stop, and there are no checkpoints for
+    shared items. A device with no memory of the contact book (a new device, cleared site data) takes the book the server
+    gives, which can be an older one: it can bring back a contact that was removed, or keys that were later replaced, but
+    never a key that was never confirmed.
+  - *A shared passkey is one credential for two people.* A site cannot tell them apart.
+  - *A restore pauses every share* until the sharer continues or stops it, and the recipients lose those items for that
+    time.
+  - *Look-ups.* A look-up tells a signed-in account whether an e-mail address has an account on the server, and whether it
+    has sharing keys (one exact address, 20 a minute). This is a deliberate leak inside the server.
+  - *A deleted item is unshared.* Restoring an item from the trash, or an Undo of a deletion, brings it back without its
+    shares; it has to be shared again.
+  - *A disabled account keeps its shares* both ways; deleting an account ends them.
 - **The extension is early.** It is a first version for Firefox only, outside the add-ons store. Its detection of new
   and changed passwords is a set of rules that was tested against collections of test forms (numbers above), not against
   every site: some forms are not noticed, and you can always save a login in the web vault. It has had no external
@@ -447,7 +533,8 @@ The Rust cryptographic core lives at the repository root as a Cargo workspace:
 - `supply-chain/`, `deny.toml`: the dependency audits and policy (`cargo vet`, `cargo deny`).
 - `docs/`: the [review package](docs/REVIEW-PACKAGE.md), the [results of phase 4A](docs/PHASE-4A-REPORT.md), the
   [wrap formats](docs/WRAP-AAD.md), [how a release is made](docs/RELEASING.md), [how to operate a server](docs/OPERATIONS.md)
-  and the hand tests ([sync](docs/TESTING-M2.md) and [recovery, export and backup](docs/TESTING-M3.md)).
+  and the hand tests ([sync](docs/TESTING-M2.md), [recovery, export and backup](docs/TESTING-M3.md) and
+  [sharing](docs/TESTING-L2.md)).
 - `site/`, `assets/`: the website and brand assets.
 
 This project has had no external security audit, and none is planned.
@@ -466,13 +553,14 @@ The steps are the order of work, not cuts in scope, and there are no dates:
    web vault lists the previous passwords of an item and keeps them when a password is changed (v0.9.0) and can show or
    hide the password while an item is edited (v0.10.0), and it has a generator page (v0.11.0) and does not use the field comparison yet.
    One server can hold several accounts, made from invitation links, with a Users page for administrators and an
-   Activity page for each account (v0.13.0). Sharing items between accounts is not released.
+   Activity page for each account (v0.13.0). Sharing single items between the accounts of one server, after the two
+   people compare a 30-digit sharing code, with stop sharing and replaceable sharing keys, is done (v0.15.0).
 5. The browser extension and the iOS and Android apps. The first Firefox extension is done (v0.7.0): sign-in, sync,
    suggestions and fill from the popup, copy, and auto-lock; since v0.9.0 it also checks what a form is for before it
    fills. Version 0.8.0 of the extension (v0.10.0) also offers to save new and changed passwords and has a password
    generator in its popup, version 0.9.0 (v0.11.0) unlocks with a PIN or a passkey and fills one-time codes, and version 0.12.0
-   (v0.12.0) is a passkey provider in Firefox, and version 0.14.0 (v0.14.0) edits items, makes new ones and moves them to
-   the trash from its popup; the web vault shows one-time codes and passkeys and unlocks with a passkey too. A health check and the rest of the 1.0 list are next. The apps are later.
+   (v0.12.0) is a passkey provider in Firefox, version 0.14.0 (v0.14.0) edits items, makes new ones and moves them to
+   the trash from its popup, and version 0.15.0 (v0.15.0) shares items and uses items shared with the account; the web vault shows one-time codes and passkeys and unlocks with a passkey too. A health check is in progress, and the rest of the 1.0 list follows. The apps are later.
 6. Hardening and 1.0 (later).
 
 The same overview, with more detail, is on the [website](https://hedgerow.tools/Faithful-Ferret/).
