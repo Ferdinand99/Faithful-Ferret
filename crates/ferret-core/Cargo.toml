@@ -65,7 +65,7 @@ url = { version = "=2.5.9", default-features = false, features = ["std"] }
 # 2026-07-06, also past the cooldown). Default features
 # are off: no getrandom (randomness comes from `SecureRng`), no ML-KEM or
 # X-Wing, no AES-GCM, no NIST curves.
-hpke = { version = "=0.15.1", default-features = false, features = ["alloc", "x25519", "chacha"] }
+hpke = { version = "=0.15.2", default-features = false, features = ["alloc", "x25519", "chacha"] }
 # Only behind `test-support`:
 serde = { version = "=1.0.229", default-features = false, features = ["derive", "std"], optional = true }
 serde_json = { version = "=1.0.154", optional = true }
