@@ -24,9 +24,9 @@ export MSYS_NO_PATHCONV=1 MSYS2_ARG_CONV_EXCL='*'
 
 cd "$(dirname "$0")/.."
 
-# Playwright 1.65.1 on Ubuntu 24.04. Keep the tag and the digest in step with
+# Playwright 1.65.2 on Ubuntu 24.04. Keep the tag and the digest in step with
 # tests/browser/package.json and .github/workflows/browsers.yml.
-image="mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579"
+image="mcr.microsoft.com/playwright:v1.65.2-noble@sha256:d25b33f3d4d72b7cdc149823ebe8ced8df5d9cd2ceb543cfc92e1bfac071d2e5"
 
 cpus="${FERRET_CPUS:-4}"
 memory="${FERRET_MEMORY:-12g}"
