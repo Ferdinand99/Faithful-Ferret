@@ -67,8 +67,8 @@ url = { version = "=2.5.9", default-features = false, features = ["std"] }
 # X-Wing, no AES-GCM, no NIST curves.
 hpke = { version = "=0.15.2", default-features = false, features = ["alloc", "x25519", "chacha"] }
 # Only behind `test-support`:
-serde = { version = "=1.0.229", default-features = false, features = ["derive", "std"], optional = true }
-serde_json = { version = "=1.0.154", optional = true }
+serde = { version = "=1.0.230", default-features = false, features = ["derive", "std"], optional = true }
+serde_json = { version = "=1.0.157", optional = true }
 
 [target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
 getrandom = { version = "=0.4.3", features = ["wasm_js"] }
@@ -79,8 +79,8 @@ getrandom = { version = "=0.4.3", features = ["wasm_js"] }
 # allowed by cargo).
 ferret-core = { path = ".", features = ["test-support", "server-suite"] }
 ferret-vectorgen = { path = "../../tools/vectorgen" }
-serde = "=1.0.229"
-serde_json = "=1.0.154"
+serde = "=1.0.230"
+serde_json = "=1.0.157"
 static_assertions = "=1.1.0"
 proptest = { version = "=1.12.0", default-features = false, features = ["std"] }
 # Independent Argon2 implementation (previous generation) to cross-check the
