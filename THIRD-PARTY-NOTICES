@@ -3896,7 +3896,7 @@ SOFTWARE.
 --- MIT ---
 
 Used by:
-  hpke 0.15.1 (https://github.com/rozbb/rust-hpke)
+  hpke 0.15.2 (https://github.com/rozbb/rust-hpke)
 
 The MIT License (MIT)
 

@@ -294,9 +294,9 @@ criteria = "safe-to-deploy"
 notes = "Exempted 2026-10-30; review by 2027-04-30. No audit from the imported sets (Mozilla, Google, Bytecode Alliance) covers this version."
 
 [[exemptions.hpke]]
-version = "0.15.1"
+version = "0.15.2"
 criteria = "safe-to-deploy"
-notes = "Exempted 2026-11-29; review by 2027-05-29. HPKE (RFC 9180) for sharing, delivery 2; no audit from the imported sets (Mozilla, Google, Bytecode Alliance) covers this version."
+notes = "Exempted 2026-12-13; review by 2027-06-13. HPKE (RFC 9180) for sharing, delivery 2; no audit from the imported sets (Mozilla, Google, Bytecode Alliance) covers this version."
 
 [[exemptions.hybrid-array]]
 version = "0.4.15"
