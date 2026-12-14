@@ -132,7 +132,7 @@ jobs:
             echo "The commit is not on main: it is signed but not published for the automatic updates."
           fi
           echo "Building commit $commit"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Install the locked packages
@@ -249,7 +249,7 @@ jobs:
             extension/package.json
             extension/package-lock.json
           sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       - name: Install the locked web-ext
@@ -376,7 +376,7 @@ jobs:
           sparse-checkout: |
             extension/scripts/
           sparse-checkout-cone-mode: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
       # The release extension-updates holds the update manifest. No such release (HTTP 404)
