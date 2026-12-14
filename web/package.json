@@ -16,7 +16,7 @@
   },
   "devDependencies": {
     "@playwright/test": "1.65.2",
-    "fake-indexeddb": "6.2.8",
+    "fake-indexeddb": "6.2.9",
     "jsqr": "1.4.0",
     "typescript": "7.0.2"
   }
