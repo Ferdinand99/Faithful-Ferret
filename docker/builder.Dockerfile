@@ -6,7 +6,7 @@
 # rebuilt tag upstream cannot change the builder. To move to a newer one, look
 # up the digest of the new tag (docker buildx imagetools inspect <image>),
 # change the tag and the digest together and run the checks.
-FROM rust:1.100-bookworm@sha256:ade39a710ef85f3506cffcfec3e8a24ba090badef1dff2fb798f71d878833fea
+FROM rust:1.100-bookworm@sha256:e8e9a26557403bec5a37ba8b0c3f57ec0992f984ade7dee820071ab418a86b85
 
 LABEL owner=ferret-core
 
