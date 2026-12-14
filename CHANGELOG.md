@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/Ferdinand99/Faithful-Ferret/compare/v0.15.0...v0.15.1) (2026-12-14)
+
+
+### Bug Fixes
+
+* **deps:** move serde, serde_json, ecdsa and lettre off flagged versions ([#366](https://github.com/Ferdinand99/Faithful-Ferret/issues/366)) ([5dbb5d4](https://github.com/Ferdinand99/Faithful-Ferret/commit/5dbb5d48dfacca5add68523c38af078a359af076))
+
 ## [0.15.0](https://github.com/Ferdinand99/Faithful-Ferret/compare/v0.14.0...v0.15.0) (2026-12-03)
 
 
