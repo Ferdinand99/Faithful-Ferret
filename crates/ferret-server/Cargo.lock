@@ -3484,8 +3484,8 @@ dependencies = [
 
 [[package]]
 name = "vole-kit-build"
-version = "0.10.0"
-source = "git+https://github.com/Ferdinand99/Vigilant-Vole?tag=vole-kit-v0.10.0#dfaa54458c6bc81a76c57d3209e3d9c1eb28e1ae"
+version = "0.11.0"
+source = "git+https://github.com/Ferdinand99/Vigilant-Vole?tag=vole-kit-v0.11.0#0aefb6c8190aea3cfc9cac5548b62234aab4ce9d"
 
 [[package]]
 name = "voprf"
