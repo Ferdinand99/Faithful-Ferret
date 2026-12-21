@@ -19,7 +19,7 @@ test-support = ["dep:serde", "dep:serde_json"]
 server-suite = []
 
 [dependencies]
-getrandom = "=0.4.3"
+getrandom = "=0.4.4"
 subtle = "=2.6.1"
 zeroize = { version = "=1.9.2", default-features = false, features = ["alloc", "derive"] }
 # Primitives (Fase 1 section 3). Exact pins; `zeroize` clears key schedules
