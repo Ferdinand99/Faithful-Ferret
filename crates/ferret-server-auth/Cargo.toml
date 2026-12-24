@@ -22,7 +22,7 @@ ferret-core = { path = "../ferret-core", features = ["server-suite"] }
 chacha20poly1305 = { version = "=0.11.0", default-features = false, features = ["alloc", "zeroize"] }
 hkdf = "=0.13.0"
 hmac = { version = "=0.13.0", features = ["zeroize"] }
-sha2 = { version = "=0.11.1", default-features = false, features = ["zeroize"] }
+sha2 = { version = "=0.11.3", default-features = false, features = ["zeroize"] }
 # Only for the runner of the server vectors behind `test-support`.
 serde_json = { version = "=1.0.157", optional = true }
 subtle = "=2.6.1"
